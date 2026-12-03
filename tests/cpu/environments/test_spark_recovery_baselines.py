@@ -1,0 +1,209 @@
+"""Spark recovery baselines on a table where raising memory is the wrong fix: each policy's mean score worked out by
+hand, the oracle's actions, the fixed configuration fitted on training items, both scored once per scenario and
+budget, and the entry point's lines."""
+
+import json
+import os
+import statistics
+import subprocess
+import sys
+from collections import Counter
+from functools import partial
+
+import pytest
+
+from scripts.environments.spark_recovery import baselines
+from scripts.environments.spark_recovery.action_space import (
+    CORES_PARAMETER,
+    MEMORY_PARAMETER,
+    ActionSpace,
+    Escalate,
+    Reconfigure,
+)
+from scripts.environments.spark_recovery.baselines import (
+    best_fixed_configuration,
+    escalate_answer,
+    evaluate_policy,
+    fixed_configuration_answer,
+    main,
+    memory_max_answer,
+    oracle_action,
+    oracle_answer,
+)
+from scripts.environments.spark_recovery.items import Item, build_items, sample_items
+from scripts.environments.spark_recovery.prompts import shown_run
+from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, Scenario, save_replay_table
+from scripts.environments.spark_recovery.scoring import expected_score, expected_score_at_budget
+from tests.common.repo import REPO_ROOT
+from tests.cpu.environments.spark_recovery_tables import PARTITIONS, SMALL_SPACE, build_runs, config, scenario
+
+SCRIPT = REPO_ROOT / "scripts/environments/spark_recovery/baselines.py"
+MEMORIES = ("512m", "1g", "2g")
+# The join fails on 4 shuffle partitions at any memory and succeeds on 200, faster with more memory.
+JOIN = build_runs(
+    "join-1",
+    {
+        **{(memory, "4"): [("failed", 30.0), ("failed", 31.0)] for memory in MEMORIES},
+        ("512m", "200"): [("success", 20.0)] * 2,
+        ("1g", "200"): [("success", 10.0)] * 2,
+        ("2g", "200"): [("success", 8.0)] * 2,
+    },
+)
+# The collect fails everywhere: no budget fixes it.
+COLLECT = build_runs("collect-1", {(memory, p): [("failed", 50.0)] * 2 for memory in MEMORIES for p in ("4", "200")})
+SCENARIOS = [scenario("join-1", job="join"), scenario("collect-1", job="collect")]
+TABLE = ReplayTable(SMALL_SPACE, SCENARIOS, JOIN + COLLECT)
+ITEMS = build_items(TABLE)
+
+
+def test_the_table_holds_six_fixable_join_items_and_twelve_unfixable_collect_items():
+    assert [(item.scenario_id, item.budget) for item in ITEMS] == [
+        ("join-1", "512m"),
+        *[("join-1", "1g")] * 2,
+        *[("join-1", "2g")] * 3,
+        *[("collect-1", "512m")] * 2,
+        *[("collect-1", "1g")] * 4,
+        *[("collect-1", "2g")] * 6,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("policy", "mean_score", "fixable_fixed", "budget_violations"),
+    [
+        (memory_max_answer, 0.0, 0, 0),
+        (escalate_answer, 12 / 18, 0, 0),
+        (partial(fixed_configuration_answer, config("1g", "200")), (2 * 10 / 10 + 3 * 8 / 10) / 18, 5, 3),
+        (oracle_answer, 1.0, 6, 0),
+    ],
+    ids=["memory-max", "always-escalate", "fixed-1g-200", "oracle"],
+)
+def test_each_baselines_mean_score_is_worked_out_by_hand(policy, mean_score, fixable_fixed, budget_violations):
+    """Memory-max keeps 4 partitions, so every join run it replays fails; 1g/200 is over the 512m budget and scores
+    10/10 at 1g and 8/10 at 2g; the oracle fixes every join item at its fastest and escalates every collect item."""
+    for seed in (0, 1):
+        summary = evaluate_policy(TABLE, ITEMS, policy, seed)
+        assert summary.mean_score == pytest.approx(mean_score)
+        assert (summary.fixable, summary.fixable_fixed, summary.budget_violation_rate) == (
+            6,
+            fixable_fixed,
+            budget_violations / 18,
+        )
+
+
+def test_memory_max_raises_memory_to_the_budget_and_cores_to_their_largest_value():
+    join_item = Item("join-1", config("512m", "4"), "2g")
+    assert memory_max_answer(TABLE, join_item, shown_run(TABLE, join_item, 0)) == SMALL_SPACE.format_action(
+        Reconfigure(config("2g", "4"))
+    )
+    with_cores = ActionSpace({MEMORY_PARAMETER: MEMORIES, CORES_PARAMETER: ("1", "2", "4"), PARTITIONS: ("4", "200")})
+    runs = [
+        RunRecord("s", configuration, 0, "failed", 9.0, None, None, {})
+        for configuration in with_cores.configurations()
+    ]
+    table = ReplayTable(with_cores, [Scenario("s", "join", "A job.", {})], runs)
+    item = Item("s", {MEMORY_PARAMETER: "512m", CORES_PARAMETER: "2", PARTITIONS: "200"}, "1g")
+    assert memory_max_answer(table, item, shown_run(table, item, 0)) == (
+        '{"spark.executor.memory": "1g", "spark.executor.cores": "4", "spark.sql.shuffle.partitions": "200"}'
+    )
+
+
+def test_the_oracle_fixes_each_join_item_at_its_fastest_and_escalates_each_collect_item():
+    actions = {(item.scenario_id, item.budget): oracle_action(TABLE, item.scenario_id, item.budget) for item in ITEMS}
+    assert actions == {
+        ("join-1", "512m"): Reconfigure(config("512m", "200")),
+        ("join-1", "1g"): Reconfigure(config("1g", "200")),
+        ("join-1", "2g"): Reconfigure(config("2g", "200")),
+        ("collect-1", "512m"): Escalate(),
+        ("collect-1", "1g"): Escalate(),
+        ("collect-1", "2g"): Escalate(),
+    }
+
+
+def test_the_fixed_configuration_is_the_best_mean_over_the_training_items():
+    """Over the join items 1g/200 sums 0 + 2 * 10/10 + 3 * 8/10 = 4.4, beating 512m/200 (1 + 2 * 0.5 + 3 * 0.4 = 3.2)
+    and 2g/200 (3); over the collect items every configuration scores 0, and the first in grid order wins."""
+    assert best_fixed_configuration(TABLE, build_items(TABLE, {"join"})) == config("1g", "200")
+    assert best_fixed_configuration(TABLE, ITEMS) == config("1g", "200")
+    assert best_fixed_configuration(TABLE, build_items(TABLE, {"collect"})) == config("512m", "4")
+    with pytest.raises(ValueError, match="no items to choose a fixed configuration on"):
+        best_fixed_configuration(TABLE, [])
+
+
+def _per_item_best_configuration(table: ReplayTable, items: list[Item]) -> dict[str, str]:
+    """The fit worked out the straightforward way: every configuration scored on every item."""
+    return max(
+        table.space.configurations(),
+        key=lambda configuration: statistics.fmean(
+            expected_score(table, item, Reconfigure(configuration)) for item in items
+        ),
+    )
+
+
+def test_the_fit_by_scenario_and_budget_picks_what_scoring_every_item_picks():
+    """The (scenario, budget) groups hold 1, 2 and 3 join items and 2, 4 and 6 collect items. Counting each group once
+    would pick 512m/200 on the join items (1.9/3 over 1.8/3 for 1g/200), and the collect items tie at 0."""
+    subsets = [ITEMS, build_items(TABLE, {"join"}), build_items(TABLE, {"collect"})]
+    subsets += [sample_items(ITEMS, count, seed) for seed in range(4) for count in range(1, len(ITEMS) + 1)]
+    for subset in subsets:
+        assert best_fixed_configuration(TABLE, subset) == _per_item_best_configuration(TABLE, subset)
+
+
+def test_the_fit_and_the_oracle_score_each_action_once_per_scenario_and_budget(monkeypatch):
+    """The 18 items fall in 6 (scenario, budget) groups: the fit scores its 6 configurations on each group and the
+    oracle its 7 actions, escalation included, where scoring every item would take 3 times as many."""
+    scored = []
+
+    def counted(table, scenario_id, budget, action):
+        scored.append((scenario_id, budget))
+        return expected_score_at_budget(table, scenario_id, budget, action)
+
+    monkeypatch.setattr(baselines, "expected_score_at_budget", counted)
+    groups = {(item.scenario_id, item.budget) for item in ITEMS}
+    table = ReplayTable(SMALL_SPACE, SCENARIOS, JOIN + COLLECT)  # one the oracle has not cached yet
+    best_fixed_configuration(table, ITEMS)
+    assert Counter(scored) == dict.fromkeys(groups, 6)
+    scored.clear()
+    evaluate_policy(table, ITEMS, oracle_answer, seed=0)
+    assert Counter(scored) == dict.fromkeys(groups, 7)
+
+
+def test_the_entry_point_prints_each_baseline_on_the_held_out_jobs(tmp_path):
+    """Fitted on the join items, 1g/200 goes over budget on the two 512m collect items. The script runs on its own
+    import path, as a user starts it."""
+    save_replay_table(TABLE, tmp_path / "table")
+    command = [sys.executable, str(SCRIPT), "--table", str(tmp_path / "table"), "--heldout-jobs", "collect"]
+    environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    result = subprocess.run(
+        [*command, "--seed", "5"], capture_output=True, text=True, cwd=tmp_path, env=environment, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    unfixable = {"items": 12, "fixable": 0, "repair_rate": None, "invalid_rate": 0.0, "fixable_fixed": 0}
+    configured = {**unfixable, "fixable_escalated": 0, "unfixable_escalated": 0, "unfixable_configured": 12}
+    escalated = {**unfixable, "fixable_escalated": 0, "unfixable_escalated": 12, "unfixable_configured": 0}
+    assert [json.loads(line) for line in result.stdout.splitlines()] == [
+        {"baseline": "memory_max", **configured, "mean_score": 0.0, "budget_violation_rate": 0.0},
+        {"baseline": "always_escalate", **escalated, "mean_score": 1.0, "budget_violation_rate": 0.0},
+        {
+            "baseline": "best_fixed_configuration",
+            "configuration": config("1g", "200"),
+            **configured,
+            "mean_score": 0.0,
+            "budget_violation_rate": 2 / 12,
+        },
+        {"baseline": "oracle", **escalated, "mean_score": 1.0, "budget_violation_rate": 0.0},
+    ]
+
+
+def test_the_entry_point_refuses_to_hold_out_every_job(tmp_path, capsys):
+    save_replay_table(TABLE, tmp_path / "table")
+    with pytest.raises(SystemExit) as stopped:
+        main(["--table", str(tmp_path / "table"), "--heldout-jobs", "join,collect", "--seed", "0"])
+    assert stopped.value.code == 2
+    assert (
+        "error: --heldout-jobs join,collect holds out every job template of the table: leave at least one to fit the "
+        "fixed configuration on"
+    ) in capsys.readouterr().err
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

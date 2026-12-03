@@ -1,0 +1,72 @@
+"""The chat messages a model answers for one item, and the failed run they show. They hold the job's description and
+one run of the start cell, never the scenario id, the scenario's parameters or another run."""
+
+from __future__ import annotations
+
+import json
+
+from scripts.environments.spark_recovery.action_space import (
+    ESCALATE_ANSWER,
+    MEMORY_PARAMETER,
+    ActionSpace,
+    Reconfigure,
+)
+from scripts.environments.spark_recovery.items import Item
+from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, draw_key
+
+
+def shown_run(table: ReplayTable, item: Item, seed: int) -> RunRecord:
+    """The run of ``item``'s start cell a model is shown: ``sample_run`` with the draw key of ``seed`` and the item id.
+    Raises when a run of the start cell succeeded, since an item starts from a cell with no successful run."""
+    if any(run.succeeded for run in table.cell_runs(item.scenario_id, item.start_config)):
+        raise ValueError(f"item {item.item_id} starts from a configuration with a successful run")
+    return table.sample_run(item.scenario_id, item.start_config, draw_key(seed, item.item_id))
+
+
+def _system_text(space: ActionSpace) -> str:
+    allowed = "\n".join(f"{name}: {', '.join(values)}" for name, values in space.parameters.items())
+    template = json.dumps(dict.fromkeys(space.parameters, "..."))
+    return (
+        "You tune Apache Spark jobs. A job failed under its current configuration. Answer with a new configuration "
+        f"that makes it succeed and run as fast as possible, with {MEMORY_PARAMETER} at most the executor memory "
+        "budget.\n\n"
+        f"Each parameter takes one of its allowed values:\n{allowed}\n\n"
+        "Answer with one JSON object holding every parameter above, each value one of its allowed values written as "
+        f"a string:\n{template}\n"
+        "When no configuration within the budget can make the job succeed, answer "
+        f"{json.dumps(ESCALATE_ANSWER)} instead."
+    )
+
+
+def _failure_text(run: RunRecord) -> str:
+    if run.status == "timeout":
+        lines = ["The job timed out: it did not finish within its time limit."]
+    elif run.status == "wrong_output":
+        lines = ["The job finished, but its output was wrong."]
+    else:
+        lines = ["The job failed."]
+    if run.error_class is not None:
+        lines.append(f"Error class: {run.error_class}")
+    if run.error_summary is not None:
+        lines.append(f"Error summary: {run.error_summary}")
+    return "\n".join(lines)
+
+
+def _user_text(table: ReplayTable, item: Item, run: RunRecord) -> str:
+    metrics = "\n".join(f"{name}: {value}" for name, value in run.metrics.items()) or "none recorded"
+    return (
+        f"Job:\n{table.require_scenario(item.scenario_id).description}\n\n"
+        f"Current configuration:\n{table.space.format_action(Reconfigure(item.start_config))}\n\n"
+        f"Executor memory budget: {item.budget}\n\n"
+        f"What went wrong:\n{_failure_text(run)}\n\n"
+        f"Runtime metrics:\n{metrics}"
+    )
+
+
+def build_messages(table: ReplayTable, item: Item, seed: int) -> list[dict[str, str]]:
+    """The system and user messages of ``item``, showing the run :func:`shown_run` draws for ``seed``."""
+    run = shown_run(table, item, seed)
+    return [
+        {"role": "system", "content": _system_text(table.space)},
+        {"role": "user", "content": _user_text(table, item, run)},
+    ]
