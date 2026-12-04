@@ -372,17 +372,24 @@ def save_assembled_table(plan: Plan, output_dir: Path) -> ReplayTable:
 def add_plan_arguments(parser: argparse.ArgumentParser) -> None:
     """The options :func:`build_plan` reads, shared by the local and the Modal recorder."""
     parser.add_argument(
-        "--output_dir", type=Path, required=True, help="where raw runs, event logs and the table go; a rerun resumes"
+        "--output_dir",
+        type=Path,
+        required=True,
+        help="Directory the raw runs, the event logs and the table go to; a rerun resumes the recording in it.",
     )
     parser.add_argument(
-        "--action_space", type=Path, help="a JSON file mapping each parameter to its values; the full grid if omitted"
+        "--action_space", type=Path, help="A JSON file mapping each parameter to its values (default: the full grid)."
     )
-    parser.add_argument("--scenarios", help="comma-separated scenario ids to record; every scenario if omitted")
-    parser.add_argument("--repeats", type=int, default=2, help="runs per (scenario, configuration) cell")
+    parser.add_argument("--scenarios", help="Comma-separated scenario ids to record (default: every scenario).")
+    parser.add_argument(
+        "--repeats", type=int, default=2, help="Runs per (scenario, configuration) cell (default: %(default)s)."
+    )
 
 
 def build_plan(options: argparse.Namespace) -> Plan:
-    """The plan :func:`add_plan_arguments`'s options describe; raises on an unknown scenario."""
+    """The plan :func:`add_plan_arguments`'s options describe. Raises ValueError on an unknown scenario and on an
+    ``--action_space`` file that holds no JSON object :class:`ActionSpace` accepts, and OSError on one it cannot
+    read."""
     if options.action_space is None:
         space = ACTION_SPACE
     else:
@@ -415,7 +422,12 @@ def _completed(
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     add_plan_arguments(parser)
-    parser.add_argument("--workers", type=int, default=1, help="cells run at once, each its own Spark application")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Cells run at once, each its own Spark application (default: %(default)s).",
+    )
     options, plan = parse_plan(parser, argv)
     pending = pending_cells(plan, read_raw_runs(options.output_dir))
     print(f"{len(pending)} of the plan's {len(plan.cells())} cells to run", flush=True)

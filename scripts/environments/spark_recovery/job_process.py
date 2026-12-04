@@ -92,10 +92,10 @@ def _json_object(text: str) -> dict[str, object]:
 def parse_job_arguments(argv: Sequence[str] | None = None) -> JobArguments:
     """The arguments of a :func:`build_job_command` command line, without its interpreter and script."""
     parser = argparse.ArgumentParser(description="Runs one Spark job and saves its JobResult.")
-    parser.add_argument("--job", required=True, choices=sorted(JOB_DESCRIPTIONS), help="the job template")
-    parser.add_argument("--parameters", required=True, type=_json_object, help="the scenario's parameters as JSON")
-    parser.add_argument("--configuration", required=True, type=_json_object, help="the configuration as JSON")
-    parser.add_argument("--output_dir", required=True, type=Path, help="where the result and the event log go")
+    parser.add_argument("--job", required=True, choices=sorted(JOB_DESCRIPTIONS), help="The job template.")
+    parser.add_argument("--parameters", required=True, type=_json_object, help="The scenario's parameters as JSON.")
+    parser.add_argument("--configuration", required=True, type=_json_object, help="The configuration as JSON.")
+    parser.add_argument("--output_dir", required=True, type=Path, help="Directory the result and the event log go to.")
     options = parser.parse_args(argv)
     return JobArguments(options.job, options.parameters, options.configuration, options.output_dir)
 

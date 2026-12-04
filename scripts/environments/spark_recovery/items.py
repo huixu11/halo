@@ -1,13 +1,13 @@
 """The items of a replay table: a scenario, a start configuration none of whose runs succeeded, and an executor-memory
-budget to recover it within. Items are built for chosen scenarios and sampled by seed."""
+budget to recover it within, built for every scenario or for chosen ones."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from scripts.environments.spark_recovery.action_space import configuration_key
-from scripts.environments.spark_recovery.replay_table import ReplayTable, draw_key, draw_number
+from scripts.environments.spark_recovery.replay_table import ReplayTable
 
 
 @dataclass(frozen=True)
@@ -41,12 +41,3 @@ def build_items(table: ReplayTable, *, scenario_ids: Collection[str] | None = No
         if space.is_within_budget(configuration, budget)
         and not any(run.succeeded for run in table.cell_runs(scenario.scenario_id, configuration))
     ]
-
-
-def sample_items(items: Sequence[Item], count: int, seed: int) -> list[Item]:
-    """The first ``count`` of ``items`` ordered by :func:`draw_number` of ``draw_key(seed, item_id)``: a sample
-    without replacement that neither the order of ``items`` nor the Python version changes. Raises when there are
-    fewer."""
-    if not 0 <= count <= len(items):
-        raise ValueError(f"cannot sample {count} items from a pool of {len(items)}")
-    return sorted(items, key=lambda item: draw_number(draw_key(seed, item.item_id)))[:count]

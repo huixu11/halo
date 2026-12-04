@@ -129,17 +129,18 @@ def evaluate_policy(table: ReplayTable, items: Sequence[Item], policy: Policy, s
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--table", type=Path, required=True, help="the replay table's directory")
+    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
     parser.add_argument(
         "--split",
         type=Path,
         required=True,
-        help="the scenario split's JSON file; the baselines fit on its train items",
+        help="The scenario split's JSON file, on whose train items the fixed configuration and the budget rule are "
+        "fitted.",
     )
-    parser.add_argument("--seed", type=int, required=True, help="seed of the shown and the replayed runs")
-    parser.add_argument("--items", type=int, default=ITEMS_PER_DRAW, help="items per draw (default: %(default)s)")
+    parser.add_argument("--seed", type=int, required=True, help="Seed of the shown and the replayed runs.")
+    parser.add_argument("--items", type=int, default=ITEMS_PER_DRAW, help="Items per draw (default: %(default)s).")
     parser.add_argument(
-        "--draw", type=int, default=REPORTED_DRAW, help="draw of the held-out pool to score on (default: %(default)s)"
+        "--draw", type=int, default=REPORTED_DRAW, help="Draw of the held-out pool to score on (default: %(default)s)."
     )
     options = parser.parse_args(argv)
     table = load_replay_table(options.table)

@@ -45,7 +45,7 @@ def test_every_grid_parameter_but_the_memory_has_a_default_on_the_grid_and_so_do
     ("configuration", "problem"),
     [
         ({"spark.sql.shuffle.partitions": "4"}, "lacks spark.executor.memory"),
-        ({MEMORY_PARAMETER: "1g", "spark.driver.memory": "8g"}, r"names \['spark.driver.memory'\], which are no"),
+        ({MEMORY_PARAMETER: "1g", "spark.driver.memory": "8g"}, r"\['spark.driver.memory'\], which no run varies"),
     ],
     ids=["no-memory", "a-fixed-setting"],
 )

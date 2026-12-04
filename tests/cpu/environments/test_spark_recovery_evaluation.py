@@ -1,6 +1,7 @@
 """The Spark recovery eval: disjoint draws of the held-out pool ordered by the sha256 of the item id, a loop that asks a
 model every item with bounded concurrency and stops on a failed request, answers scored into per-item records and
-summaries overall and per job, and the boundary that keeps every module but the eval command free of halo."""
+summaries overall and per job, the boundary that keeps every module but the eval command free of halo, and the
+snake_case spelling of every flag the folder's modules declare."""
 
 import asyncio
 import json
@@ -22,7 +23,7 @@ from scripts.environments.spark_recovery.prompts import build_messages, shown_ru
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord
 from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
 from scripts.environments.spark_recovery.scoring import Summary
-from tests.cpu.environments.spark_recovery_sources import SPARK_RECOVERY, imported_modules
+from tests.cpu.environments.spark_recovery_sources import SPARK_RECOVERY, declared_flags, imported_modules
 from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, config, scenario
 
 EVAL_COMMAND = SPARK_RECOVERY / "evaluate.py"
@@ -227,6 +228,14 @@ def test_only_the_eval_command_imports_halo_or_the_shared_cli_arguments():
             if module.split(".")[0] == "halo" or module.split(".")[:2] == ["scripts", "cli_arguments"]
         )
         assert bool(halo) == (path == EVAL_COMMAND), f"{path.name} imports {halo}"
+
+
+def test_every_flag_a_module_of_the_folder_declares_is_snake_case():
+    """One spelling across the folder's commands, the one the shared CLI arguments use."""
+    declared = {path.name: declared_flags(path) for path in sorted(SPARK_RECOVERY.glob("*.py"))}
+    hyphenated = [f"{name} {flag}" for name, flags in declared.items() for flag in sorted(flags) if "-" in flag[2:]]
+    assert not hyphenated, f"spell each flag in snake_case: {hyphenated}"
+    assert {"--output_dir", "--action_space"} <= declared["recorder.py"], "the reader misses the recorder's flags"
 
 
 if __name__ == "__main__":

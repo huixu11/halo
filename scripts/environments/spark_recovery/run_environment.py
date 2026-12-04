@@ -1,6 +1,7 @@
-"""The fixed environment of every recorded Spark run: the settings no configuration changes, the value each
-action-space parameter takes when a configuration leaves it out, the cluster the job runs on, the job process's
-environment variables and its time limit."""
+"""The fixed environment of every recorded Spark run: the settings no configuration changes, the value a parameter takes
+when a configuration leaves it out (each ACTION_SPACE parameter but the executor memory, which a configuration always
+sets, and the executor cores), the cluster the job runs on, the job process's environment variables and its time
+limit."""
 
 from __future__ import annotations
 
@@ -48,13 +49,14 @@ FIXED_ENVIRONMENT = {
 def resolve_spark_settings(configuration: Mapping[str, str], event_log_dir: Path, local_dir: Path) -> dict[str, str]:
     """Every Spark setting of a run of ``configuration``: :data:`FIXED_SPARK_SETTINGS`, the configuration's values
     over :data:`PARAMETER_DEFAULTS`, and the run's event log and scratch directories. Raises when the configuration
-    lacks the executor memory or names anything but action-space parameters."""
+    lacks the executor memory or names a parameter other than it and those of :data:`PARAMETER_DEFAULTS`."""
     if MEMORY_PARAMETER not in configuration:
         raise ValueError(f"the configuration lacks {MEMORY_PARAMETER}, which sizes the executor")
     if unknown := sorted(set(configuration) - {MEMORY_PARAMETER, *PARAMETER_DEFAULTS}):
         raise ValueError(
-            f"the configuration names {unknown}, which are no action-space parameters: FIXED_SPARK_SETTINGS holds "
-            "the settings every run shares"
+            f"the configuration names {unknown}, which no run varies: a run varies only {MEMORY_PARAMETER} and the "
+            "parameters with a default in PARAMETER_DEFAULTS, while FIXED_SPARK_SETTINGS holds the settings every run "
+            "shares"
         )
     return {
         **FIXED_SPARK_SETTINGS,

@@ -1,9 +1,9 @@
 """Spark recovery items: one per scenario, budget and start configuration within it none of whose runs succeeded, built
-for chosen scenarios, with a stable id, and sampled by the sha256 draw of the seed and the item id."""
+for chosen scenarios, with a stable id."""
 
 import pytest
 
-from scripts.environments.spark_recovery.items import Item, build_items, sample_items
+from scripts.environments.spark_recovery.items import Item, build_items
 from scripts.environments.spark_recovery.replay_table import ReplayTable
 from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, build_runs, config, scenario
 
@@ -71,35 +71,6 @@ def test_an_item_id_is_stable_and_tells_items_apart():
     reordered = dict(reversed(start.items()))
     assert Item("a", reordered, "1g").item_id == Item("a", start, "1g").item_id
     assert Item("a", start, "1g").item_id != Item("a", start, "2g").item_id
-
-
-def test_a_sample_takes_the_items_whose_draw_comes_first():
-    """At seed 1 an item draws sha256 of "1|" and its id, such as
-    ``1|a|2g|{"spark.executor.memory":"1g","spark.sql.shuffle.partitions":"4"}``. The seven join items' digests begin
-    2c133d1f (budget 2g, start 1g/4), 31c36c64 (2g, 2g/200), 36950a8f (512m, 512m/4), 69515eff (2g, 2g/4), 72dfb20f
-    (1g, 512m/4), af1da7b1 (1g, 1g/4) and bcbe2634 (2g, 512m/4)."""
-    join = build_items(_table(), scenario_ids={"a"})
-    assert _cells(sample_items(join, 3, seed=1)) == [
-        ("a", "2g", "1g", "4"),
-        ("a", "2g", "2g", "200"),
-        ("a", "512m", "512m", "4"),
-    ]
-
-
-def test_a_seeded_sample_is_drawn_without_replacement():
-    items = build_items(_table())
-    sample = sample_items(items, 6, seed=3)
-    assert sample == sample_items(items, 6, seed=3)
-    assert sample != sample_items(items, 6, seed=4)
-    assert len({item.item_id for item in sample}) == 6
-    assert all(item in items for item in sample)
-    assert sample == sample_items(items[::-1], 6, seed=3), "the pool's order does not change the sample"
-    assert sample == sample_items(items, 7, seed=3)[:6], "a larger sample only adds items"
-    assert sorted(item.item_id for item in sample_items(items, 18, seed=3)) == sorted(item.item_id for item in items)
-    assert sample_items(items, 0, seed=3) == []
-    for count in (19, -1):
-        with pytest.raises(ValueError, match=f"cannot sample {count} items from a pool of 18"):
-            sample_items(items, count, seed=3)
 
 
 if __name__ == "__main__":

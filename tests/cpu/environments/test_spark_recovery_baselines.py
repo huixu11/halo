@@ -5,6 +5,7 @@ held-out pool."""
 
 import json
 import os
+import random
 import statistics
 import subprocess
 import sys
@@ -27,7 +28,7 @@ from scripts.environments.spark_recovery.baselines import (
     oracle_answer,
 )
 from scripts.environments.spark_recovery.evaluation import ITEMS_PER_DRAW, REPORTED_DRAW, heldout_draw
-from scripts.environments.spark_recovery.items import Item, build_items, sample_items
+from scripts.environments.spark_recovery.items import Item, build_items
 from scripts.environments.spark_recovery.prompts import shown_run
 from scripts.environments.spark_recovery.replay_table import ReplayTable, save_replay_table
 from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
@@ -199,7 +200,7 @@ def test_the_fit_by_scenario_and_budget_picks_what_scoring_every_item_picks():
     """The (scenario, budget) groups hold 1, 2 and 3 join items and 2, 4 and 6 collect items. Counting each group once
     would pick 512m/200 on the join items (1.9/3 over 1.8/3 for 1g/200), and the collect items tie at 0."""
     subsets = [ITEMS, JOIN_ITEMS, COLLECT_ITEMS]
-    subsets += [sample_items(ITEMS, count, seed) for seed in range(4) for count in range(1, len(ITEMS) + 1)]
+    subsets += [random.Random(seed).sample(ITEMS, count) for seed in range(4) for count in range(1, len(ITEMS) + 1)]
     for subset in subsets:
         assert best_fixed_configuration(TABLE, subset) == _per_item_best_configuration(TABLE, subset)
         assert best_budget_setting(TABLE, subset) == _per_item_best_setting(TABLE, subset)
