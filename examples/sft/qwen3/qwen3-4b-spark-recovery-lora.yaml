@@ -1,0 +1,48 @@
+# SFT — Qwen3-4B-Instruct-2507 LoRA on the Spark recovery rows, one GPU: a failed Spark run's prompt and the target
+# answer, the loss on the assistant turn alone (train_on_completions_only, Halo's default).
+# The first stage of scripts/environments/spark_recovery/train.py, which writes sft.jsonl from a replay table and a
+# split, runs this recipe from the directory holding it and merges the final adapter into the base.
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
+#   from the directory holding sft.jsonl, as train.py does.
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+# --- Dataset ---
+dataset:
+- sft.jsonl
+conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
+
+# --- LoRA (rank: TRL's default 16) ---
+use_peft: true
+lora_alpha: 16
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 8
+gradient_accumulation_steps: 2
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+
+# --- Sequence Length ---
+max_length: 1024
+packing: false
+
+# --- Output ---
+output_dir: checkpoints/sft-qwen3-4b-spark-recovery-lora
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1

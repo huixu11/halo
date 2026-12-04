@@ -1,17 +1,17 @@
-"""The Spark recovery eval on Modal, apart from Modal: the vLLM server's argument list, the eval command each seed runs
-on flags the command declares and with no key on it, the seeds a run takes, the output directory refused inside the
-repository or over an earlier result, and Modal imported by the modal_* runners alone."""
+"""The Spark recovery eval on Modal, apart from Modal: the vLLM server's argument list, serving a Hub model or a
+checkpoint directory under the name the eval asks for, the eval command each seed runs on flags the command declares
+and with no key on it, the seeds a run takes, where each seed's results land, and Modal imported by the modal_*
+runners alone."""
 
 from pathlib import PurePosixPath
 
 import pytest
 
+from scripts.environments.spark_recovery.repository import REPO_ROOT
 from scripts.environments.spark_recovery.served_eval import (
-    REPO_ROOT,
     build_eval_command,
     build_serve_command,
     parse_seeds,
-    reject_output_dir,
     seed_output_paths,
 )
 from tests.cpu.environments.spark_recovery_sources import SPARK_RECOVERY, declared_flags, imported_modules
@@ -20,8 +20,8 @@ MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 TUNNEL = "https://tunnel.example/v1"
 
 
-def test_the_server_serves_the_model_under_its_own_name_with_no_weight_sync_flag_and_no_key():
-    assert build_serve_command(MODEL, 8000) == [
+def test_the_server_serves_the_model_under_the_name_the_eval_asks_for_with_no_weight_sync_flag_and_no_key():
+    assert build_serve_command(MODEL, MODEL, 8000) == [
         "vllm",
         "serve",
         MODEL,
@@ -36,8 +36,11 @@ def test_the_server_serves_the_model_under_its_own_name_with_no_weight_sync_flag
         "--port",
         "8000",
     ]
-    other = build_serve_command("org/model", 8123)
+    other = build_serve_command("org/model", "org/model", 8123)
     assert other[2:5] == ["org/model", "--served-model-name", "org/model"] and other[-2:] == ["--port", "8123"]
+    checkpoint = build_serve_command("/checkpoints/sft-smoke/merged", "sft-smoke", 8000)
+    assert checkpoint[2:5] == ["/checkpoints/sft-smoke/merged", "--served-model-name", "sft-smoke"]
+    assert checkpoint[5:] == build_serve_command(MODEL, MODEL, 8000)[5:]
 
 
 def test_each_seed_runs_the_eval_command_on_flags_it_declares_and_with_no_key():
@@ -82,17 +85,9 @@ def test_seeds_are_distinct_non_negative_integers_in_the_order_given():
             parse_seeds(text)
 
 
-def test_the_output_directory_lies_outside_the_repository_and_holds_no_result_of_the_seeds(tmp_path):
+def test_each_seeds_report_and_records_land_under_its_own_names(tmp_path):
     assert seed_output_paths(tmp_path, 3) == (tmp_path / "report-seed3.json", tmp_path / "records-seed3.jsonl")
-    for inside in (REPO_ROOT, REPO_ROOT / "eval-results", REPO_ROOT / "scripts" / ".." / "eval-results"):
-        with pytest.raises(ValueError, match="lies inside the repository"):
-            reject_output_dir(inside, (0,))
-    reject_output_dir(tmp_path / "new", (0, 1, 2))
-    reject_output_dir(REPO_ROOT.parent / f"{REPO_ROOT.name}-results", (0,))
-    seed_output_paths(tmp_path, 1)[1].write_text("", encoding="utf-8")
-    with pytest.raises(ValueError, match="already holds records-seed1.jsonl"):
-        reject_output_dir(tmp_path, (0, 1))
-    reject_output_dir(tmp_path, (0, 2))
+    assert len({path for seed in (0, 1, 2) for path in seed_output_paths(tmp_path, seed)}) == 6
 
 
 def test_only_the_modal_runners_import_modal():

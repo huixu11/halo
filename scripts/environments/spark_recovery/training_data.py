@@ -41,6 +41,9 @@ from scripts.environments.spark_recovery.scoring import expected_score, expected
 
 # How far below the best expected score a configuration may fall and still be a target.
 TARGET_TOLERANCE = 0.05
+# Candidate completions per GRPO row, and the seed of their draws from the grid.
+CANDIDATES = 8
+DRAW_SEED = 0
 SFT_FILE = "sft.jsonl"
 GRPO_FILE = "grpo.jsonl"
 
@@ -194,10 +197,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--output_dir", type=Path, required=True, help=f"Directory to write {SFT_FILE} and {GRPO_FILE} to."
     )
     parser.add_argument(
-        "--seed", type=int, default=0, help="Seed of the GRPO rows' draws from the grid (default: %(default)s)."
+        "--seed",
+        type=int,
+        default=DRAW_SEED,
+        help="Seed of the GRPO rows' draws from the grid (default: %(default)s).",
     )
     parser.add_argument(
-        "--candidates", type=int, default=8, help="Candidate completions per GRPO row (default: %(default)s)."
+        "--candidates", type=int, default=CANDIDATES, help="Candidate completions per GRPO row (default: %(default)s)."
     )
     options = parser.parse_args(argv)
     if options.candidates < 2:

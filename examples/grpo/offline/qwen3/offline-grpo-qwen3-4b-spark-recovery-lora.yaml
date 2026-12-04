@@ -1,0 +1,59 @@
+# Offline GRPO — Qwen3-4B-Instruct-2507 LoRA on the Spark recovery candidates, one GPU: a failed Spark run's prompt and
+# 8 candidate answers, each rewarded with its expected score on the replay table. See
+# agent-docs/training-methods/grpo/offline.md.
+# The second stage of scripts/environments/spark_recovery/train.py, which writes grpo.jsonl, trains this recipe on the
+# SFT stage's merged checkpoint in place of the base below and merges the final adapter into that checkpoint.
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/grpo/offline.py <this config> \
+#   --model_name_or_path=<merged SFT checkpoint>, from the directory holding grpo.jsonl, as train.py does.
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+# --- Dataset ---
+dataset:
+- grpo.jsonl
+
+# --- LoRA (the SFT stage's: rank TRL's default 16) ---
+use_peft: true
+lora_alpha: 16
+lora_dropout: 0.0                     # the trainer drops dropout (disable_dropout); this states it
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Offline GRPO Hyperparameters ---
+advantage_method: z_norm              # sums to zero per group: escalation gains only in groups where it scores best
+loss_type: dapo                       # token mean over every row of the optimizer step, each weighted 1/group_size
+initial_min_log_prob: -0.5            # schedules to -3.0
+
+# --- Training ---
+per_device_train_batch_size: 8        # 64 rows, 8 groups, per optimizer step
+gradient_accumulation_steps: 8
+num_train_epochs: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 2.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+
+# --- Sequence Lengths ---
+max_prompt_length: 1024               # the default 512 would cut these prompts from the left
+max_completion_length: 128            # an answer runs at most 64 tokens, the turn's markers included
+
+# --- Output ---
+output_dir: checkpoints/offline-grpo-qwen3-4b-spark-recovery-lora
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
