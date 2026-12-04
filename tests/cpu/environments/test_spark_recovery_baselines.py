@@ -247,7 +247,8 @@ def test_the_entry_point_scores_each_baseline_on_a_draw_of_the_held_out_pool(tmp
     """Draw 1 of 4 items holds the fifth to eighth collect items in the sha256 order of their ids, one at the 512m
     budget, which the fixed 1g/200 goes over while the budget rule's 200 partitions stay within every budget. Both fits
     read the train scenario's join items alone: a fit taking in the reserved spill's items, or one on the held-out
-    collect's, would pick 4 partitions. The script runs on its own import path, as a user starts it."""
+    collect's, would pick 4 partitions. The runs show no error and no metrics, so the runbook answers as memory-max
+    does. The script runs on its own import path, as a user starts it."""
     assert [item.budget for item in heldout_draw(TABLE, SPLIT, 4, 1)] == ["1g", "512m", "2g", "2g"]
     command = [sys.executable, str(SCRIPT), *_saved_inputs(tmp_path), "--seed", "5", "--items", "4", "--draw", "1"]
     environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
@@ -273,6 +274,7 @@ def test_the_entry_point_scores_each_baseline_on_a_draw_of_the_held_out_pool(tmp
             "mean_score": 0.0,
             "budget_violation_rate": 0.0,
         },
+        {"baseline": "runbook", **configured, "mean_score": 0.0, "budget_violation_rate": 0.0},
         {"baseline": "oracle", **escalated, "mean_score": 1.0, "budget_violation_rate": 0.0},
     ]
 

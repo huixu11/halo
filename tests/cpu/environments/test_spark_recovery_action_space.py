@@ -8,7 +8,10 @@ import pytest
 
 from scripts.environments.spark_recovery.action_space import (
     ACTION_SPACE,
+    ADAPTIVE_PARAMETER,
     MEMORY_PARAMETER,
+    PARTITIONS_PARAMETER,
+    RESULT_LIMIT_PARAMETER,
     ActionSpace,
     Escalate,
     Invalid,
@@ -40,7 +43,7 @@ def test_the_grid_holds_five_parameters_in_answer_order_and_108_configurations()
 def test_grid_order_varies_the_first_parameter_slowest():
     configurations = ACTION_SPACE.configurations()
     assert configurations[0] == {name: values[0] for name, values in ACTION_SPACE.parameters.items()}
-    assert configurations[1] == {**configurations[0], "spark.driver.maxResultSize": "1g"}
+    assert configurations[1] == {**configurations[0], RESULT_LIMIT_PARAMETER: "1g"}
     assert configurations[-1] == {name: values[-1] for name, values in ACTION_SPACE.parameters.items()}
     assert [configuration[MEMORY_PARAMETER] for configuration in configurations[::36]] == ["512m", "1g", "2g"]
 
@@ -66,12 +69,12 @@ def test_a_memory_size_is_a_whole_number_of_megabytes_or_gigabytes(size):
 @pytest.mark.parametrize(
     ("parameters", "message"),
     [
-        ({"spark.sql.shuffle.partitions": ("4",)}, "holds spark.executor.memory"),
+        ({PARTITIONS_PARAMETER: ("4",)}, "holds spark.executor.memory"),
         ({MEMORY_PARAMETER: ()}, "distinct non-empty lowercase strings"),
         ({MEMORY_PARAMETER: ("1g", "1g")}, "distinct non-empty lowercase strings"),
         ({MEMORY_PARAMETER: ("1G",)}, "distinct non-empty lowercase strings"),
         ({MEMORY_PARAMETER: "1g"}, "distinct non-empty lowercase strings"),
-        ({MEMORY_PARAMETER: ("1g",), "spark.sql.shuffle.partitions": (32,)}, "distinct non-empty lowercase strings"),
+        ({MEMORY_PARAMETER: ("1g",), PARTITIONS_PARAMETER: (32,)}, "distinct non-empty lowercase strings"),
         ({MEMORY_PARAMETER: ("1024m", "1g")}, "two of one size"),
         ({MEMORY_PARAMETER: ("1g", "lots")}, "is not <int>m or <int>g"),
     ],
@@ -117,13 +120,13 @@ def test_the_first_object_is_the_answer_whatever_text_surrounds_it():
         ("{spark.executor.memory: 1g}", "does not decode"),
         (json.dumps(ANSWER)[:-1], "does not decode"),
         ('{"a": ' * 100_000 + "1" + "}" * 100_000, "does not decode"),
-        (json.dumps({**ANSWER, "spark.sql.shuffle.partitions": 32.0}), "not a string, an integer or a boolean"),
-        (json.dumps({**ANSWER, "spark.sql.shuffle.partitions": None}), "not a string, an integer or a boolean"),
-        (json.dumps({**ANSWER, "spark.sql.shuffle.partitions": ["32"]}), "not a string, an integer or a boolean"),
-        (json.dumps({**ANSWER, "spark.sql.shuffle.partitions": {"n": 32}}), "not a string, an integer or a boolean"),
-        (json.dumps({**ANSWER, "spark.sql.shuffle.partitions": 64}), r"partitions = '64' is not one of"),
-        (json.dumps({**ANSWER, "spark.sql.shuffle.partitions": "64"}), r"partitions = '64' is not one of"),
-        (json.dumps({**ANSWER, "spark.sql.adaptive.enabled": 1}), r"enabled = '1' is not one of"),
+        (json.dumps({**ANSWER, PARTITIONS_PARAMETER: 32.0}), "not a string, an integer or a boolean"),
+        (json.dumps({**ANSWER, PARTITIONS_PARAMETER: None}), "not a string, an integer or a boolean"),
+        (json.dumps({**ANSWER, PARTITIONS_PARAMETER: ["32"]}), "not a string, an integer or a boolean"),
+        (json.dumps({**ANSWER, PARTITIONS_PARAMETER: {"n": 32}}), "not a string, an integer or a boolean"),
+        (json.dumps({**ANSWER, PARTITIONS_PARAMETER: 64}), r"partitions = '64' is not one of"),
+        (json.dumps({**ANSWER, PARTITIONS_PARAMETER: "64"}), r"partitions = '64' is not one of"),
+        (json.dumps({**ANSWER, ADAPTIVE_PARAMETER: 1}), r"enabled = '1' is not one of"),
         (json.dumps({**ANSWER, MEMORY_PARAMETER: "4g"}), r"memory = '4g' is not one of"),
         (json.dumps({k: v for k, v in ANSWER.items() if k != MEMORY_PARAMETER}), r"lacks \['spark.executor.memory'\]"),
         (json.dumps({**ANSWER, "spark.executor.cores": "4"}), r"off the action space: \['spark.executor.cores'\]"),

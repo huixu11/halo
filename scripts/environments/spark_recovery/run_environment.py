@@ -8,7 +8,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from scripts.environments.spark_recovery.action_space import MEMORY_PARAMETER, memory_bytes
+from scripts.environments.spark_recovery.action_space import (
+    ADAPTIVE_PARAMETER,
+    BROADCAST_PARAMETER,
+    MEMORY_PARAMETER,
+    PARTITIONS_PARAMETER,
+    RESULT_LIMIT_PARAMETER,
+    memory_bytes,
+)
 
 # The whole job process, JVM start and teardown included: a run still going then is recorded as a timeout.
 TIME_LIMIT_S = 300
@@ -28,10 +35,10 @@ FIXED_SPARK_SETTINGS = {
     "spark.executor.metrics.pollingInterval": "250ms",
 }
 PARAMETER_DEFAULTS = {
-    "spark.sql.shuffle.partitions": "200",
-    "spark.sql.adaptive.enabled": "true",
-    "spark.sql.autoBroadcastJoinThreshold": "10m",
-    "spark.driver.maxResultSize": "1g",
+    PARTITIONS_PARAMETER: "200",
+    ADAPTIVE_PARAMETER: "true",
+    BROADCAST_PARAMETER: "10m",
+    RESULT_LIMIT_PARAMETER: "1g",
     # Off ACTION_SPACE's grid: its runs take 4 cores, and a grid read from a file may still name them.
     CORES_PARAMETER: "4",
 }

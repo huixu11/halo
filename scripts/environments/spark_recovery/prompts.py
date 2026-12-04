@@ -14,6 +14,16 @@ from scripts.environments.spark_recovery.action_space import (
 from scripts.environments.spark_recovery.items import Item
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, draw_key
 
+USER_TEMPLATE = (
+    "Job:\n{job}\n\n"
+    "Current configuration:\n{configuration}\n\n"
+    "Executor memory budget: {budget}\n\n"
+    "What went wrong:\n{failure}\n\n"
+    "Runtime metrics:\n{metrics}"
+)
+METRIC_LINE = "{name}: {value}"
+NO_METRICS = "none recorded"
+
 
 def start_runs(table: ReplayTable, item: Item) -> tuple[RunRecord, ...]:
     """The runs of ``item``'s start cell, ordered by repeat. Raises when one succeeded, since an item starts from a
@@ -61,13 +71,13 @@ def _failure_text(run: RunRecord) -> str:
 
 
 def _user_text(table: ReplayTable, item: Item, run: RunRecord) -> str:
-    metrics = "\n".join(f"{name}: {value}" for name, value in run.metrics.items()) or "none recorded"
-    return (
-        f"Job:\n{table.require_scenario(item.scenario_id).description}\n\n"
-        f"Current configuration:\n{table.space.format_action(Reconfigure(item.start_config))}\n\n"
-        f"Executor memory budget: {item.budget}\n\n"
-        f"What went wrong:\n{_failure_text(run)}\n\n"
-        f"Runtime metrics:\n{metrics}"
+    metrics = "\n".join(METRIC_LINE.format(name=name, value=value) for name, value in run.metrics.items())
+    return USER_TEMPLATE.format(
+        job=table.require_scenario(item.scenario_id).description,
+        configuration=table.space.format_action(Reconfigure(item.start_config)),
+        budget=item.budget,
+        failure=_failure_text(run),
+        metrics=metrics or NO_METRICS,
     )
 
 

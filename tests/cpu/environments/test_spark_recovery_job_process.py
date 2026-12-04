@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.environments.spark_recovery.action_space import MEMORY_PARAMETER, RESULT_LIMIT_PARAMETER
 from scripts.environments.spark_recovery.job_process import (
     EVENT_LOG_DIR,
     JOB_SCRIPT,
@@ -37,7 +38,7 @@ def test_the_digest_counts_the_rows_and_ignores_only_their_order():
 
 def test_the_job_command_round_trips_to_the_jobs_arguments(tmp_path):
     scenario = build_scenarios()[1]
-    configuration = {"spark.executor.memory": "512m", "spark.driver.maxResultSize": "64m"}
+    configuration = {MEMORY_PARAMETER: "512m", RESULT_LIMIT_PARAMETER: "64m"}
     command = build_job_command(scenario, configuration, tmp_path)
     assert command[:2] == [sys.executable, str(JOB_SCRIPT)]
     assert parse_job_arguments(command[2:]) == JobArguments(

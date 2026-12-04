@@ -16,7 +16,7 @@ from scripts.environments.spark_recovery.replay_table import (
     load_replay_table,
     save_replay_table,
 )
-from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, build_runs, config, scenario
+from tests.cpu.environments.spark_recovery_tables import PARTITIONS, SMALL_SPACE, build_runs, config, scenario
 
 ALL_FAIL = {(memory, partitions): [("failed", 30.0)] for memory in ("512m", "1g", "2g") for partitions in ("4", "200")}
 
@@ -28,10 +28,10 @@ def _recorded_table() -> ReplayTable:
             "a",
             configuration,
             repeat,
-            "success" if configuration["spark.sql.shuffle.partitions"] == "200" else "failed",
+            "success" if configuration[PARTITIONS] == "200" else "failed",
             12.5 + repeat,
-            None if configuration["spark.sql.shuffle.partitions"] == "200" else "SparkOutOfMemoryError",
-            None if configuration["spark.sql.shuffle.partitions"] == "200" else f"Unable to acquire memory ({repeat})",
+            None if configuration[PARTITIONS] == "200" else "SparkOutOfMemoryError",
+            None if configuration[PARTITIONS] == "200" else f"Unable to acquire memory ({repeat})",
             {"shuffle_spill_bytes": 4096 * repeat, "peak_memory": "380m", "failed_tasks": repeat},
         )
         for configuration in SMALL_SPACE.configurations()

@@ -12,6 +12,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 MEMORY_PARAMETER = "spark.executor.memory"
+PARTITIONS_PARAMETER = "spark.sql.shuffle.partitions"
+ADAPTIVE_PARAMETER = "spark.sql.adaptive.enabled"
+BROADCAST_PARAMETER = "spark.sql.autoBroadcastJoinThreshold"
+RESULT_LIMIT_PARAMETER = "spark.driver.maxResultSize"
 ESCALATE_ANSWER = {"action": "escalate"}
 
 
@@ -156,9 +160,9 @@ class ActionSpace:
 ACTION_SPACE = ActionSpace(
     {
         MEMORY_PARAMETER: ("512m", "1g", "2g"),
-        "spark.sql.shuffle.partitions": ("4", "32", "200"),
-        "spark.sql.adaptive.enabled": ("false", "true"),
-        "spark.sql.autoBroadcastJoinThreshold": ("-1", "10m", "512m"),
-        "spark.driver.maxResultSize": ("64m", "1g"),
+        PARTITIONS_PARAMETER: ("4", "32", "200"),
+        ADAPTIVE_PARAMETER: ("false", "true"),
+        BROADCAST_PARAMETER: ("-1", "10m", "512m"),
+        RESULT_LIMIT_PARAMETER: ("64m", "1g"),
     }
 )

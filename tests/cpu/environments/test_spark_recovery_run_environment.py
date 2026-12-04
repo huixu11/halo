@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts.environments.spark_recovery.action_space import ACTION_SPACE, MEMORY_PARAMETER
+from scripts.environments.spark_recovery.action_space import (
+    ACTION_SPACE,
+    BROADCAST_PARAMETER,
+    MEMORY_PARAMETER,
+    PARTITIONS_PARAMETER,
+)
 from scripts.environments.spark_recovery.run_environment import (
     CORES_PARAMETER,
     FIXED_SPARK_SETTINGS,
@@ -17,11 +22,11 @@ from scripts.environments.spark_recovery.run_environment import (
 
 
 def test_a_configuration_wins_over_the_defaults_and_the_fixed_settings_hold():
-    configuration = {MEMORY_PARAMETER: "512m", "spark.sql.shuffle.partitions": "4"}
+    configuration = {MEMORY_PARAMETER: "512m", PARTITIONS_PARAMETER: "4"}
     settings = resolve_spark_settings(configuration, Path("events"), Path("local"))
     assert settings[MEMORY_PARAMETER] == "512m"
-    assert settings["spark.sql.shuffle.partitions"] == "4"
-    assert settings["spark.sql.autoBroadcastJoinThreshold"] == "10m", "a parameter left out takes its default"
+    assert settings[PARTITIONS_PARAMETER] == "4"
+    assert settings[BROADCAST_PARAMETER] == "10m", "a parameter left out takes its default"
     assert settings["spark.task.maxFailures"] == "2"
     assert settings["spark.eventLog.compress"] == "false", "the recorder reads the event log as plain text"
     assert (settings["spark.eventLog.dir"], settings["spark.local.dir"]) == ("events", "local")
@@ -44,7 +49,7 @@ def test_every_grid_parameter_but_the_memory_has_a_default_on_the_grid_and_so_do
 @pytest.mark.parametrize(
     ("configuration", "problem"),
     [
-        ({"spark.sql.shuffle.partitions": "4"}, "lacks spark.executor.memory"),
+        ({PARTITIONS_PARAMETER: "4"}, "lacks spark.executor.memory"),
         ({MEMORY_PARAMETER: "1g", "spark.driver.memory": "8g"}, r"\['spark.driver.memory'\], which no run varies"),
     ],
     ids=["no-memory", "a-fixed-setting"],

@@ -2,10 +2,10 @@
 
 from collections.abc import Mapping, Sequence
 
-from scripts.environments.spark_recovery.action_space import MEMORY_PARAMETER, ActionSpace
+from scripts.environments.spark_recovery.action_space import MEMORY_PARAMETER, PARTITIONS_PARAMETER, ActionSpace
 from scripts.environments.spark_recovery.replay_table import RunRecord, Scenario
 
-PARTITIONS = "spark.sql.shuffle.partitions"
+PARTITIONS = PARTITIONS_PARAMETER
 # Grid order: 512m/4, 512m/200, 1g/4, 1g/200, 2g/4, 2g/200.
 SMALL_SPACE = ActionSpace({MEMORY_PARAMETER: ("512m", "1g", "2g"), PARTITIONS: ("4", "200")})
 

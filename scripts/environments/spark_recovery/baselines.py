@@ -29,8 +29,9 @@ from scripts.environments.spark_recovery.action_space import (  # noqa: E402
 )
 from scripts.environments.spark_recovery.evaluation import ITEMS_PER_DRAW, REPORTED_DRAW, heldout_draw  # noqa: E402
 from scripts.environments.spark_recovery.items import Item, build_items  # noqa: E402
-from scripts.environments.spark_recovery.prompts import shown_run  # noqa: E402
+from scripts.environments.spark_recovery.prompts import build_messages, shown_run  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, load_replay_table  # noqa: E402
+from scripts.environments.spark_recovery.runbook import runbook_action  # noqa: E402
 from scripts.environments.spark_recovery.scenario_split import load_scenario_split  # noqa: E402
 from scripts.environments.spark_recovery.scoring import (  # noqa: E402
     Summary,
@@ -105,6 +106,13 @@ def fitted_answer(candidate: Mapping[str, str], table: ReplayTable, item: Item, 
     return table.space.format_action(_answer_at(candidate, item.budget))
 
 
+def runbook_answer(table: ReplayTable, item: Item, shown: RunRecord) -> str:
+    """The answer of :func:`runbook_action` to the user message a model reads for ``item`` showing ``shown``; the
+    runbook gets that text and the action space, nothing else."""
+    user = build_messages(table, item, shown)[1]["content"]
+    return table.space.format_action(runbook_action(user, table.space))
+
+
 @functools.cache
 def oracle_action(table: ReplayTable, scenario_id: str, budget: str) -> Action:
     """The action of highest :func:`expected_score_at_budget` for ``scenario_id`` at ``budget``, the first
@@ -154,6 +162,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "always_escalate": (escalate_answer, {}),
         "best_fixed_configuration": (functools.partial(fitted_answer, fixed), {"configuration": fixed}),
         "budget_rule": (functools.partial(fitted_answer, setting), {"setting": setting}),
+        "runbook": (runbook_answer, {}),
         "oracle": (oracle_answer, {}),
     }
     for name, (policy, details) in baselines.items():

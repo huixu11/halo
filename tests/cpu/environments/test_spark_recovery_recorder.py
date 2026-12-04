@@ -13,7 +13,12 @@ from dataclasses import asdict, replace
 import pytest
 
 from scripts.environments.spark_recovery import recorder
-from scripts.environments.spark_recovery.action_space import ACTION_SPACE, MEMORY_PARAMETER, ActionSpace
+from scripts.environments.spark_recovery.action_space import (
+    ACTION_SPACE,
+    MEMORY_PARAMETER,
+    RESULT_LIMIT_PARAMETER,
+    ActionSpace,
+)
 from scripts.environments.spark_recovery.job_process import EVENT_LOG_DIR, RESULT_FILE, JobResult
 from scripts.environments.spark_recovery.recorder import (
     EVENT_LOGS_DIR,
@@ -36,7 +41,7 @@ from scripts.environments.spark_recovery.replay_table import Scenario, load_repl
 from scripts.environments.spark_recovery.run_environment import FIXED_ENVIRONMENT
 from scripts.environments.spark_recovery.scenarios import build_scenarios
 from tests.cpu.environments.spark_recovery_recordings import BROADCAST_FAILURE_EVENTS, BROADCAST_RESULT_SIZE_TEXT
-from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, config, scenario
+from tests.cpu.environments.spark_recovery_tables import PARTITIONS, SMALL_SPACE, config, scenario
 
 # The host the small replay table was recorded on.
 HOST = {
@@ -79,7 +84,7 @@ def test_a_plan_runs_every_scenario_and_configuration_once_per_repeat_whole_repe
     assert [(cell.scenario_id, cell.repeat) for cell in cells[::6]] == [("a", 0), ("b", 0), ("a", 1), ("b", 1)]
     assert [cell.configuration for cell in cells[:6]] == SMALL_SPACE.configurations()
     assert len({cell.stem for cell in cells}) == len(cells)
-    reordered = Cell("a", {"spark.sql.shuffle.partitions": "4", MEMORY_PARAMETER: "1g"}, 1)
+    reordered = Cell("a", {PARTITIONS: "4", MEMORY_PARAMETER: "1g"}, 1)
     in_order = Cell("a", config("1g", "4"), 1)
     assert (reordered.key, reordered.stem) == (in_order.key, in_order.stem)
     with pytest.raises(ValueError, match="at least one scenario once"):
@@ -94,7 +99,7 @@ def _parse_plan(argv: list[str]) -> tuple[argparse.Namespace, Plan]:
 
 def test_the_command_line_plans_the_scenarios_and_the_action_space_it_names(tmp_path):
     space = tmp_path / "space.json"
-    parameters = {MEMORY_PARAMETER: ["512m", "2g"], "spark.driver.maxResultSize": ["64m", "1g"]}
+    parameters = {MEMORY_PARAMETER: ["512m", "2g"], RESULT_LIMIT_PARAMETER: ["64m", "1g"]}
     space.write_text(json.dumps(parameters), encoding="utf-8")
     ids = [scenario.scenario_id for scenario in build_scenarios()]
     options, plan = _parse_plan(
@@ -104,7 +109,7 @@ def test_the_command_line_plans_the_scenarios_and_the_action_space_it_names(tmp_
     assert [scenario.scenario_id for scenario in plan.scenarios] == [ids[2], ids[0]]
     assert dict(plan.space.parameters) == {
         MEMORY_PARAMETER: ("512m", "2g"),
-        "spark.driver.maxResultSize": ("64m", "1g"),
+        RESULT_LIMIT_PARAMETER: ("64m", "1g"),
     }
     assert (plan.repeats, len(plan.cells())) == (2, 2 * 2 * 4)
     _, full = _parse_plan(["--output_dir", "out", "--repeats", "3"])
