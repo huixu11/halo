@@ -1,6 +1,7 @@
 """The Spark recovery scenarios: each runs a template the job script builds with exactly the parameters its builder
-reads, the description a model reads names no size and no cause of failure, and only the job script imports
-PySpark. The job script is read as source, never imported."""
+reads, the scenarios recorded first keep their ids, templates and parameters, the description a model reads names no
+size and no cause of failure, and only the job script imports PySpark. The job script is read as source, never
+imported."""
 
 import ast
 import re
@@ -17,6 +18,82 @@ HINTS = re.compile(
     r"spill\w*|partition\w*|executor\w*|oom)\b",
     re.IGNORECASE,
 )
+# The first scenarios a replay table was recorded from, in recording order, each with its template and parameters:
+# a change to one would leave recorded runs describing a job the scenario no longer runs.
+RECORDED_SCENARIOS = {
+    "skewed_aggregation-hot-customer": (
+        "skewed_aggregation",
+        {
+            "rows": 12_000_000,
+            "partitions": 16,
+            "customers": 200_000,
+            "hot_customer_permille": 600,
+            "amount_values": 3_000_000,
+        },
+    ),
+    "driver_result-wide-collect": (
+        "driver_result",
+        {"rows": 2_000_000, "partitions": 16, "tokens": 2, "hash_rounds": 48},
+    ),
+    "broadcast_join-wide-products": (
+        "broadcast_join",
+        {
+            "products": 1_200_000,
+            "product_partitions": 32,
+            "description_chars": 1000,
+            "regions": 10,
+            "sales": 5_000_000,
+            "sale_partitions": 16,
+        },
+    ),
+    "skewed_aggregation-many-customers": (
+        "skewed_aggregation",
+        {
+            "rows": 6_000_000,
+            "partitions": 16,
+            "customers": 12_000_000,
+            "hot_customer_permille": 10,
+            "amount_values": 3_000_000,
+        },
+    ),
+    "driver_result-over-limit": (
+        "driver_result",
+        {"rows": 6_000_000, "partitions": 96, "tokens": 4, "hash_rounds": 2},
+    ),
+    "range_join-price-bands": (
+        "range_join",
+        {
+            "sales": 7_000_000,
+            "sale_partitions": 16,
+            "price_list": 1_000_000,
+            "price_list_partitions": 8,
+            "bands": 600,
+            "band_width": 100,
+        },
+    ),
+    "shuffled_hash_join-regional-customers": (
+        "shuffled_hash_join",
+        {
+            "customers": 360_000,
+            "customer_partitions": 16,
+            "record_chars": 2000,
+            "segments": 500,
+            "sales": 12_000_000,
+            "sale_partitions": 16,
+        },
+    ),
+    "shuffled_hash_join-national-customers": (
+        "shuffled_hash_join",
+        {
+            "customers": 1_800_000,
+            "customer_partitions": 32,
+            "record_chars": 2000,
+            "segments": 500,
+            "sales": 12_000_000,
+            "sale_partitions": 16,
+        },
+    ),
+}
 
 
 def _builders() -> dict[str, ast.FunctionDef]:
@@ -55,6 +132,13 @@ def test_every_template_has_a_builder_and_every_scenario_carries_what_its_builde
         assert scenario.description == JOB_DESCRIPTIONS[scenario.job]
         assert set(scenario.parameters) == _parameters_read(builders[scenario.job]), scenario.scenario_id
         assert all(isinstance(value, int) and value > 0 for value in scenario.parameters.values())
+
+
+def test_the_recorded_scenarios_lead_the_recording_order_unchanged():
+    recorded = build_scenarios()[: len(RECORDED_SCENARIOS)]
+    assert [scenario.scenario_id for scenario in recorded] == list(RECORDED_SCENARIOS)
+    for scenario in recorded:
+        assert (scenario.job, scenario.parameters) == RECORDED_SCENARIOS[scenario.scenario_id], scenario.scenario_id
 
 
 @pytest.mark.parametrize("job", sorted(JOB_DESCRIPTIONS))

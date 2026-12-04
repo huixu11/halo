@@ -131,12 +131,37 @@ def build_shuffled_hash_join(spark: SparkSession, parameters: Mapping[str, int])
     )
 
 
+def build_exploded_join(spark: SparkSession, parameters: Mapping[str, int]) -> DataFrame:
+    """Sales joined to the products each promotion covers, ``covered_products`` of them per promotion. Spark sizes the
+    rows a promotion explodes into at the size of the promotions table, whatever the number of products it covers, so
+    the covered products look small enough to broadcast when they are not."""
+    slots = F.explode(F.sequence(F.lit(1), F.lit(parameters["covered_products"])))
+    promotions = (
+        spark.range(0, parameters["promotions"], 1, parameters["promotion_partitions"])
+        .select(F.col("id").alias("promotion_id"), slots.alias("slot"))
+        .select(
+            "promotion_id",
+            F.pmod(F.xxhash64("promotion_id", "slot"), F.lit(parameters["products"])).alias("product_id"),
+        )
+    )
+    sales = spark.range(0, parameters["sales"], 1, parameters["sale_partitions"]).select(
+        _hashed("id", 12, parameters["products"]).alias("product_id"),
+        _hashed("id", 13, 100_000).alias("amount_cents"),
+    )
+    return (
+        sales.join(promotions, "product_id")
+        .groupBy("promotion_id")
+        .agg(F.count("*").alias("sales"), F.sum("amount_cents").alias("total_cents"))
+    )
+
+
 JOB_BUILDERS: dict[str, Callable[[SparkSession, Mapping[str, int]], DataFrame]] = {
     "skewed_aggregation": build_skewed_aggregation,
     "driver_result": build_driver_result,
     "broadcast_join": build_broadcast_join,
     "range_join": build_range_join,
     "shuffled_hash_join": build_shuffled_hash_join,
+    "exploded_join": build_exploded_join,
 }
 
 
