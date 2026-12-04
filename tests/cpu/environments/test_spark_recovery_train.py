@@ -1,7 +1,7 @@
 """The Spark recovery training command: a bad stage list, an output directory inside the repository or over an earlier
 run, and an unreadable table or split are refused before anything is written; else it writes the training data, then
-trains and merges each stage in order from the data directory, GRPO on the merged SFT checkpoint, and keeps a summary
-of the rows, each stage's times and the steps its trainer logged."""
+trains and merges SFT alone, or with ``--stages sft,grpo`` GRPO after it on the merged SFT checkpoint, each stage from
+the data directory, and keeps a summary of the rows, each stage's times and the steps its trainer logged."""
 
 import json
 from pathlib import Path
@@ -90,13 +90,13 @@ def _rows(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def test_the_run_writes_the_data_then_trains_and_merges_each_stage_and_keeps_a_summary(inputs, tmp_path, monkeypatch):
+def test_sft_then_grpo_writes_the_data_trains_and_merges_each_and_keeps_a_summary(inputs, tmp_path, monkeypatch):
     table, split = inputs
     output = tmp_path.resolve() / "run"
     commands = _FakeCommands()
     monkeypatch.setattr(train, "_run", commands)
     monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
-    train.main(["--table", str(table), "--split", str(split), "--output_dir", str(output)])
+    train.main(["--table", str(table), "--split", str(split), "--output_dir", str(output), "--stages", "sft,grpo"])
 
     sft_rows, grpo_rows = build_training_rows(TABLE, SPLIT, CANDIDATES, DRAW_SEED)
     assert _rows(output / "data" / "sft.jsonl") == sft_rows
@@ -142,12 +142,12 @@ def test_the_run_writes_the_data_then_trains_and_merges_each_stage_and_keeps_a_s
         }
 
 
-def test_the_sft_stage_alone_stops_after_its_merge(inputs, tmp_path, monkeypatch):
+def test_a_run_trains_the_sft_stage_alone_by_default_and_stops_after_its_merge(inputs, tmp_path, monkeypatch):
     table, split = inputs
     output = tmp_path.resolve() / "run"
     commands = _FakeCommands()
     monkeypatch.setattr(train, "_run", commands)
-    train.main(["--table", str(table), "--split", str(split), "--output_dir", str(output), "--stages", "sft"])
+    train.main(["--table", str(table), "--split", str(split), "--output_dir", str(output)])
     assert _scripts(commands) == [STAGE_RECIPES["sft"].script, MERGE_SCRIPT]
     assert list(json.loads((output / "summary.json").read_text(encoding="utf-8"))["stages"]) == ["sft"]
     assert not (output / "grpo").exists()

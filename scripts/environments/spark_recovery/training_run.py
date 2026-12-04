@@ -13,6 +13,8 @@ Stage = Literal["sft", "grpo"]
 # In the order a run takes them: the first trains the base its recipe names, each later one the merged checkpoint of
 # the stage before it.
 STAGES: tuple[Stage, ...] = get_args(Stage)
+# What a run trains unless --stages names more: the submitted policy is the merged SFT checkpoint.
+DEFAULT_STAGES: tuple[Stage, ...] = ("sft",)
 TRAIN_SCRIPT = "scripts/environments/spark_recovery/train.py"
 MERGE_SCRIPT = "scripts/after_training/merge_peft_adapters.py"
 DATA_DIR = "data"

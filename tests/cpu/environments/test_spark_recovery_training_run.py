@@ -1,6 +1,7 @@
 """A Spark recovery training run apart from Modal: its stages in order, each a script and a recipe of the repository;
-the stage lists and the checkpoints a flag names; the run's directory; train.py, each stage and each merge run on
-flags their scripts declare, GRPO on the merged SFT checkpoint; the final checkpoint; and the steps it logged."""
+the stage lists and the checkpoints a flag names, and the default stage list, SFT alone; the run's directory;
+train.py, each stage and each merge run on flags their scripts declare, GRPO on the merged SFT checkpoint; the final
+checkpoint; and the steps it logged."""
 
 import json
 import sys
@@ -11,6 +12,7 @@ import pytest
 
 from scripts.environments.spark_recovery.repository import REPO_ROOT
 from scripts.environments.spark_recovery.training_run import (
+    DEFAULT_STAGES,
     MERGE_SCRIPT,
     STAGE_RECIPES,
     STAGES,
@@ -41,9 +43,10 @@ def test_the_stages_run_sft_then_grpo_each_on_a_script_and_a_recipe_of_the_repos
         assert (REPO_ROOT / entry.recipe).is_file(), stage
 
 
-def test_a_stage_list_is_the_first_stages_in_order():
+def test_a_stage_list_is_the_first_stages_in_order_and_the_default_sft_alone():
     assert parse_stages("sft") == ("sft",)
     assert parse_stages("sft,grpo") == ("sft", "grpo")
+    assert parse_stages(",".join(DEFAULT_STAGES)) == DEFAULT_STAGES == ("sft",)
     for text in ("", "grpo", "grpo,sft", "sft,sft", "sft,grpo,grpo", "sft, grpo", "SFT"):
         with pytest.raises(ValueError, match="--stages takes sft or sft,grpo: each stage trains the merged"):
             parse_stages(text)

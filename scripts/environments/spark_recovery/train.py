@@ -1,8 +1,8 @@
 """Trains the Spark recovery policy in one command: writes the training data of a split's train scenarios, then runs
-SFT with LoRA on the base and merges it, then offline GRPO with LoRA on the merged SFT model and merges that. Usage:
-``python scripts/environments/spark_recovery/train.py --table <dir> --split <file> --output_dir <dir> [--stages
-sft,grpo]`` keeps the data, each stage's adapter checkpoints and merged checkpoint, and summary.json in the output
-directory, outside the repository; ``--stages sft`` stops after the first merge."""
+SFT with LoRA on the base and merges it; ``--stages sft,grpo`` goes on to offline GRPO with LoRA on the merged SFT
+model and merges that. Usage: ``python scripts/environments/spark_recovery/train.py --table <dir> --split <file>
+--output_dir <dir> [--stages sft,grpo]`` keeps the data, each stage's adapter checkpoints and merged checkpoint, and
+summary.json in the output directory, outside the repository."""
 
 from __future__ import annotations
 
@@ -34,8 +34,8 @@ from scripts.environments.spark_recovery.training_data import (  # noqa: E402
 )
 from scripts.environments.spark_recovery.training_run import (  # noqa: E402
     DATA_DIR,
+    DEFAULT_STAGES,
     STAGE_RECIPES,
-    STAGES,
     SUMMARY_FILE,
     Stage,
     build_merge_command,
@@ -89,7 +89,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument(
         "--stages",
-        default=",".join(STAGES),
+        default=",".join(DEFAULT_STAGES),
         help="The stages to run: the first one, or every one in order (default: %(default)s).",
     )
     options = parser.parse_args(argv)

@@ -32,7 +32,7 @@ from scripts.environments.spark_recovery.repository import (
 )
 from scripts.environments.spark_recovery.scenario_split import load_scenario_split
 from scripts.environments.spark_recovery.training_run import (
-    STAGES,
+    DEFAULT_STAGES,
     SUMMARY_FILE,
     build_train_command,
     parse_stages,
@@ -50,10 +50,9 @@ GPU = "H100"
 # The merges load a model in host memory: 8 GB of bf16 weights for a 4B model, and the merged copy they save.
 CPU_CORES = 8.0
 MEMORY_MIB = 32768
-# train.py's limit for a full run on one H100, about twice its time without the GRPO recipe's KL term, 2,592 s: SFT
-# on 3,700 rows for two epochs at 13.5 rows a second, then offline GRPO on as many rows of 8 candidates at 15.1
-# candidates a second, with the model loads and merges. The KL term adds a no-grad reference forward per micro-batch
-# that this timing leaves out.
+# train.py's limit on one H100, nearly twice the 2,956 s a run of both stages took: SFT on 3,700 rows for two epochs
+# took 525 s and offline GRPO on as many rows of 8 candidates, with its KL reference forward per micro-batch, 2,339 s;
+# the rest is the two merges and writing the data.
 RUN_TIMEOUT_S = 90 * 60
 # Beyond RUN_TIMEOUT_S: unpacking the commit and copying the run into the checkpoints Volume.
 CONTAINER_OVERHEAD_S = 10 * 60
@@ -168,7 +167,7 @@ def main(*arguments: str) -> None:
     )
     parser.add_argument(
         "--stages",
-        default=",".join(STAGES),
+        default=",".join(DEFAULT_STAGES),
         help="The stages train.py runs: the first one, or every one in order (default: %(default)s).",
     )
     parser.add_argument("--commit", default="HEAD", help="Commit whose train.py runs (default: %(default)s).")
