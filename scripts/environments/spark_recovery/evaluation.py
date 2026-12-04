@@ -17,7 +17,8 @@ from scripts.environments.spark_recovery.replay_table import ReplayTable, draw_n
 from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
 from scripts.environments.spark_recovery.scoring import Outcome, Summary, build_summary, score_answer
 
-ITEMS_PER_DRAW = 500
+# Small enough for three disjoint draws of the main split's held-out pool and one of the extra-eval split's.
+ITEMS_PER_DRAW = 250
 REPORTED_DRAW = 0
 TEMPERATURE = 0.0
 # At least twice the characters of the longest canonical answer, which bound its tokens: room for a code fence or a

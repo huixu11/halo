@@ -1,0 +1,22 @@
+{
+  "train": [
+    "skewed_aggregation-hot-customer",
+    "skewed_aggregation-many-customers",
+    "skewed_aggregation-dominant-customer",
+    "driver_result-wide-collect",
+    "driver_result-over-limit",
+    "broadcast_join-wide-products",
+    "broadcast_join-few-products",
+    "broadcast_join-few-wide-products",
+    "range_join-price-bands",
+    "range_join-short-price-list",
+    "shuffled_hash_join-local-customers",
+    "shuffled_hash_join-regional-customers",
+    "shuffled_hash_join-state-customers",
+    "shuffled_hash_join-national-customers"
+  ],
+  "heldout": [
+    "exploded_join-short-promotions",
+    "exploded_join-long-promotions"
+  ]
+}

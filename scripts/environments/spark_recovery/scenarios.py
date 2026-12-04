@@ -38,8 +38,8 @@ JOB_DESCRIPTIONS = {
 
 
 def build_scenarios() -> list[Scenario]:
-    """Every scenario of every template, in recording order. A recorded scenario keeps its place, id and parameters:
-    the runs recorded under its id ran exactly these."""
+    """Every scenario of every template, in recording order. The replay table was recorded from exactly this list:
+    changing, adding or reordering a scenario needs a new recording."""
     return [
         Scenario(
             "skewed_aggregation-hot-customer",

@@ -1,14 +1,17 @@
 """The Spark recovery scenarios: each runs a template the job script builds with exactly the parameters its builder
-reads, the scenarios recorded first keep their ids, templates and parameters, the description a model reads names no
-size and no cause of failure, and only the job script imports PySpark. The job script is read as source, never
-imported."""
+reads, the set is the one the replay table was recorded from, the description a model reads names no size and no cause
+of failure, and only the job script imports PySpark. The job script is read as source, never imported."""
 
 import ast
+import hashlib
+import json
 import re
+from collections.abc import Sequence
 
 import pytest
 
 from scripts.environments.spark_recovery.job_process import JOB_SCRIPT
+from scripts.environments.spark_recovery.replay_table import Scenario
 from scripts.environments.spark_recovery.scenarios import JOB_DESCRIPTIONS, build_scenarios
 from tests.cpu.environments.spark_recovery_sources import imported_modules
 
@@ -18,82 +21,24 @@ HINTS = re.compile(
     r"spill\w*|partition\w*|executor\w*|oom)\b",
     re.IGNORECASE,
 )
-# The first scenarios a replay table was recorded from, in recording order, each with its template and parameters:
-# a change to one would leave recorded runs describing a job the scenario no longer runs.
-RECORDED_SCENARIOS = {
-    "skewed_aggregation-hot-customer": (
-        "skewed_aggregation",
+# The _scenario_set_digest of the scenarios the replay table was recorded from.
+RECORDED_SCENARIOS_SHA256 = "c2362eb3bbeb87ba2cd46d78df44319d0d1814be6e6d9f13b66bf068ac8ef609"
+
+
+def _scenario_set_digest(scenarios: Sequence[Scenario]) -> str:
+    """The sha256 of the canonical JSON of ``scenarios``: their ids in order, each with its template, parameters and
+    description."""
+    document = [
         {
-            "rows": 12_000_000,
-            "partitions": 16,
-            "customers": 200_000,
-            "hot_customer_permille": 600,
-            "amount_values": 3_000_000,
-        },
-    ),
-    "driver_result-wide-collect": (
-        "driver_result",
-        {"rows": 2_000_000, "partitions": 16, "tokens": 2, "hash_rounds": 48},
-    ),
-    "broadcast_join-wide-products": (
-        "broadcast_join",
-        {
-            "products": 1_200_000,
-            "product_partitions": 32,
-            "description_chars": 1000,
-            "regions": 10,
-            "sales": 5_000_000,
-            "sale_partitions": 16,
-        },
-    ),
-    "skewed_aggregation-many-customers": (
-        "skewed_aggregation",
-        {
-            "rows": 6_000_000,
-            "partitions": 16,
-            "customers": 12_000_000,
-            "hot_customer_permille": 10,
-            "amount_values": 3_000_000,
-        },
-    ),
-    "driver_result-over-limit": (
-        "driver_result",
-        {"rows": 6_000_000, "partitions": 96, "tokens": 4, "hash_rounds": 2},
-    ),
-    "range_join-price-bands": (
-        "range_join",
-        {
-            "sales": 7_000_000,
-            "sale_partitions": 16,
-            "price_list": 1_000_000,
-            "price_list_partitions": 8,
-            "bands": 600,
-            "band_width": 100,
-        },
-    ),
-    "shuffled_hash_join-regional-customers": (
-        "shuffled_hash_join",
-        {
-            "customers": 360_000,
-            "customer_partitions": 16,
-            "record_chars": 2000,
-            "segments": 500,
-            "sales": 12_000_000,
-            "sale_partitions": 16,
-        },
-    ),
-    "shuffled_hash_join-national-customers": (
-        "shuffled_hash_join",
-        {
-            "customers": 1_800_000,
-            "customer_partitions": 32,
-            "record_chars": 2000,
-            "segments": 500,
-            "sales": 12_000_000,
-            "sale_partitions": 16,
-        },
-    ),
-}
+            "scenario_id": scenario.scenario_id,
+            "job": scenario.job,
+            "parameters": dict(scenario.parameters),
+            "description": scenario.description,
+        }
+        for scenario in scenarios
+    ]
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _builders() -> dict[str, ast.FunctionDef]:
@@ -134,11 +79,10 @@ def test_every_template_has_a_builder_and_every_scenario_carries_what_its_builde
         assert all(isinstance(value, int) and value > 0 for value in scenario.parameters.values())
 
 
-def test_the_recorded_scenarios_lead_the_recording_order_unchanged():
-    recorded = build_scenarios()[: len(RECORDED_SCENARIOS)]
-    assert [scenario.scenario_id for scenario in recorded] == list(RECORDED_SCENARIOS)
-    for scenario in recorded:
-        assert (scenario.job, scenario.parameters) == RECORDED_SCENARIOS[scenario.scenario_id], scenario.scenario_id
+def test_the_scenarios_are_the_set_the_replay_table_was_recorded_from():
+    assert _scenario_set_digest(build_scenarios()) == RECORDED_SCENARIOS_SHA256, (
+        "the scenarios differ from the set the replay table was recorded from: a change to one needs a new recording"
+    )
 
 
 @pytest.mark.parametrize("job", sorted(JOB_DESCRIPTIONS))
