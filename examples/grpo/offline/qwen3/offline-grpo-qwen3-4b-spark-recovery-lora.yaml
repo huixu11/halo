@@ -29,7 +29,10 @@ lora_target_modules:
 # --- Offline GRPO Hyperparameters ---
 advantage_method: z_norm              # sums to zero per group: escalation gains only in groups where it scores best
 loss_type: dapo                       # token mean over every row of the optimizer step, each weighted 1/group_size
-initial_min_log_prob: -0.5            # schedules to -3.0
+min_log_prob: -0.5                    # a bad answer's push on a token stops at p = 0.61, above 1/2: the eval's greedy
+                                      # decoding still picks the JSON tokens the bad answer shares with the good ones
+kl_beta: 0.05                         # k3 KL to the merged SFT checkpoint, which is the policy with its adapters off:
+                                      # pulls back a token whose probability falls far below the checkpoint's
 
 # --- Training ---
 per_device_train_batch_size: 8        # 64 rows, 8 groups, per optimizer step
@@ -38,7 +41,7 @@ num_train_epochs: 1.0
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-learning_rate: 2.0e-05
+learning_rate: 1.0e-05
 weight_decay: 0.01
 lr_scheduler_type: cosine
 warmup_steps: 0.05

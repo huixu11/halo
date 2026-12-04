@@ -50,10 +50,11 @@ GPU = "H100"
 # The merges load a model in host memory: 8 GB of bf16 weights for a 4B model, and the merged copy they save.
 CPU_CORES = 8.0
 MEMORY_MIB = 32768
-# train.py's limit for a full run on one H100: SFT on 3,700 rows for up to three epochs at 13.5 rows a second,
-# then offline GRPO on as many rows of 8 candidates at 15.5 candidates a second, about 50 minutes with the model loads
-# and merges; half again as margin.
-RUN_TIMEOUT_S = 75 * 60
+# train.py's limit for a full run on one H100, about twice its time without the GRPO recipe's KL term, 2,592 s: SFT
+# on 3,700 rows for two epochs at 13.5 rows a second, then offline GRPO on as many rows of 8 candidates at 15.1
+# candidates a second, with the model loads and merges. The KL term adds a no-grad reference forward per micro-batch
+# that this timing leaves out.
+RUN_TIMEOUT_S = 90 * 60
 # Beyond RUN_TIMEOUT_S: unpacking the commit and copying the run into the checkpoints Volume.
 CONTAINER_OVERHEAD_S = 10 * 60
 LOG_FILE = "train.log"
