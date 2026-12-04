@@ -54,33 +54,57 @@ def escalate_answer(table: ReplayTable, item: Item, shown: RunRecord) -> str:
     return table.space.format_action(Escalate())
 
 
-def _mean_expected_score(table: ReplayTable, counts: Mapping[tuple[str, str], int], action: Action) -> float:
-    """The mean expected score of ``action`` over items counted by (scenario, budget), equal to the per-item mean to
-    the last bit: each score is repeated once per item, and fsum rounds their exact sum once, whatever the order."""
+def _answer_at(candidate: Mapping[str, str], budget: str) -> Reconfigure:
+    """The configuration a fitted baseline answers at ``budget``: ``candidate``, with the executor memory at the
+    budget unless the candidate names its own."""
+    return Reconfigure({MEMORY_PARAMETER: budget, **candidate})
+
+
+def _mean_expected_score(
+    table: ReplayTable, counts: Mapping[tuple[str, str], int], candidate: Mapping[str, str]
+) -> float:
+    """The mean expected score of ``candidate``'s answers over items counted by (scenario, budget), equal to the
+    per-item mean to the last bit: each score is repeated once per item, and fsum rounds their exact sum once,
+    whatever the order."""
     scores = (
-        itertools.repeat(expected_score_at_budget(table, scenario_id, budget, action), count)
+        itertools.repeat(expected_score_at_budget(table, scenario_id, budget, _answer_at(candidate, budget)), count)
         for (scenario_id, budget), count in counts.items()
     )
     return statistics.fmean(list(itertools.chain.from_iterable(scores)))
 
 
+def _best_candidate(table: ReplayTable, items: Sequence[Item], candidates: Sequence[dict[str, str]]) -> dict[str, str]:
+    """The candidate whose answers score highest on average over ``items``, the first of ``candidates`` on a tie;
+    raises on no items. Each answer is scored once per (scenario, budget) and weighted by its item count."""
+    if not items:
+        raise ValueError("no items to fit a baseline on")
+    counts = Counter((item.scenario_id, item.budget) for item in items)
+    return max(candidates, key=lambda candidate: _mean_expected_score(table, counts, candidate))
+
+
 def best_fixed_configuration(table: ReplayTable, items: Sequence[Item]) -> dict[str, str]:
     """The configuration whose expected score, averaged over ``items``, is highest, the first in grid order on a tie;
-    raises on no items. Each configuration is scored once per (scenario, budget) and weighted by its item count."""
-    if not items:
-        raise ValueError("no items to choose a fixed configuration on")
-    counts = Counter((item.scenario_id, item.budget) for item in items)
-    return max(
-        table.space.configurations(),
-        key=lambda configuration: _mean_expected_score(table, counts, Reconfigure(configuration)),
-    )
+    raises on no items."""
+    return _best_candidate(table, items, table.space.configurations())
 
 
-def fixed_configuration_answer(
-    configuration: Mapping[str, str], table: ReplayTable, item: Item, shown: RunRecord
-) -> str:
-    """``configuration``, whatever the item; bind it with ``functools.partial`` to get a policy."""
-    return table.space.format_action(Reconfigure(configuration))
+def best_budget_setting(table: ReplayTable, items: Sequence[Item]) -> dict[str, str]:
+    """The setting of every parameter but the executor memory whose expected score, with the memory at each item's
+    budget, averaged over ``items``, is highest, the first in grid order on a tie; raises on no items."""
+    smallest = table.space.budgets[0]
+    settings = [
+        {name: value for name, value in configuration.items() if name != MEMORY_PARAMETER}
+        for configuration in table.space.configurations()
+        if configuration[MEMORY_PARAMETER] == smallest
+    ]
+    return _best_candidate(table, items, settings)
+
+
+def fitted_answer(candidate: Mapping[str, str], table: ReplayTable, item: Item, shown: RunRecord) -> str:
+    """The answer of a fitted baseline: ``candidate``, a configuration or a setting of every parameter but the executor
+    memory, with the memory at ``item``'s budget when it names none. Bind it with ``functools.partial`` to get a
+    policy."""
+    return table.space.format_action(_answer_at(candidate, item.budget))
 
 
 @functools.cache
@@ -120,13 +144,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     if not train_jobs:
         parser.error(
             f"--heldout-jobs {options.heldout_jobs} holds out every job template of the table: leave at least one "
-            "to fit the fixed configuration on"
+            "to fit the baselines on"
         )
-    fixed = best_fixed_configuration(table, build_items(table, train_jobs))
+    train = build_items(table, train_jobs)
+    fixed = best_fixed_configuration(table, train)
+    setting = best_budget_setting(table, train)
     baselines: dict[str, tuple[Policy, dict[str, object]]] = {
         "memory_max": (memory_max_answer, {}),
         "always_escalate": (escalate_answer, {}),
-        "best_fixed_configuration": (functools.partial(fixed_configuration_answer, fixed), {"configuration": fixed}),
+        "best_fixed_configuration": (functools.partial(fitted_answer, fixed), {"configuration": fixed}),
+        "budget_rule": (functools.partial(fitted_answer, setting), {"setting": setting}),
         "oracle": (oracle_answer, {}),
     }
     for name, (policy, details) in baselines.items():

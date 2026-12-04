@@ -1,6 +1,6 @@
-"""Spark recovery baselines on a table where raising memory is the wrong fix: each policy's mean score worked out by
-hand, the oracle's actions, the fixed configuration fitted on training items, both scored once per scenario and
-budget, and the entry point's lines."""
+"""Spark recovery baselines on a table where raising memory is the wrong fix and one where the right setting depends on
+the budget: each policy's mean score worked out by hand, the oracle's actions, the fixed configuration and the budget
+rule fitted on training items, each scored once per scenario and budget, and the entry point's lines."""
 
 import json
 import os
@@ -21,10 +21,11 @@ from scripts.environments.spark_recovery.action_space import (
     Reconfigure,
 )
 from scripts.environments.spark_recovery.baselines import (
+    best_budget_setting,
     best_fixed_configuration,
     escalate_answer,
     evaluate_policy,
-    fixed_configuration_answer,
+    fitted_answer,
     main,
     memory_max_answer,
     oracle_action,
@@ -54,6 +55,22 @@ COLLECT = build_runs("collect-1", {(memory, p): [("failed", 50.0)] * 2 for memor
 SCENARIOS = [scenario("join-1", job="join"), scenario("collect-1", job="collect")]
 TABLE = ReplayTable(SMALL_SPACE, SCENARIOS, JOIN + COLLECT)
 ITEMS = build_items(TABLE)
+# Four partitions fail at 512m and run fastest above it: which setting is right depends on the budget.
+TRADE = ReplayTable(
+    SMALL_SPACE,
+    [scenario("trade-1", job="trade")],
+    build_runs(
+        "trade-1",
+        {
+            ("512m", "4"): [("failed", 12.0)],
+            ("512m", "200"): [("success", 30.0)],
+            ("1g", "4"): [("success", 10.0)],
+            ("1g", "200"): [("success", 20.0)],
+            ("2g", "4"): [("success", 8.0)],
+            ("2g", "200"): [("success", 10.0)],
+        },
+    ),
+)
 
 
 def test_the_table_holds_six_fixable_join_items_and_twelve_unfixable_collect_items():
@@ -72,14 +89,16 @@ def test_the_table_holds_six_fixable_join_items_and_twelve_unfixable_collect_ite
     [
         (memory_max_answer, 0.0, 0, 0),
         (escalate_answer, 12 / 18, 0, 0),
-        (partial(fixed_configuration_answer, config("1g", "200")), (2 * 10 / 10 + 3 * 8 / 10) / 18, 5, 3),
+        (partial(fitted_answer, config("1g", "200")), (2 * 10 / 10 + 3 * 8 / 10) / 18, 5, 3),
+        (partial(fitted_answer, {PARTITIONS: "200"}), 6 / 18, 6, 0),
         (oracle_answer, 1.0, 6, 0),
     ],
-    ids=["memory-max", "always-escalate", "fixed-1g-200", "oracle"],
+    ids=["memory-max", "always-escalate", "fixed-1g-200", "budget-rule-200", "oracle"],
 )
 def test_each_baselines_mean_score_is_worked_out_by_hand(policy, mean_score, fixable_fixed, budget_violations):
     """Memory-max keeps 4 partitions, so every join run it replays fails; 1g/200 is over the 512m budget and scores
-    10/10 at 1g and 8/10 at 2g; the oracle fixes every join item at its fastest and escalates every collect item."""
+    10/10 at 1g and 8/10 at 2g; the budget rule's 200 partitions at each item's budget run every join item at its
+    fastest; the oracle fixes every join item at its fastest and escalates every collect item."""
     for seed in (0, 1):
         summary = evaluate_policy(TABLE, ITEMS, policy, seed)
         assert summary.mean_score == pytest.approx(mean_score)
@@ -125,8 +144,35 @@ def test_the_fixed_configuration_is_the_best_mean_over_the_training_items():
     assert best_fixed_configuration(TABLE, build_items(TABLE, {"join"})) == config("1g", "200")
     assert best_fixed_configuration(TABLE, ITEMS) == config("1g", "200")
     assert best_fixed_configuration(TABLE, build_items(TABLE, {"collect"})) == config("512m", "4")
-    with pytest.raises(ValueError, match="no items to choose a fixed configuration on"):
+    with pytest.raises(ValueError, match="no items to fit a baseline on"):
         best_fixed_configuration(TABLE, [])
+
+
+def test_the_budget_rule_is_the_best_setting_with_the_memory_at_each_items_budget():
+    """On the join items 200 partitions run every item at its fastest; on the collect items both settings score 0, and
+    the first in grid order wins."""
+    assert best_budget_setting(TABLE, build_items(TABLE, {"join"})) == {PARTITIONS: "200"}
+    assert best_budget_setting(TABLE, ITEMS) == {PARTITIONS: "200"}
+    assert best_budget_setting(TABLE, build_items(TABLE, {"collect"})) == {PARTITIONS: "4"}
+    with pytest.raises(ValueError, match="no items to fit a baseline on"):
+        best_budget_setting(TABLE, [])
+
+
+def test_the_budget_rule_moves_one_setting_to_each_budget_where_a_fixed_configuration_cannot():
+    """The three items start from 512m/4. At each item's budget 200 partitions score 30/30, 10/20 and 8/10, 2.3 in all,
+    over 4 partitions' 0 + 1 + 1; the best fixed configuration, 1g/4, scores 0 (over the 512m budget) + 1 + 8/10."""
+    items = build_items(TRADE)
+    assert [(item.budget, item.start_config) for item in items] == [
+        (memory, config("512m", "4")) for memory in MEMORIES
+    ]
+    assert best_budget_setting(TRADE, items) == {PARTITIONS: "200"}
+    assert best_fixed_configuration(TRADE, items) == config("1g", "4")
+    answers = [fitted_answer({PARTITIONS: "200"}, TRADE, item, shown_run(TRADE, item, 0)) for item in items]
+    assert answers == [SMALL_SPACE.format_action(Reconfigure(config(memory, "200"))) for memory in MEMORIES]
+    rule = evaluate_policy(TRADE, items, partial(fitted_answer, {PARTITIONS: "200"}), seed=0)
+    fixed = evaluate_policy(TRADE, items, partial(fitted_answer, config("1g", "4")), seed=0)
+    assert rule.mean_score == pytest.approx(2.3 / 3)
+    assert fixed.mean_score == pytest.approx(1.8 / 3)
 
 
 def _per_item_best_configuration(table: ReplayTable, items: list[Item]) -> dict[str, str]:
@@ -139,6 +185,17 @@ def _per_item_best_configuration(table: ReplayTable, items: list[Item]) -> dict[
     )
 
 
+def _per_item_best_setting(table: ReplayTable, items: list[Item]) -> dict[str, str]:
+    """The budget rule's fit worked out the straightforward way: every partition count scored on every item at its
+    budget."""
+    return max(
+        ({PARTITIONS: partitions} for partitions in table.space.parameters[PARTITIONS]),
+        key=lambda setting: statistics.fmean(
+            expected_score(table, item, Reconfigure(config(item.budget, setting[PARTITIONS]))) for item in items
+        ),
+    )
+
+
 def test_the_fit_by_scenario_and_budget_picks_what_scoring_every_item_picks():
     """The (scenario, budget) groups hold 1, 2 and 3 join items and 2, 4 and 6 collect items. Counting each group once
     would pick 512m/200 on the join items (1.9/3 over 1.8/3 for 1g/200), and the collect items tie at 0."""
@@ -146,11 +203,18 @@ def test_the_fit_by_scenario_and_budget_picks_what_scoring_every_item_picks():
     subsets += [sample_items(ITEMS, count, seed) for seed in range(4) for count in range(1, len(ITEMS) + 1)]
     for subset in subsets:
         assert best_fixed_configuration(TABLE, subset) == _per_item_best_configuration(TABLE, subset)
+        assert best_budget_setting(TABLE, subset) == _per_item_best_setting(TABLE, subset)
+    trade_items = build_items(TRADE)
+    for count in range(1, len(trade_items) + 1):
+        subset = trade_items[:count]
+        assert best_fixed_configuration(TRADE, subset) == _per_item_best_configuration(TRADE, subset)
+        assert best_budget_setting(TRADE, subset) == _per_item_best_setting(TRADE, subset)
 
 
-def test_the_fit_and_the_oracle_score_each_action_once_per_scenario_and_budget(monkeypatch):
-    """The 18 items fall in 6 (scenario, budget) groups: the fit scores its 6 configurations on each group and the
-    oracle its 7 actions, escalation included, where scoring every item would take 3 times as many."""
+def test_the_fits_and_the_oracle_score_each_action_once_per_scenario_and_budget(monkeypatch):
+    """The 18 items fall in 6 (scenario, budget) groups: the fixed configuration's fit scores its 6 configurations on
+    each group, the budget rule's its 2 settings and the oracle its 7 actions, escalation included, where scoring every
+    item would take 3 times as many."""
     scored = []
 
     def counted(table, scenario_id, budget, action):
@@ -163,13 +227,16 @@ def test_the_fit_and_the_oracle_score_each_action_once_per_scenario_and_budget(m
     best_fixed_configuration(table, ITEMS)
     assert Counter(scored) == dict.fromkeys(groups, 6)
     scored.clear()
+    best_budget_setting(table, ITEMS)
+    assert Counter(scored) == dict.fromkeys(groups, 2)
+    scored.clear()
     evaluate_policy(table, ITEMS, oracle_answer, seed=0)
     assert Counter(scored) == dict.fromkeys(groups, 7)
 
 
 def test_the_entry_point_prints_each_baseline_on_the_held_out_jobs(tmp_path):
-    """Fitted on the join items, 1g/200 goes over budget on the two 512m collect items. The script runs on its own
-    import path, as a user starts it."""
+    """Fitted on the join items, 1g/200 goes over budget on the two 512m collect items, while the budget rule's 200
+    partitions stay within every budget. The script runs on its own import path, as a user starts it."""
     save_replay_table(TABLE, tmp_path / "table")
     command = [sys.executable, str(SCRIPT), "--table", str(tmp_path / "table"), "--heldout-jobs", "collect"]
     environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
@@ -190,6 +257,13 @@ def test_the_entry_point_prints_each_baseline_on_the_held_out_jobs(tmp_path):
             "mean_score": 0.0,
             "budget_violation_rate": 2 / 12,
         },
+        {
+            "baseline": "budget_rule",
+            "setting": {PARTITIONS: "200"},
+            **configured,
+            "mean_score": 0.0,
+            "budget_violation_rate": 0.0,
+        },
         {"baseline": "oracle", **escalated, "mean_score": 1.0, "budget_violation_rate": 0.0},
     ]
 
@@ -201,7 +275,7 @@ def test_the_entry_point_refuses_to_hold_out_every_job(tmp_path, capsys):
     assert stopped.value.code == 2
     assert (
         "error: --heldout-jobs join,collect holds out every job template of the table: leave at least one to fit the "
-        "fixed configuration on"
+        "baselines on"
     ) in capsys.readouterr().err
 
 

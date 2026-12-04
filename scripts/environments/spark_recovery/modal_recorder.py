@@ -1,7 +1,7 @@
 """Records a replay table on Modal: each pending cell's job runs in a container held to CONTAINER_CPUS cores and
 CONTAINER_MEMORY_MIB of memory, and its raw run lands in the local output directory as it ends, so a rerun resumes.
 Usage, from the repository root: ``modal run -m scripts.environments.spark_recovery.modal_recorder --output-dir
-<dir> [--action-space <json file>] [--scenarios <id,id>] [--repeats <n>]``."""
+<dir> [--action-space <json file>] [--with-candidates] [--scenarios <id,id>] [--repeats <n>]``."""
 
 from __future__ import annotations
 

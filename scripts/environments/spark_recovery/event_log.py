@@ -89,7 +89,8 @@ def parse_event_log(lines: Iterable[str], may_be_truncated: bool = False) -> Met
     task_ends = [event for event in events if event["Event"] == "SparkListenerTaskEnd"]
     reasons = [event["Task End Reason"] for event in task_ends]
     measured = [event["Task Metrics"] for event in task_ends if event.get("Task Metrics")]
-    succeeded = [event["Task Metrics"] for event in task_ends if event["Task End Reason"]["Reason"] == "Success"]
+    successes = [event for event in task_ends if event["Task End Reason"]["Reason"] == "Success"]
+    succeeded = [event["Task Metrics"] for event in successes]
     run_times = [
         event["Task Metrics"]["Executor Run Time"]
         for event in task_ends
@@ -99,6 +100,14 @@ def parse_event_log(lines: Iterable[str], may_be_truncated: bool = False) -> Met
     shuffle_reads = [
         metrics["Shuffle Read Metrics"]["Remote Bytes Read"] + metrics["Shuffle Read Metrics"]["Local Bytes Read"]
         for metrics in succeeded
+    ]
+    # An exchange's SQL metric "data size" counts the bytes of the rows it writes before compression, the room they
+    # take again once a task reads them into memory; a broadcast's own "data size" never reaches a task end.
+    shuffle_row_bytes = [
+        int(accumulable["Update"])
+        for event in successes
+        for accumulable in event.get("Task Info", {}).get("Accumulables", [])
+        if accumulable.get("Name") == "data size"
     ]
     failures = Counter(_failure_label(reason) for reason in reasons if reason["Reason"] not in _NOT_FAILED)
 
@@ -126,6 +135,8 @@ def parse_event_log(lines: Iterable[str], may_be_truncated: bool = False) -> Met
         metrics["shuffle_write_bytes"] = sum(
             task["Shuffle Write Metrics"]["Shuffle Bytes Written"] for task in succeeded
         )
+        if shuffle_row_bytes:
+            metrics["shuffle_write_uncompressed_bytes"] = sum(shuffle_row_bytes)
         metrics["shuffle_read_bytes"] = sum(shuffle_reads)
         if reads := [read for read in shuffle_reads if read > 0]:
             metrics["shuffle_read_task_median_bytes"] = statistics.median_low(reads)

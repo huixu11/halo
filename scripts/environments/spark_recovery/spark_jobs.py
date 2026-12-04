@@ -88,10 +88,55 @@ def build_broadcast_join(spark: SparkSession, parameters: Mapping[str, int]) -> 
     )
 
 
+def build_range_join(spark: SparkSession, parameters: Mapping[str, int]) -> DataFrame:
+    """Sales matched by amount to price bands, each band's bounds the lowest and highest price of its band in a price
+    list. The bands are few, while Spark estimates them at the size of the price list they come from: only a threshold
+    above that estimate, or adaptive execution's measure of the bands, broadcasts them; otherwise Spark broadcasts the
+    sales if the threshold lets it, else runs the range condition as a Cartesian product."""
+    span = parameters["bands"] * parameters["band_width"]
+    prices = spark.range(0, parameters["price_list"], 1, parameters["price_list_partitions"]).select(
+        _hashed("id", 6, span).alias("price_cents")
+    )
+    bands = prices.groupBy(F.floor(F.col("price_cents") / F.lit(parameters["band_width"])).alias("band")).agg(
+        F.min("price_cents").alias("low_cents"), F.max("price_cents").alias("high_cents")
+    )
+    # A hash for the sale's reference: consecutive row numbers would compress the collected rows far below what real
+    # references allow.
+    sales = spark.range(0, parameters["sales"], 1, parameters["sale_partitions"]).select(
+        F.xxhash64("id", F.lit(11)).alias("sale_ref"), _hashed("id", 7, span).alias("amount_cents")
+    )
+    in_band = (sales["amount_cents"] >= bands["low_cents"]) & (sales["amount_cents"] <= bands["high_cents"])
+    return sales.join(bands, in_band).select("sale_ref", "amount_cents", "band", "low_cents", "high_cents")
+
+
+def build_shuffled_hash_join(spark: SparkSession, parameters: Mapping[str, int]) -> DataFrame:
+    """Sales joined to customer records padded with blanks to ``record_chars`` characters, hinted as the hash table
+    side of a shuffled hash join: each task holds its whole shuffle partition of records in memory, which the
+    compressed shuffle sizes adaptive execution coalesces partitions by understate many times over."""
+    record = F.concat(
+        F.lpad(F.col("id").cast("string"), 10, "0"),
+        F.lpad(_hashed("id", 8, parameters["segments"]).cast("string"), 6, "0"),
+    )
+    customers = spark.range(0, parameters["customers"], 1, parameters["customer_partitions"]).select(
+        F.col("id").alias("customer_id"), F.rpad(record, parameters["record_chars"], " ").alias("record")
+    )
+    sales = spark.range(0, parameters["sales"], 1, parameters["sale_partitions"]).select(
+        _hashed("id", 9, parameters["customers"]).alias("customer_id"),
+        _hashed("id", 10, 100_000).alias("amount_cents"),
+    )
+    return (
+        sales.join(customers.hint("shuffle_hash"), "customer_id")
+        .groupBy(F.substring("record", 11, 6).alias("segment"))
+        .agg(F.count("*").alias("sales"), F.sum("amount_cents").alias("total_cents"))
+    )
+
+
 JOB_BUILDERS: dict[str, Callable[[SparkSession, Mapping[str, int]], DataFrame]] = {
     "skewed_aggregation": build_skewed_aggregation,
     "driver_result": build_driver_result,
     "broadcast_join": build_broadcast_join,
+    "range_join": build_range_join,
+    "shuffled_hash_join": build_shuffled_hash_join,
 }
 
 

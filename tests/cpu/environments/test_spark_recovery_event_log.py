@@ -8,6 +8,7 @@ import pytest
 from scripts.environments.spark_recovery.event_log import parse_event_log
 from tests.cpu.environments.spark_recovery_recordings import (
     BROADCAST_FAILURE_EVENTS,
+    HASH_JOIN_FAILURE_EVENTS,
     SKEWED_FAILURE_EVENTS,
     SORT_MERGE_OVER_BROADCAST_PLAN,
 )
@@ -62,6 +63,34 @@ def test_a_broadcast_failure_reads_as_its_join_and_its_result_volume():
         "shuffle_read_bytes": 0,
         "result_size_bytes": 38476967 + 38477789 + 38476826,
         "join_strategy": "BroadcastHashJoin",
+    }
+
+
+def test_a_hash_join_failure_reads_as_its_shuffle_volume_before_and_after_compression():
+    """Before compression, two map tasks wrote 18000000 bytes of sales rows each and two 45540000 bytes of padded
+    records each; the shuffle bytes written count the same writes compressed. Each failure label is cut at 100
+    characters."""
+    out_of_memory = "org.apache.spark.memory.SparkOutOfMemoryError: [UNABLE_TO_ACQUIRE_MEMORY] Unable to acquire"
+    assert parse_event_log(HASH_JOIN_FAILURE_EVENTS) == {
+        "failed_stage": "shuffle map stage, 32 tasks",
+        "stage_attempts_failed": 1,
+        "tasks_succeeded": 4,
+        "tasks_failed": 2,
+        "tasks_killed": 1,
+        "task_failure_reasons": f"{out_of_memory} 33554... x1; {out_of_memory} 16777... x1",
+        "executors_lost": 0,
+        "task_run_time_median_ms": 542,
+        "task_run_time_max_ms": 1158,
+        "jvm_gc_time_ms": 31 + 31 + 10 + 10 + 14 + 0 + 6,
+        "peak_execution_memory_task_max_bytes": 0,
+        "memory_spilled_bytes": 0,
+        "disk_spilled_bytes": 0,
+        "executor_jvm_heap_peak_bytes": 335325696,
+        "shuffle_write_bytes": 8513712 + 8513675 + 666236 + 666831,
+        "shuffle_write_uncompressed_bytes": 18000000 * 2 + 45540000 * 2,
+        "shuffle_read_bytes": 0,
+        "result_size_bytes": 1953 + 1910 + 1862 + 1819,
+        "join_strategy": "ShuffledHashJoin",
     }
 
 
