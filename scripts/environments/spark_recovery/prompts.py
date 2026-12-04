@@ -1,5 +1,5 @@
-"""The chat messages a model answers for one item, and the failed run they show. They hold the job's description and
-one run of the start cell, never the scenario id, the scenario's parameters or another run."""
+"""The chat messages a model answers for one item showing one failed run of its start cell, and the run a seed shows.
+They hold the job's description and that run, never the scenario id, the scenario's parameters or another run."""
 
 from __future__ import annotations
 
@@ -15,11 +15,19 @@ from scripts.environments.spark_recovery.items import Item
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, draw_key
 
 
-def shown_run(table: ReplayTable, item: Item, seed: int) -> RunRecord:
-    """The run of ``item``'s start cell a model is shown: ``sample_run`` with the draw key of ``seed`` and the item id.
-    Raises when a run of the start cell succeeded, since an item starts from a cell with no successful run."""
-    if any(run.succeeded for run in table.cell_runs(item.scenario_id, item.start_config)):
+def start_runs(table: ReplayTable, item: Item) -> tuple[RunRecord, ...]:
+    """The runs of ``item``'s start cell, ordered by repeat. Raises when one succeeded, since an item starts from a
+    cell with no successful run."""
+    runs = table.cell_runs(item.scenario_id, item.start_config)
+    if any(run.succeeded for run in runs):
         raise ValueError(f"item {item.item_id} starts from a configuration with a successful run")
+    return runs
+
+
+def shown_run(table: ReplayTable, item: Item, seed: int) -> RunRecord:
+    """The run of :func:`start_runs` that ``seed`` shows: ``sample_run`` with the draw key of ``seed`` and the item
+    id. Raises as :func:`start_runs` does."""
+    start_runs(table, item)
     return table.sample_run(item.scenario_id, item.start_config, draw_key(seed, item.item_id))
 
 
@@ -63,9 +71,11 @@ def _user_text(table: ReplayTable, item: Item, run: RunRecord) -> str:
     )
 
 
-def build_messages(table: ReplayTable, item: Item, seed: int) -> list[dict[str, str]]:
-    """The system and user messages of ``item``, showing the run :func:`shown_run` draws for ``seed``."""
-    run = shown_run(table, item, seed)
+def build_messages(table: ReplayTable, item: Item, run: RunRecord) -> list[dict[str, str]]:
+    """The system and user messages of ``item`` showing ``run``; raises unless ``run`` is one of its
+    :func:`start_runs`."""
+    if run not in start_runs(table, item):
+        raise ValueError(f"the run shown for item {item.item_id} is not a run of its start cell")
     return [
         {"role": "system", "content": _system_text(table.space)},
         {"role": "user", "content": _user_text(table, item, run)},

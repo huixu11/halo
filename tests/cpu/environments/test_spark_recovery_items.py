@@ -1,5 +1,5 @@
-"""Spark recovery items: one per scenario, budget and start configuration within it none of whose runs succeeded, split
-by job template, with a stable id, and sampled by the sha256 draw of the seed and the item id."""
+"""Spark recovery items: one per scenario, budget and start configuration within it none of whose runs succeeded, built
+for chosen job templates or scenarios, with a stable id, and sampled by the sha256 draw of the seed and the item id."""
 
 import pytest
 
@@ -62,6 +62,17 @@ def test_items_are_split_by_job_template():
     assert build_items(table, set()) == []
     with pytest.raises(ValueError, match=r"no scenario of the replay table belongs to job \['sort'\]"):
         build_items(table, {"join", "sort"})
+
+
+def test_items_are_built_for_chosen_scenarios_in_table_order():
+    table = _table()
+    assert _cells(build_items(table, scenario_ids={"b"})) == SCAN_ITEMS
+    assert _cells(build_items(table, scenario_ids=["b", "a"])) == JOIN_ITEMS + SCAN_ITEMS
+    assert build_items(table, scenario_ids=set()) == []
+    assert _cells(build_items(table, {"join"}, scenario_ids={"a", "b"})) == JOIN_ITEMS, "both selections apply"
+    assert build_items(table, {"scan"}, scenario_ids={"a"}) == []
+    with pytest.raises(ValueError, match=r"the replay table has no scenario \['z'\]"):
+        build_items(table, scenario_ids={"a", "z"})
 
 
 def test_an_item_id_is_stable_and_tells_items_apart():
