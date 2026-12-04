@@ -9,6 +9,7 @@ import pytest
 
 from scripts.environments.spark_recovery.job_process import JOB_SCRIPT
 from scripts.environments.spark_recovery.scenarios import JOB_DESCRIPTIONS, build_scenarios
+from tests.cpu.environments.spark_recovery_sources import imported_modules
 
 # Words that would tell a model how much data a job reads or what makes it fail.
 HINTS = re.compile(
@@ -63,20 +64,9 @@ def test_a_description_names_no_number_and_no_hint(job):
     assert not HINTS.findall(description)
 
 
-def _imported(path) -> set[str]:
-    """Every module ``path`` imports, and every name it imports from a module as ``module.name``."""
-    modules = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.update({node.module, *(f"{node.module}.{alias.name}" for alias in node.names)})
-    return modules
-
-
 def test_only_the_job_script_imports_pyspark_and_nothing_imports_the_job_script():
     for path in sorted(JOB_SCRIPT.parent.glob("*.py")):
-        modules = _imported(path)
+        modules = imported_modules(path)
         spark = sorted(module for module in modules if module.split(".")[0] in ("pyspark", "py4j"))
         assert bool(spark) == (path == JOB_SCRIPT), f"{path.name} imports {spark}"
         assert not [module for module in modules if module.split(".")[-1] == JOB_SCRIPT.stem], path.name

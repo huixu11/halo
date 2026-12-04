@@ -1,6 +1,6 @@
 """The Spark jobs of the job templates, and the process that runs one of them under one configuration and saves its
 JobResult. The recorder starts it as ``python scripts/environments/spark_recovery/spark_jobs.py --job <template>
---parameters <json> --configuration <json> --output-dir <dir>``, one fresh process per run; nothing imports it.
+--parameters <json> --configuration <json> --output_dir <dir>``, one fresh process per run; nothing imports it.
 Every job generates its data from ``spark.range`` with deterministic expressions, so each success of a scenario
 collects the same rows."""
 

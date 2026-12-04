@@ -7,10 +7,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from scripts.environments.spark_recovery.action_space import CORES_PARAMETER, MEMORY_PARAMETER, memory_bytes
+from scripts.environments.spark_recovery.action_space import MEMORY_PARAMETER, memory_bytes
 
 # The whole job process, JVM start and teardown included: a run still going then is recorded as a timeout.
 TIME_LIMIT_S = 300
+CORES_PARAMETER = "spark.executor.cores"
 MASTER_TEMPLATE = "local-cluster[1,{cores},{memory_mib}]"
 FIXED_SPARK_SETTINGS = {
     "spark.driver.memory": "2g",
@@ -30,6 +31,7 @@ PARAMETER_DEFAULTS = {
     "spark.sql.adaptive.enabled": "true",
     "spark.sql.autoBroadcastJoinThreshold": "10m",
     "spark.driver.maxResultSize": "1g",
+    # Off ACTION_SPACE's grid: its runs take 4 cores, and a grid read from a file may still name them.
     CORES_PARAMETER: "4",
 }
 # Binds the driver, the worker and the executors to loopback, whatever the machine's network.

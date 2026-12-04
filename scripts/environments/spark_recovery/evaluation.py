@@ -1,6 +1,7 @@
 """The Spark recovery eval apart from any model client: the held-out pool of a scenario split cut into disjoint draws of
-items (draw 0 the reported eval set, every later draw a fresh one), the answers a model gives a draw's items, asked
-with bounded concurrency, and those answers scored into per-item records and summaries overall and per job template."""
+items (:data:`REPORTED_DRAW` the reported eval set, any other draw a fresh one), the answers a model gives a draw's
+items, asked with bounded concurrency, and those answers scored into per-item records and summaries overall and per job
+template."""
 
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ from scripts.environments.spark_recovery.replay_table import ReplayTable, draw_n
 from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
 from scripts.environments.spark_recovery.scoring import Outcome, Summary, build_summary, score_answer
 
+ITEMS_PER_DRAW = 500
+REPORTED_DRAW = 0
 TEMPERATURE = 0.0
 # At least twice the characters of the longest canonical answer, which bound its tokens: room for a code fence or a
 # sentence around the answer.

@@ -1,7 +1,7 @@
 """Records a replay table by running Spark: plans the cells of scenarios x configurations x repeats, runs each cell's
 job in a fresh process under the time limit, appends each raw run to its output directory as the run ends so an
 interrupted recording resumes, and assembles and saves the table once every planned cell has its run. Usage:
-``python scripts/environments/spark_recovery/recorder.py --output-dir <dir> [--action-space <json file>]
+``python scripts/environments/spark_recovery/recorder.py --output_dir <dir> [--action_space <json file>]
 [--scenarios <id,id>] [--repeats <n>] [--workers <n>]``; modal_recorder records the same plans on Modal."""
 
 from __future__ import annotations
@@ -32,8 +32,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.environments.spark_recovery.action_space import (  # noqa: E402
+    ACTION_SPACE,
     ActionSpace,
-    build_action_space,
     configuration_key,
 )
 from scripts.environments.spark_recovery.error_text import summarize_error  # noqa: E402
@@ -372,23 +372,19 @@ def save_assembled_table(plan: Plan, output_dir: Path) -> ReplayTable:
 def add_plan_arguments(parser: argparse.ArgumentParser) -> None:
     """The options :func:`build_plan` reads, shared by the local and the Modal recorder."""
     parser.add_argument(
-        "--output-dir", type=Path, required=True, help="where raw runs, event logs and the table go; a rerun resumes"
+        "--output_dir", type=Path, required=True, help="where raw runs, event logs and the table go; a rerun resumes"
     )
     parser.add_argument(
-        "--action-space", type=Path, help="a JSON file mapping each parameter to its values; the full grid if omitted"
+        "--action_space", type=Path, help="a JSON file mapping each parameter to its values; the full grid if omitted"
     )
-    parser.add_argument("--with-candidates", action="store_true", help="add the candidate parameters to the full grid")
     parser.add_argument("--scenarios", help="comma-separated scenario ids to record; every scenario if omitted")
     parser.add_argument("--repeats", type=int, default=2, help="runs per (scenario, configuration) cell")
 
 
 def build_plan(options: argparse.Namespace) -> Plan:
-    """The plan :func:`add_plan_arguments`'s options describe; raises on an unknown scenario or on
-    ``--with-candidates`` beside ``--action-space``."""
+    """The plan :func:`add_plan_arguments`'s options describe; raises on an unknown scenario."""
     if options.action_space is None:
-        space = build_action_space(options.with_candidates)
-    elif options.with_candidates:
-        raise ValueError("--with-candidates extends the full grid: list the candidate parameters in --action-space")
+        space = ACTION_SPACE
     else:
         space = ActionSpace(json.loads(options.action_space.read_text(encoding="utf-8")))
     scenarios = {scenario.scenario_id: scenario for scenario in build_scenarios()}

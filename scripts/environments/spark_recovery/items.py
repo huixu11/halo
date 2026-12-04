@@ -1,5 +1,5 @@
 """The items of a replay table: a scenario, a start configuration none of whose runs succeeded, and an executor-memory
-budget to recover it within. Items are built for chosen scenarios or job templates and sampled by seed."""
+budget to recover it within. Items are built for chosen scenarios and sampled by seed."""
 
 from __future__ import annotations
 
@@ -25,21 +25,17 @@ class Item:
         return f"{self.scenario_id}|{self.budget}|{configuration_key(self.start_config)}"
 
 
-def build_items(
-    table: ReplayTable, jobs: Collection[str] | None = None, *, scenario_ids: Collection[str] | None = None
-) -> list[Item]:
-    """One item per scenario (in table order, of a job template in ``jobs`` and among ``scenario_ids``, either of any
-    when None), budget (smallest first) and configuration within the budget (in grid order) none of whose runs
-    succeeded. Raises on a job no scenario belongs to and on an id that names no scenario."""
-    if jobs is not None and (unknown := set(jobs) - {scenario.job for scenario in table.scenarios.values()}):
-        raise ValueError(f"no scenario of the replay table belongs to job {sorted(unknown)}")
+def build_items(table: ReplayTable, *, scenario_ids: Collection[str] | None = None) -> list[Item]:
+    """One item per scenario (in table order, among ``scenario_ids``, every scenario when None), budget (smallest
+    first) and configuration within the budget (in grid order) none of whose runs succeeded. Raises on an id that
+    names no scenario."""
     if scenario_ids is not None and (unknown := set(scenario_ids) - table.scenarios.keys()):
         raise ValueError(f"the replay table has no scenario {sorted(unknown)}")
     space = table.space
     return [
         Item(scenario.scenario_id, configuration, budget)
         for scenario in table.scenarios.values()
-        if (jobs is None or scenario.job in jobs) and (scenario_ids is None or scenario.scenario_id in scenario_ids)
+        if scenario_ids is None or scenario.scenario_id in scenario_ids
         for budget in space.budgets
         for configuration in space.configurations()
         if space.is_within_budget(configuration, budget)

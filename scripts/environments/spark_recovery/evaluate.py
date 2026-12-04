@@ -26,8 +26,10 @@ from halo.inference.openai_client import build_openai_client, generate_openai_re
 from halo.log import configure_cli_logging  # noqa: E402
 from scripts.cli_arguments import add_openai_endpoint_args  # noqa: E402
 from scripts.environments.spark_recovery.evaluation import (  # noqa: E402
+    ITEMS_PER_DRAW,
     MAX_ANSWER_TOKENS,
     MAX_CONCURRENT_REQUESTS,
+    REPORTED_DRAW,
     TEMPERATURE,
     Messages,
     answer_items,
@@ -57,13 +59,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--seed", type=int, required=True, help="Seed of the shown and the replayed runs.")
     parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
     parser.add_argument("--split", type=Path, required=True, help="The scenario split's JSON file.")
-    parser.add_argument("--items", type=int, default=500, help="Items per draw (default: %(default)s).")
+    parser.add_argument("--items", type=int, default=ITEMS_PER_DRAW, help="Items per draw (default: %(default)s).")
     parser.add_argument(
         "--draw",
         type=int,
-        default=0,
-        help="Draw of the held-out pool to evaluate on: 0 is the reported eval set, each later draw a fresh one "
-        "(default: %(default)s).",
+        default=REPORTED_DRAW,
+        help="Draw of the held-out pool to evaluate on: the default is the reported eval set, any other draw a fresh "
+        "one (default: %(default)s).",
     )
     parser.add_argument("--output_path", type=Path, help="A new JSONL file to write the per-item records to.")
     parser.add_argument(

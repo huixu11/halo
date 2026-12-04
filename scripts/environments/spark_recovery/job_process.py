@@ -74,7 +74,7 @@ def build_job_command(scenario: Scenario, configuration: Mapping[str, str], outp
         json.dumps(dict(scenario.parameters)),
         "--configuration",
         json.dumps(dict(configuration)),
-        "--output-dir",
+        "--output_dir",
         str(output_dir),
     ]
 
@@ -95,7 +95,7 @@ def parse_job_arguments(argv: Sequence[str] | None = None) -> JobArguments:
     parser.add_argument("--job", required=True, choices=sorted(JOB_DESCRIPTIONS), help="the job template")
     parser.add_argument("--parameters", required=True, type=_json_object, help="the scenario's parameters as JSON")
     parser.add_argument("--configuration", required=True, type=_json_object, help="the configuration as JSON")
-    parser.add_argument("--output-dir", required=True, type=Path, help="where the result and the event log go")
+    parser.add_argument("--output_dir", required=True, type=Path, help="where the result and the event log go")
     options = parser.parse_args(argv)
     return JobArguments(options.job, options.parameters, options.configuration, options.output_dir)
 

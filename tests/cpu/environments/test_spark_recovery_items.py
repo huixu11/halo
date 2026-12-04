@@ -1,5 +1,5 @@
 """Spark recovery items: one per scenario, budget and start configuration within it none of whose runs succeeded, built
-for chosen job templates or scenarios, with a stable id, and sampled by the sha256 draw of the seed and the item id."""
+for chosen scenarios, with a stable id, and sampled by the sha256 draw of the seed and the item id."""
 
 import pytest
 
@@ -55,22 +55,11 @@ def test_items_start_from_every_cell_within_the_budget_none_of_whose_runs_succee
     assert _cells(build_items(_table())) == JOIN_ITEMS + SCAN_ITEMS
 
 
-def test_items_are_split_by_job_template():
-    table = _table()
-    assert _cells(build_items(table, {"join"})) == JOIN_ITEMS
-    assert _cells(build_items(table, {"scan"})) == SCAN_ITEMS
-    assert build_items(table, set()) == []
-    with pytest.raises(ValueError, match=r"no scenario of the replay table belongs to job \['sort'\]"):
-        build_items(table, {"join", "sort"})
-
-
 def test_items_are_built_for_chosen_scenarios_in_table_order():
     table = _table()
     assert _cells(build_items(table, scenario_ids={"b"})) == SCAN_ITEMS
     assert _cells(build_items(table, scenario_ids=["b", "a"])) == JOIN_ITEMS + SCAN_ITEMS
     assert build_items(table, scenario_ids=set()) == []
-    assert _cells(build_items(table, {"join"}, scenario_ids={"a", "b"})) == JOIN_ITEMS, "both selections apply"
-    assert build_items(table, {"scan"}, scenario_ids={"a"}) == []
     with pytest.raises(ValueError, match=r"the replay table has no scenario \['z'\]"):
         build_items(table, scenario_ids={"a", "z"})
 
@@ -89,7 +78,7 @@ def test_a_sample_takes_the_items_whose_draw_comes_first():
     ``1|a|2g|{"spark.executor.memory":"1g","spark.sql.shuffle.partitions":"4"}``. The seven join items' digests begin
     2c133d1f (budget 2g, start 1g/4), 31c36c64 (2g, 2g/200), 36950a8f (512m, 512m/4), 69515eff (2g, 2g/4), 72dfb20f
     (1g, 512m/4), af1da7b1 (1g, 1g/4) and bcbe2634 (2g, 512m/4)."""
-    join = build_items(_table(), {"join"})
+    join = build_items(_table(), scenario_ids={"a"})
     assert _cells(sample_items(join, 3, seed=1)) == [
         ("a", "2g", "1g", "4"),
         ("a", "2g", "2g", "200"),

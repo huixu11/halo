@@ -13,7 +13,7 @@ from dataclasses import asdict, replace
 import pytest
 
 from scripts.environments.spark_recovery import recorder
-from scripts.environments.spark_recovery.action_space import MEMORY_PARAMETER, ActionSpace
+from scripts.environments.spark_recovery.action_space import ACTION_SPACE, MEMORY_PARAMETER, ActionSpace
 from scripts.environments.spark_recovery.job_process import EVENT_LOG_DIR, RESULT_FILE, JobResult
 from scripts.environments.spark_recovery.recorder import (
     EVENT_LOGS_DIR,
@@ -98,7 +98,7 @@ def test_the_command_line_plans_the_scenarios_and_the_action_space_it_names(tmp_
     space.write_text(json.dumps(parameters), encoding="utf-8")
     ids = [scenario.scenario_id for scenario in build_scenarios()]
     options, plan = _parse_plan(
-        ["--output-dir", str(tmp_path), "--action-space", str(space), "--scenarios", f"{ids[2]},{ids[0]}"]
+        ["--output_dir", str(tmp_path), "--action_space", str(space), "--scenarios", f"{ids[2]},{ids[0]}"]
     )
     assert options.output_dir == tmp_path
     assert [scenario.scenario_id for scenario in plan.scenarios] == [ids[2], ids[0]]
@@ -107,24 +107,14 @@ def test_the_command_line_plans_the_scenarios_and_the_action_space_it_names(tmp_
         "spark.driver.maxResultSize": ("64m", "1g"),
     }
     assert (plan.repeats, len(plan.cells())) == (2, 2 * 2 * 4)
-    _, full = _parse_plan(["--output-dir", "out", "--repeats", "3"])
-    _, candidates = _parse_plan(["--output-dir", "out", "--with-candidates"])
-    assert (full.scenarios, full.repeats) == (tuple(build_scenarios()), 3)
-    assert (len(full.space.configurations()), len(candidates.space.configurations())) == (108, 324)
+    _, full = _parse_plan(["--output_dir", "out", "--repeats", "3"])
+    assert (full.space, full.scenarios, full.repeats) == (ACTION_SPACE, tuple(build_scenarios()), 3)
 
 
-@pytest.mark.parametrize(
-    ("argv", "problem"),
-    [
-        (["--scenarios", "word_count-small"], "no scenario ['word_count-small']"),
-        (["--with-candidates", "--action-space", "space.json"], "--with-candidates extends the full grid"),
-    ],
-    ids=["unknown-scenario", "candidates-beside-an-action-space"],
-)
-def test_a_plan_off_the_scenarios_or_mixing_grids_exits_naming_the_problem(capsys, argv, problem):
+def test_a_plan_off_the_scenarios_exits_naming_the_scenario(capsys):
     with pytest.raises(SystemExit):
-        _parse_plan(["--output-dir", "out", *argv])
-    assert problem in capsys.readouterr().err
+        _parse_plan(["--output_dir", "out", "--scenarios", "word_count-small"])
+    assert "no scenario ['word_count-small']" in capsys.readouterr().err
 
 
 def _job_script(event_log: str, events: str, then: str) -> str:
@@ -234,9 +224,9 @@ def test_the_recorder_resumes_an_interrupted_recording_and_saves_the_table_once_
     space.write_text(json.dumps({MEMORY_PARAMETER: ["512m", "2g"]}), encoding="utf-8")
     driver_result = build_scenarios()[1]
     argv = [
-        "--output-dir",
+        "--output_dir",
         str(tmp_path / "out"),
-        "--action-space",
+        "--action_space",
         str(space),
         "--scenarios",
         driver_result.scenario_id,

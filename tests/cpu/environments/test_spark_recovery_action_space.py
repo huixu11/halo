@@ -1,5 +1,5 @@
-"""The Spark recovery action space: the grid's size and order, budgets compared by bytes, and the answer text a model
-writes, parsed to an action and formatted back."""
+"""The Spark recovery action space: the grid's parameters, size and order, budgets compared by bytes, and the answer
+text a model writes, parsed to an action and formatted back."""
 
 import json
 import re
@@ -7,19 +7,16 @@ import re
 import pytest
 
 from scripts.environments.spark_recovery.action_space import (
-    CORES_PARAMETER,
-    FIXED_PARAMETERS,
+    ACTION_SPACE,
     MEMORY_PARAMETER,
     ActionSpace,
     Escalate,
     Invalid,
     Reconfigure,
-    build_action_space,
     configuration_key,
     memory_bytes,
 )
 
-SPACE = build_action_space()
 ANSWER = {
     "spark.executor.memory": "1g",
     "spark.sql.shuffle.partitions": "32",
@@ -33,20 +30,18 @@ def _reversed(configuration: dict[str, str]) -> dict[str, str]:
     return dict(reversed(configuration.items()))
 
 
-def test_the_fixed_grid_holds_108_configurations_and_the_candidates_widen_it_to_324():
-    widened = build_action_space(with_candidates=True)
-    assert len(SPACE.configurations()) == 108
-    assert len(widened.configurations()) == 324
-    assert list(widened.parameters) == [*FIXED_PARAMETERS, CORES_PARAMETER]
-    assert widened.parameters[CORES_PARAMETER] == ("1", "2", "4")
-    assert len({configuration_key(configuration) for configuration in widened.configurations()}) == 324
+def test_the_grid_holds_five_parameters_in_answer_order_and_108_configurations():
+    assert list(ACTION_SPACE.parameters) == list(ANSWER)
+    configurations = ACTION_SPACE.configurations()
+    assert len(configurations) == 108
+    assert len({configuration_key(configuration) for configuration in configurations}) == 108
 
 
 def test_grid_order_varies_the_first_parameter_slowest():
-    configurations = SPACE.configurations()
-    assert configurations[0] == {name: values[0] for name, values in FIXED_PARAMETERS.items()}
+    configurations = ACTION_SPACE.configurations()
+    assert configurations[0] == {name: values[0] for name, values in ACTION_SPACE.parameters.items()}
     assert configurations[1] == {**configurations[0], "spark.driver.maxResultSize": "1g"}
-    assert configurations[-1] == {name: values[-1] for name, values in FIXED_PARAMETERS.items()}
+    assert configurations[-1] == {name: values[-1] for name, values in ACTION_SPACE.parameters.items()}
     assert [configuration[MEMORY_PARAMETER] for configuration in configurations[::36]] == ["512m", "1g", "2g"]
 
 
@@ -88,7 +83,7 @@ def test_an_action_space_refuses_a_malformed_grid(parameters, message):
 
 
 def test_validating_a_configuration_puts_it_in_parameter_order():
-    assert list(SPACE.validate_configuration(_reversed(ANSWER))) == list(FIXED_PARAMETERS)
+    assert list(ACTION_SPACE.validate_configuration(_reversed(ANSWER))) == list(ACTION_SPACE.parameters)
 
 
 def test_a_configuration_key_ignores_parameter_order():
@@ -106,13 +101,13 @@ def test_answer_values_normalize_to_the_grids_lowercase_strings():
             "spark.driver.maxResultSize": "64M",
         }
     )
-    assert SPACE.parse_answer(text) == Reconfigure(ANSWER)
+    assert ACTION_SPACE.parse_answer(text) == Reconfigure(ANSWER)
 
 
 def test_the_first_object_is_the_answer_whatever_text_surrounds_it():
     text = "The shuffle runs on too few partitions.\n" + json.dumps(ANSWER) + '\nNot {"action": "escalate"}.'
-    assert SPACE.parse_answer(text) == Reconfigure(ANSWER)
-    assert SPACE.parse_answer('No configuration fits: {"action": "escalate"} is my answer.') == Escalate()
+    assert ACTION_SPACE.parse_answer(text) == Reconfigure(ANSWER)
+    assert ACTION_SPACE.parse_answer('No configuration fits: {"action": "escalate"} is my answer.') == Escalate()
 
 
 @pytest.mark.parametrize(
@@ -131,7 +126,7 @@ def test_the_first_object_is_the_answer_whatever_text_surrounds_it():
         (json.dumps({**ANSWER, "spark.sql.adaptive.enabled": 1}), r"enabled = '1' is not one of"),
         (json.dumps({**ANSWER, MEMORY_PARAMETER: "4g"}), r"memory = '4g' is not one of"),
         (json.dumps({k: v for k, v in ANSWER.items() if k != MEMORY_PARAMETER}), r"lacks \['spark.executor.memory'\]"),
-        (json.dumps({**ANSWER, CORES_PARAMETER: "4"}), r"off the action space: \['spark.executor.cores'\]"),
+        (json.dumps({**ANSWER, "spark.executor.cores": "4"}), r"off the action space: \['spark.executor.cores'\]"),
         ('{"action": "ESCALATE"}', r"lacks \["),
         ('{"action": "escalate", "because": "memory"}', r"lacks \["),
     ],
@@ -155,27 +150,28 @@ def test_the_first_object_is_the_answer_whatever_text_surrounds_it():
     ],
 )
 def test_an_answer_off_the_contract_is_invalid_with_its_reason(text, reason):
-    action = SPACE.parse_answer(text)
+    action = ACTION_SPACE.parse_answer(text)
     assert isinstance(action, Invalid), action
     assert re.search(reason, action.reason), action.reason
 
 
 def test_the_canonical_answer_holds_every_parameter_in_order_as_a_string():
-    assert SPACE.format_action(Reconfigure(_reversed(ANSWER))) == (
+    assert ACTION_SPACE.format_action(Reconfigure(_reversed(ANSWER))) == (
         '{"spark.executor.memory": "1g", "spark.sql.shuffle.partitions": "32", "spark.sql.adaptive.enabled": "true", '
         '"spark.sql.autoBroadcastJoinThreshold": "-1", "spark.driver.maxResultSize": "64m"}'
     )
-    assert SPACE.format_action(Escalate()) == '{"action": "escalate"}'
+    assert ACTION_SPACE.format_action(Escalate()) == '{"action": "escalate"}'
     with pytest.raises(ValueError, match="has no answer text"):
-        SPACE.format_action(Invalid("the answer holds no JSON object"))
+        ACTION_SPACE.format_action(Invalid("the answer holds no JSON object"))
     with pytest.raises(ValueError, match=r"memory = '4g' is not one of"):
-        SPACE.format_action(Reconfigure({**ANSWER, MEMORY_PARAMETER: "4g"}))
+        ACTION_SPACE.format_action(Reconfigure({**ANSWER, MEMORY_PARAMETER: "4g"}))
 
 
 def test_parsing_a_formatted_action_gives_it_back_over_the_whole_grid():
-    for configuration in SPACE.configurations():
-        assert SPACE.parse_answer(SPACE.format_action(Reconfigure(configuration))) == Reconfigure(configuration)
-    assert SPACE.parse_answer(SPACE.format_action(Escalate())) == Escalate()
+    for configuration in ACTION_SPACE.configurations():
+        answer = ACTION_SPACE.format_action(Reconfigure(configuration))
+        assert ACTION_SPACE.parse_answer(answer) == Reconfigure(configuration)
+    assert ACTION_SPACE.parse_answer(ACTION_SPACE.format_action(Escalate())) == Escalate()
 
 
 if __name__ == "__main__":

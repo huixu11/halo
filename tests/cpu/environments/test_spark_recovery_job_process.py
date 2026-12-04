@@ -55,7 +55,7 @@ def test_the_job_command_round_trips_to_the_jobs_arguments(tmp_path):
     ids=["unknown-job", "parameters-no-json", "configuration-no-object"],
 )
 def test_a_bad_job_argument_exits_naming_the_problem(capsys, argument, value, problem):
-    arguments = {"--job": "driver_result", "--parameters": "{}", "--configuration": "{}", "--output-dir": "out"}
+    arguments = {"--job": "driver_result", "--parameters": "{}", "--configuration": "{}", "--output_dir": "out"}
     arguments[argument] = value
     with pytest.raises(SystemExit):
         parse_job_arguments([item for pair in arguments.items() for item in pair])

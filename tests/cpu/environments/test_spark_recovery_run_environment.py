@@ -1,16 +1,14 @@
 """The fixed environment of a recorded Spark run: a configuration's values win over the defaults, a parameter it
-leaves out takes a value of the grid, and the master sizes one executor by the configuration's cores and memory."""
+leaves out takes a value of the grid, or 4 for the executor cores the grid leaves out, and the master sizes one
+executor by the run's cores and memory."""
 
 from pathlib import Path
 
 import pytest
 
-from scripts.environments.spark_recovery.action_space import (
-    CORES_PARAMETER,
-    MEMORY_PARAMETER,
-    build_action_space,
-)
+from scripts.environments.spark_recovery.action_space import ACTION_SPACE, MEMORY_PARAMETER
 from scripts.environments.spark_recovery.run_environment import (
+    CORES_PARAMETER,
     FIXED_SPARK_SETTINGS,
     PARAMETER_DEFAULTS,
     resolve_master,
@@ -35,11 +33,12 @@ def test_the_master_takes_the_configurations_cores_and_memory_in_mib():
     assert resolve_master(resolve_spark_settings(configuration, Path("e"), Path("l"))) == "local-cluster[1,1,2048]"
 
 
-def test_every_parameter_but_the_memory_has_a_default_on_its_grid():
-    space = build_action_space(with_candidates=True)
-    assert set(PARAMETER_DEFAULTS) == set(space.parameters) - {MEMORY_PARAMETER}
-    assert all(value in space.parameters[name] for name, value in PARAMETER_DEFAULTS.items())
-    assert not set(FIXED_SPARK_SETTINGS) & set(space.parameters), "a fixed setting would hide a configuration's value"
+def test_every_grid_parameter_but_the_memory_has_a_default_on_the_grid_and_so_do_the_executor_cores():
+    grid = set(ACTION_SPACE.parameters) - {MEMORY_PARAMETER}
+    assert set(PARAMETER_DEFAULTS) == grid | {CORES_PARAMETER}
+    assert all(PARAMETER_DEFAULTS[name] in ACTION_SPACE.parameters[name] for name in grid)
+    named = {MEMORY_PARAMETER, *PARAMETER_DEFAULTS}
+    assert not set(FIXED_SPARK_SETTINGS) & named, "a fixed setting would hide a configuration's value"
 
 
 @pytest.mark.parametrize(

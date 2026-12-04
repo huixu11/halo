@@ -12,15 +12,6 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 MEMORY_PARAMETER = "spark.executor.memory"
-CORES_PARAMETER = "spark.executor.cores"
-FIXED_PARAMETERS = {
-    MEMORY_PARAMETER: ("512m", "1g", "2g"),
-    "spark.sql.shuffle.partitions": ("4", "32", "200"),
-    "spark.sql.adaptive.enabled": ("false", "true"),
-    "spark.sql.autoBroadcastJoinThreshold": ("-1", "10m", "512m"),
-    "spark.driver.maxResultSize": ("64m", "1g"),
-}
-CANDIDATE_PARAMETERS = {CORES_PARAMETER: ("1", "2", "4")}
 ESCALATE_ANSWER = {"action": "escalate"}
 
 
@@ -162,6 +153,12 @@ class ActionSpace:
         raise ValueError(f"{action!r} has no answer text")
 
 
-def build_action_space(with_candidates: bool = False) -> ActionSpace:
-    """The grid of :data:`FIXED_PARAMETERS`, with :data:`CANDIDATE_PARAMETERS` after them when ``with_candidates``."""
-    return ActionSpace({**FIXED_PARAMETERS, **(CANDIDATE_PARAMETERS if with_candidates else {})})
+ACTION_SPACE = ActionSpace(
+    {
+        MEMORY_PARAMETER: ("512m", "1g", "2g"),
+        "spark.sql.shuffle.partitions": ("4", "32", "200"),
+        "spark.sql.adaptive.enabled": ("false", "true"),
+        "spark.sql.autoBroadcastJoinThreshold": ("-1", "10m", "512m"),
+        "spark.driver.maxResultSize": ("64m", "1g"),
+    }
+)

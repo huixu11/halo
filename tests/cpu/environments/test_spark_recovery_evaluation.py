@@ -8,7 +8,7 @@ from dataclasses import asdict
 
 import pytest
 
-from scripts.environments.spark_recovery.action_space import Escalate, Reconfigure, build_action_space
+from scripts.environments.spark_recovery.action_space import ACTION_SPACE, Escalate, Reconfigure
 from scripts.environments.spark_recovery.evaluation import (
     MAX_ANSWER_TOKENS,
     answer_items,
@@ -213,9 +213,10 @@ def test_records_are_saved_as_json_lines_to_a_new_file(tmp_path):
 
 def test_the_answer_budget_holds_the_longest_answer_twice_over():
     """Byte-level BPE gives an ASCII text at most one token per character."""
-    space = build_action_space(with_candidates=True)
-    answers = [space.format_action(Reconfigure(configuration)) for configuration in space.configurations()]
-    assert 2 * max(len(answer) for answer in [*answers, space.format_action(Escalate())]) <= MAX_ANSWER_TOKENS
+    answers = [
+        ACTION_SPACE.format_action(Reconfigure(configuration)) for configuration in ACTION_SPACE.configurations()
+    ]
+    assert 2 * max(len(answer) for answer in [*answers, ACTION_SPACE.format_action(Escalate())]) <= MAX_ANSWER_TOKENS
 
 
 def test_only_the_eval_command_imports_halo_or_the_shared_cli_arguments():

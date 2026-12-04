@@ -1,6 +1,7 @@
 """Spark recovery baselines on a table where raising memory is the wrong fix and one where the right setting depends on
 the budget: each policy's mean score worked out by hand, the oracle's actions, the fixed configuration and the budget
-rule fitted on training items, each scored once per scenario and budget, and the entry point's lines."""
+rule fitted on training items, each scored once per scenario and budget, and the entry point's lines on a draw of the
+held-out pool."""
 
 import json
 import os
@@ -13,13 +14,7 @@ from functools import partial
 import pytest
 
 from scripts.environments.spark_recovery import baselines
-from scripts.environments.spark_recovery.action_space import (
-    CORES_PARAMETER,
-    MEMORY_PARAMETER,
-    ActionSpace,
-    Escalate,
-    Reconfigure,
-)
+from scripts.environments.spark_recovery.action_space import Escalate, Reconfigure
 from scripts.environments.spark_recovery.baselines import (
     best_budget_setting,
     best_fixed_configuration,
@@ -31,9 +26,11 @@ from scripts.environments.spark_recovery.baselines import (
     oracle_action,
     oracle_answer,
 )
+from scripts.environments.spark_recovery.evaluation import ITEMS_PER_DRAW, REPORTED_DRAW, heldout_draw
 from scripts.environments.spark_recovery.items import Item, build_items, sample_items
 from scripts.environments.spark_recovery.prompts import shown_run
-from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, Scenario, save_replay_table
+from scripts.environments.spark_recovery.replay_table import ReplayTable, save_replay_table
+from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
 from scripts.environments.spark_recovery.scoring import expected_score, expected_score_at_budget
 from tests.common.repo import REPO_ROOT
 from tests.cpu.environments.spark_recovery_tables import PARTITIONS, SMALL_SPACE, build_runs, config, scenario
@@ -55,6 +52,8 @@ COLLECT = build_runs("collect-1", {(memory, p): [("failed", 50.0)] * 2 for memor
 SCENARIOS = [scenario("join-1", job="join"), scenario("collect-1", job="collect")]
 TABLE = ReplayTable(SMALL_SPACE, SCENARIOS, JOIN + COLLECT)
 ITEMS = build_items(TABLE)
+JOIN_ITEMS = build_items(TABLE, scenario_ids={"join-1"})
+COLLECT_ITEMS = build_items(TABLE, scenario_ids={"collect-1"})
 # Four partitions fail at 512m and run fastest above it: which setting is right depends on the budget.
 TRADE = ReplayTable(
     SMALL_SPACE,
@@ -71,6 +70,16 @@ TRADE = ReplayTable(
         },
     ),
 )
+# The spill runs on 4 shuffle partitions in 10 s at any memory and fails on 200.
+SPILL = build_runs(
+    "spill-1",
+    {
+        **{(memory, "4"): [("success", 10.0)] for memory in MEMORIES},
+        **{(memory, "200"): [("failed", 40.0)] for memory in MEMORIES},
+    },
+)
+# The join trains, the collect is held out and the spill reserved.
+SPLIT = ScenarioSplit(train=("join-1",), heldout=("collect-1",))
 
 
 def test_the_table_holds_six_fixable_join_items_and_twelve_unfixable_collect_items():
@@ -109,20 +118,10 @@ def test_each_baselines_mean_score_is_worked_out_by_hand(policy, mean_score, fix
         )
 
 
-def test_memory_max_raises_memory_to_the_budget_and_cores_to_their_largest_value():
+def test_memory_max_raises_memory_to_the_budget_and_keeps_the_rest_of_the_start():
     join_item = Item("join-1", config("512m", "4"), "2g")
     assert memory_max_answer(TABLE, join_item, shown_run(TABLE, join_item, 0)) == SMALL_SPACE.format_action(
         Reconfigure(config("2g", "4"))
-    )
-    with_cores = ActionSpace({MEMORY_PARAMETER: MEMORIES, CORES_PARAMETER: ("1", "2", "4"), PARTITIONS: ("4", "200")})
-    runs = [
-        RunRecord("s", configuration, 0, "failed", 9.0, None, None, {})
-        for configuration in with_cores.configurations()
-    ]
-    table = ReplayTable(with_cores, [Scenario("s", "join", "A job.", {})], runs)
-    item = Item("s", {MEMORY_PARAMETER: "512m", CORES_PARAMETER: "2", PARTITIONS: "200"}, "1g")
-    assert memory_max_answer(table, item, shown_run(table, item, 0)) == (
-        '{"spark.executor.memory": "1g", "spark.executor.cores": "4", "spark.sql.shuffle.partitions": "200"}'
     )
 
 
@@ -141,9 +140,9 @@ def test_the_oracle_fixes_each_join_item_at_its_fastest_and_escalates_each_colle
 def test_the_fixed_configuration_is_the_best_mean_over_the_training_items():
     """Over the join items 1g/200 sums 0 + 2 * 10/10 + 3 * 8/10 = 4.4, beating 512m/200 (1 + 2 * 0.5 + 3 * 0.4 = 3.2)
     and 2g/200 (3); over the collect items every configuration scores 0, and the first in grid order wins."""
-    assert best_fixed_configuration(TABLE, build_items(TABLE, {"join"})) == config("1g", "200")
+    assert best_fixed_configuration(TABLE, JOIN_ITEMS) == config("1g", "200")
     assert best_fixed_configuration(TABLE, ITEMS) == config("1g", "200")
-    assert best_fixed_configuration(TABLE, build_items(TABLE, {"collect"})) == config("512m", "4")
+    assert best_fixed_configuration(TABLE, COLLECT_ITEMS) == config("512m", "4")
     with pytest.raises(ValueError, match="no items to fit a baseline on"):
         best_fixed_configuration(TABLE, [])
 
@@ -151,9 +150,9 @@ def test_the_fixed_configuration_is_the_best_mean_over_the_training_items():
 def test_the_budget_rule_is_the_best_setting_with_the_memory_at_each_items_budget():
     """On the join items 200 partitions run every item at its fastest; on the collect items both settings score 0, and
     the first in grid order wins."""
-    assert best_budget_setting(TABLE, build_items(TABLE, {"join"})) == {PARTITIONS: "200"}
+    assert best_budget_setting(TABLE, JOIN_ITEMS) == {PARTITIONS: "200"}
     assert best_budget_setting(TABLE, ITEMS) == {PARTITIONS: "200"}
-    assert best_budget_setting(TABLE, build_items(TABLE, {"collect"})) == {PARTITIONS: "4"}
+    assert best_budget_setting(TABLE, COLLECT_ITEMS) == {PARTITIONS: "4"}
     with pytest.raises(ValueError, match="no items to fit a baseline on"):
         best_budget_setting(TABLE, [])
 
@@ -199,7 +198,7 @@ def _per_item_best_setting(table: ReplayTable, items: list[Item]) -> dict[str, s
 def test_the_fit_by_scenario_and_budget_picks_what_scoring_every_item_picks():
     """The (scenario, budget) groups hold 1, 2 and 3 join items and 2, 4 and 6 collect items. Counting each group once
     would pick 512m/200 on the join items (1.9/3 over 1.8/3 for 1g/200), and the collect items tie at 0."""
-    subsets = [ITEMS, build_items(TABLE, {"join"}), build_items(TABLE, {"collect"})]
+    subsets = [ITEMS, JOIN_ITEMS, COLLECT_ITEMS]
     subsets += [sample_items(ITEMS, count, seed) for seed in range(4) for count in range(1, len(ITEMS) + 1)]
     for subset in subsets:
         assert best_fixed_configuration(TABLE, subset) == _per_item_best_configuration(TABLE, subset)
@@ -234,19 +233,28 @@ def test_the_fits_and_the_oracle_score_each_action_once_per_scenario_and_budget(
     assert Counter(scored) == dict.fromkeys(groups, 7)
 
 
-def test_the_entry_point_prints_each_baseline_on_the_held_out_jobs(tmp_path):
-    """Fitted on the join items, 1g/200 goes over budget on the two 512m collect items, while the budget rule's 200
-    partitions stay within every budget. The script runs on its own import path, as a user starts it."""
-    save_replay_table(TABLE, tmp_path / "table")
-    command = [sys.executable, str(SCRIPT), "--table", str(tmp_path / "table"), "--heldout-jobs", "collect"]
+def _saved_inputs(tmp_path) -> list[str]:
+    """The flags naming TABLE's scenarios and the spill's, and SPLIT, saved under ``tmp_path``."""
+    table = ReplayTable(SMALL_SPACE, [*SCENARIOS, scenario("spill-1", job="spill")], JOIN + COLLECT + SPILL)
+    save_replay_table(table, tmp_path / "table")
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"train": list(SPLIT.train), "heldout": list(SPLIT.heldout)}), encoding="utf-8")
+    return ["--table", str(tmp_path / "table"), "--split", str(split)]
+
+
+def test_the_entry_point_scores_each_baseline_on_a_draw_of_the_held_out_pool(tmp_path):
+    """Draw 1 of 4 items holds the fifth to eighth collect items in the sha256 order of their ids, one at the 512m
+    budget, which the fixed 1g/200 goes over while the budget rule's 200 partitions stay within every budget. Both fits
+    read the train scenario's join items alone: a fit taking in the reserved spill's items, or one on the held-out
+    collect's, would pick 4 partitions. The script runs on its own import path, as a user starts it."""
+    assert [item.budget for item in heldout_draw(TABLE, SPLIT, 4, 1)] == ["1g", "512m", "2g", "2g"]
+    command = [sys.executable, str(SCRIPT), *_saved_inputs(tmp_path), "--seed", "5", "--items", "4", "--draw", "1"]
     environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
-    result = subprocess.run(
-        [*command, "--seed", "5"], capture_output=True, text=True, cwd=tmp_path, env=environment, check=False
-    )
+    result = subprocess.run(command, capture_output=True, text=True, cwd=tmp_path, env=environment, check=False)
     assert result.returncode == 0, result.stderr
-    unfixable = {"items": 12, "fixable": 0, "repair_rate": None, "invalid_rate": 0.0, "fixable_fixed": 0}
-    configured = {**unfixable, "fixable_escalated": 0, "unfixable_escalated": 0, "unfixable_configured": 12}
-    escalated = {**unfixable, "fixable_escalated": 0, "unfixable_escalated": 12, "unfixable_configured": 0}
+    unfixable = {"items": 4, "fixable": 0, "repair_rate": None, "invalid_rate": 0.0, "fixable_fixed": 0}
+    configured = {**unfixable, "fixable_escalated": 0, "unfixable_escalated": 0, "unfixable_configured": 4}
+    escalated = {**unfixable, "fixable_escalated": 0, "unfixable_escalated": 4, "unfixable_configured": 0}
     assert [json.loads(line) for line in result.stdout.splitlines()] == [
         {"baseline": "memory_max", **configured, "mean_score": 0.0, "budget_violation_rate": 0.0},
         {"baseline": "always_escalate", **escalated, "mean_score": 1.0, "budget_violation_rate": 0.0},
@@ -255,7 +263,7 @@ def test_the_entry_point_prints_each_baseline_on_the_held_out_jobs(tmp_path):
             "configuration": config("1g", "200"),
             **configured,
             "mean_score": 0.0,
-            "budget_violation_rate": 2 / 12,
+            "budget_violation_rate": 1 / 4,
         },
         {
             "baseline": "budget_rule",
@@ -268,15 +276,32 @@ def test_the_entry_point_prints_each_baseline_on_the_held_out_jobs(tmp_path):
     ]
 
 
-def test_the_entry_point_refuses_to_hold_out_every_job(tmp_path, capsys):
-    save_replay_table(TABLE, tmp_path / "table")
-    with pytest.raises(SystemExit) as stopped:
-        main(["--table", str(tmp_path / "table"), "--heldout-jobs", "join,collect", "--seed", "0"])
-    assert stopped.value.code == 2
-    assert (
-        "error: --heldout-jobs join,collect holds out every job template of the table: leave at least one to fit the "
-        "baselines on"
-    ) in capsys.readouterr().err
+def test_the_entry_point_fits_both_baselines_on_every_item_of_the_train_scenarios(tmp_path, monkeypatch):
+    """The held-out collect's items score 0 under every candidate and cannot move a fit, so only the items each fit is
+    given show that none of them leak in."""
+    fitted = []
+
+    def recorded(fit):
+        def fit_and_record(table, items):
+            fitted.append(items)
+            return fit(table, items)
+
+        return fit_and_record
+
+    monkeypatch.setattr(baselines, "best_fixed_configuration", recorded(best_fixed_configuration))
+    monkeypatch.setattr(baselines, "best_budget_setting", recorded(best_budget_setting))
+    main([*_saved_inputs(tmp_path), "--seed", "5", "--items", "4", "--draw", "1"])
+    assert fitted == [JOIN_ITEMS, JOIN_ITEMS]
+
+
+def test_the_entry_point_draws_from_the_held_out_pool_with_the_evals_defaults(tmp_path):
+    """The held-out pool holds the 12 collect items, none of the join's or the spill's."""
+    inputs = _saved_inputs(tmp_path)
+    with pytest.raises(ValueError, match="the held-out pool holds 12 items, and draw 0 of 13 items needs 13"):
+        main([*inputs, "--seed", "0", "--items", "13"])
+    needed = (REPORTED_DRAW + 1) * ITEMS_PER_DRAW
+    with pytest.raises(ValueError, match=f"and draw {REPORTED_DRAW} of {ITEMS_PER_DRAW} items needs {needed}:"):
+        main([*inputs, "--seed", "0"])
 
 
 if __name__ == "__main__":

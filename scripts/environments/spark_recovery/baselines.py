@@ -1,6 +1,7 @@
 """Baseline policies for Spark recovery, each answering through the same parser and scorer as a model, and their
-summaries on held-out job templates. Usage: ``python scripts/environments/spark_recovery/baselines.py --table <dir>
---heldout-jobs <job,job> --seed <n>`` prints one JSON line per baseline."""
+summaries on the draw of held-out items a model's eval takes, the fitted ones fitted on every item of the split's train
+scenarios. Usage: ``python scripts/environments/spark_recovery/baselines.py --table <dir> --split <file> --seed <n>
+[--items <n>] [--draw <n>]`` prints one JSON line per baseline."""
 
 from __future__ import annotations
 
@@ -21,15 +22,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.environments.spark_recovery.action_space import (  # noqa: E402
-    CORES_PARAMETER,
     MEMORY_PARAMETER,
     Action,
     Escalate,
     Reconfigure,
 )
+from scripts.environments.spark_recovery.evaluation import ITEMS_PER_DRAW, REPORTED_DRAW, heldout_draw  # noqa: E402
 from scripts.environments.spark_recovery.items import Item, build_items  # noqa: E402
 from scripts.environments.spark_recovery.prompts import shown_run  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, load_replay_table  # noqa: E402
+from scripts.environments.spark_recovery.scenario_split import load_scenario_split  # noqa: E402
 from scripts.environments.spark_recovery.scoring import (  # noqa: E402
     Summary,
     build_summary,
@@ -41,12 +43,8 @@ Policy = Callable[[ReplayTable, Item, RunRecord], str]
 
 
 def memory_max_answer(table: ReplayTable, item: Item, shown: RunRecord) -> str:
-    """The start configuration with executor memory at the budget and, where the action space has
-    :data:`CORES_PARAMETER`, executor cores at their largest value."""
-    configuration = {**item.start_config, MEMORY_PARAMETER: item.budget}
-    if CORES_PARAMETER in table.space.parameters:
-        configuration[CORES_PARAMETER] = max(table.space.parameters[CORES_PARAMETER], key=int)
-    return table.space.format_action(Reconfigure(configuration))
+    """The start configuration with its executor memory at the budget."""
+    return table.space.format_action(Reconfigure({**item.start_config, MEMORY_PARAMETER: item.budget}))
 
 
 def escalate_answer(table: ReplayTable, item: Item, shown: RunRecord) -> str:
@@ -133,20 +131,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--table", type=Path, required=True, help="the replay table's directory")
     parser.add_argument(
-        "--heldout-jobs", required=True, help="comma-separated job templates to evaluate on; the others train"
+        "--split",
+        type=Path,
+        required=True,
+        help="the scenario split's JSON file; the baselines fit on its train items",
     )
     parser.add_argument("--seed", type=int, required=True, help="seed of the shown and the replayed runs")
+    parser.add_argument("--items", type=int, default=ITEMS_PER_DRAW, help="items per draw (default: %(default)s)")
+    parser.add_argument(
+        "--draw", type=int, default=REPORTED_DRAW, help="draw of the held-out pool to score on (default: %(default)s)"
+    )
     options = parser.parse_args(argv)
     table = load_replay_table(options.table)
-    heldout_jobs = set(options.heldout_jobs.split(","))
-    heldout = build_items(table, heldout_jobs)
-    train_jobs = {scenario.job for scenario in table.scenarios.values()} - heldout_jobs
-    if not train_jobs:
-        parser.error(
-            f"--heldout-jobs {options.heldout_jobs} holds out every job template of the table: leave at least one "
-            "to fit the baselines on"
-        )
-    train = build_items(table, train_jobs)
+    split = load_scenario_split(options.split, table)
+    heldout = heldout_draw(table, split, options.items, options.draw)
+    train = build_items(table, scenario_ids=split.train)
     fixed = best_fixed_configuration(table, train)
     setting = best_budget_setting(table, train)
     baselines: dict[str, tuple[Policy, dict[str, object]]] = {
