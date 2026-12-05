@@ -88,6 +88,7 @@ Reward and penalty knobs are magnitudes (≥ 0); a negative value raises. A bare
 **Tasks**
 
 - [Code Contests](tasks/code-contests/README.md) grades competitive programming on hidden tests.
+- [SparkPilot](tasks/sparkpilot.md) connects an injected Spark client to native tool-use rollouts.
 - [SWE](tasks/swe.md) gives an agent a persistent workspace.
 - [QA Benchmarks](tasks/qa-benchmarks.md) covers `qa_search` and `exam_qa`.
 
