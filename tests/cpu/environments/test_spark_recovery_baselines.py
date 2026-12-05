@@ -1,7 +1,7 @@
 """Spark recovery baselines on a table where raising memory is the wrong fix and one where the right setting depends on
 the budget: each policy's mean score worked out by hand, the oracle's actions, the fixed configuration and the budget
 rule fitted on training items, each scored once per scenario and budget, and the entry point's lines on a draw of the
-held-out pool."""
+held-out pool, the same with no table given, from the published one."""
 
 import json
 import os
@@ -34,6 +34,7 @@ from scripts.environments.spark_recovery.replay_table import ReplayTable, save_r
 from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
 from scripts.environments.spark_recovery.scoring import expected_score, expected_score_at_budget
 from tests.common.repo import REPO_ROOT
+from tests.cpu.environments.spark_recovery_hub import patch_table_download
 from tests.cpu.environments.spark_recovery_tables import PARTITIONS, SMALL_SPACE, build_runs, config, scenario
 
 SCRIPT = REPO_ROOT / "scripts/environments/spark_recovery/baselines.py"
@@ -305,6 +306,21 @@ def test_the_entry_point_draws_from_the_held_out_pool_with_the_evals_defaults(tm
     needed = (REPORTED_DRAW + 1) * ITEMS_PER_DRAW
     with pytest.raises(ValueError, match=f"and draw {REPORTED_DRAW} of {ITEMS_PER_DRAW} items needs {needed}:"):
         main([*inputs, "--seed", "0"])
+
+
+def test_with_no_table_the_entry_point_prints_the_same_lines_from_the_published_one(tmp_path, monkeypatch, capsys):
+    """The download serves the snapshot whose table folder the first run names."""
+    snapshot = tmp_path / "snapshot"
+    inputs = _saved_inputs(snapshot)
+    assert inputs[:2] == ["--table", str(snapshot / "table")]
+    download = patch_table_download(monkeypatch, snapshot)
+    flags = ["--seed", "5", "--items", "4", "--draw", "1"]
+    main([*inputs, *flags])
+    given = capsys.readouterr().out
+    assert len(given.splitlines()) == 6 and not download.calls
+    main([*inputs[2:], *flags])
+    assert capsys.readouterr().out == given
+    assert len(download.calls) == 1
 
 
 if __name__ == "__main__":

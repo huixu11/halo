@@ -1,7 +1,7 @@
 """Evaluates a model on Modal: a GPU Sandbox serves it with vLLM behind a Modal tunnel, and each seed's eval command
 runs against it in a CPU container of the Halo image, from a `git archive` of one commit. Usage, from the repository
 root: ``modal run -m scripts.environments.spark_recovery.modal_evaluation (--model <hub id> | --checkpoint
-<run>/<stage>) --seeds 0,1,2 --table <dir> --split <file> --output_dir <dir> [--items <n>] [--draw <n>] [--commit
+<run>/<stage>) --seeds 0,1,2 [--table <dir>] --split <file> --output_dir <dir> [--items <n>] [--draw <n>] [--commit
 <ref>]`` writes each seed's report and per-item records to the output directory."""
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import modal
 import modal.exception
 
 from scripts.environments.spark_recovery.evaluation import ITEMS_PER_DRAW, REPORTED_DRAW, heldout_draw
+from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir
 from scripts.environments.spark_recovery.replay_table import RUNS_FILE, TABLE_FILE, load_replay_table
 from scripts.environments.spark_recovery.repository import (
     WORKSPACE,
@@ -78,7 +79,7 @@ app = modal.App("spark-recovery-evaluation", include_source=False)
 @app.function(image=halo_image, cpu=2.0, memory=4096, timeout=EVAL_TIMEOUT_S + CONTAINER_OVERHEAD_S)
 def run_eval(
     snapshot: bytes,
-    table_files: dict[str, bytes],
+    table_files: dict[str, bytes] | None,
     split: bytes,
     model: str,
     seed: int,
@@ -88,16 +89,19 @@ def run_eval(
     api_key: str,
 ) -> tuple[dict, str]:
     """Runs seed ``seed``'s eval command against ``base_url`` with ``api_key``, from the commit in the gzipped tar
-    ``snapshot`` unpacked over an emptied /workspace, on the replay table's files ``table_files`` and the split file
-    ``split``. Returns the report it prints and its per-item records; raises with its output, the key masked, when it
-    exits with an error."""
+    ``snapshot`` unpacked over an emptied /workspace, on the replay table's files ``table_files``, or the published
+    table the command downloads when None, and the split file ``split``. Returns the report it prints and its per-item
+    records; raises with its output, the key masked, when it exits with an error."""
     unpack_snapshot(snapshot, WORKSPACE)
     with tempfile.TemporaryDirectory() as scratch:
         inputs = Path(scratch)
-        table_dir, split_path, records = inputs / "table", inputs / "split.json", inputs / "records.jsonl"
-        table_dir.mkdir()
-        for name, content in table_files.items():
-            (table_dir / name).write_bytes(content)
+        split_path, records = inputs / "split.json", inputs / "records.jsonl"
+        table_dir = None
+        if table_files is not None:
+            table_dir = inputs / "table"
+            table_dir.mkdir()
+            for name, content in table_files.items():
+                (table_dir / name).write_bytes(content)
         split_path.write_bytes(split)
         command = build_eval_command(model, seed, table_dir, split_path, base_url, records, items, draw)
         env = build_workspace_env(WORKSPACE) | {"VLLM_API_KEY": api_key}
@@ -161,7 +165,7 @@ def main(*arguments: str) -> None:
         "which is also its served name.",
     )
     parser.add_argument("--seeds", required=True, help="Comma-separated seeds, one eval each, such as 0,1,2.")
-    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
+    parser.add_argument("--table", type=Path, help=TABLE_HELP)
     parser.add_argument("--split", type=Path, required=True, help="The scenario split's JSON file.")
     parser.add_argument(
         "--output_dir",
@@ -179,7 +183,7 @@ def main(*arguments: str) -> None:
         reject_output_dir(
             options.output_dir, [path for seed in seeds for path in seed_output_paths(options.output_dir, seed)]
         )
-        replay_table = load_replay_table(options.table)
+        replay_table = load_replay_table(resolve_table_dir(options.table))
         # The draw the eval command takes, with its defaults for an omitted flag: refused here, before a GPU starts.
         heldout_draw(
             replay_table,
@@ -204,7 +208,10 @@ def main(*arguments: str) -> None:
     if options.checkpoint is not None:
         volumes[CHECKPOINTS_MOUNT.as_posix()] = checkpoints
     snapshot = build_snapshot(commit)
-    table_files = {name: (options.table / name).read_bytes() for name in (TABLE_FILE, RUNS_FILE)}
+    # With no --table nothing is shipped: each eval command downloads the published table, as from a clean checkout.
+    table_files = None
+    if options.table is not None:
+        table_files = {name: (options.table / name).read_bytes() for name in (TABLE_FILE, RUNS_FILE)}
     split = options.split.read_bytes()
     # A fresh key per run, which only the server and the eval command ever hold.
     api_key = secrets.token_urlsafe(32)

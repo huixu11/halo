@@ -1,6 +1,7 @@
 """Spark recovery training data: the target is escalation where nothing succeeds within the budget, else the least
 change among the configurations within 5% of the best expected score; GRPO candidates come in a fixed order with
-seeded grid draws, scored by expected score; rows hold role/content messages and come from train scenarios alone."""
+seeded grid draws, scored by expected score; rows hold role/content messages and come from train scenarios alone, and
+the command writes the same ones from the published table when given none."""
 
 import json
 
@@ -19,6 +20,7 @@ from scripts.environments.spark_recovery.training_data import (
     main,
     target_action,
 )
+from tests.cpu.environments.spark_recovery_hub import patch_table_download
 from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, build_runs, config, scenario
 
 ESCALATE = '{"action": "escalate"}'
@@ -201,6 +203,23 @@ def test_the_command_writes_both_datasets_once_and_prints_their_summary(tmp_path
     with pytest.raises(SystemExit) as refused:
         main([*argv[:-2], "--candidates", "1"])
     assert refused.value.code == 2 and "a GRPO row compares at least two completions" in capsys.readouterr().err
+
+
+def test_with_no_table_the_command_writes_the_same_data_from_the_published_one(tmp_path, monkeypatch, capsys):
+    """The download serves the snapshot whose table folder the first run names."""
+    snapshot, split = tmp_path / "snapshot", tmp_path / "split.json"
+    save_replay_table(TABLE, snapshot / "table")
+    split.write_text(json.dumps({"train": ["a", "b"], "heldout": ["c"]}), encoding="utf-8")
+    download = patch_table_download(monkeypatch, snapshot)
+    common = ["--split", str(split), "--candidates", "7"]
+    main(["--table", str(snapshot / "table"), *common, "--output_dir", str(tmp_path / "given")])
+    given = capsys.readouterr().out
+    assert not download.calls
+    main([*common, "--output_dir", str(tmp_path / "published")])
+    assert capsys.readouterr().out == given
+    assert len(download.calls) == 1
+    for name in ("sft.jsonl", "grpo.jsonl"):
+        assert (tmp_path / "published" / name).read_bytes() == (tmp_path / "given" / name).read_bytes(), name
 
 
 if __name__ == "__main__":

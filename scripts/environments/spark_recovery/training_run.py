@@ -85,12 +85,14 @@ def stage_dirs[P: PurePath](run_dir: P, stage: Stage) -> tuple[P, P]:
 
 
 def build_train_command(
-    workspace: PurePath, table: PurePath, split: PurePath, output_dir: PurePath, stages: str
+    workspace: PurePath, table: PurePath | None, split: PurePath, output_dir: PurePath, stages: str
 ) -> list[str]:
-    """The run of ``stages`` on the replay table ``table`` and the split file ``split`` into ``output_dir``, by
-    train.py in ``workspace``."""
-    command = ["python", str(workspace / TRAIN_SCRIPT), "--table", str(table), "--split", str(split)]
-    return [*command, "--output_dir", str(output_dir), "--stages", stages]
+    """The run of ``stages`` on the replay table in ``table``, or the published one train.py downloads when None, and
+    the split file ``split`` into ``output_dir``, by train.py in ``workspace``."""
+    command = ["python", str(workspace / TRAIN_SCRIPT)]
+    if table is not None:
+        command += ["--table", str(table)]
+    return [*command, "--split", str(split), "--output_dir", str(output_dir), "--stages", stages]
 
 
 def build_stage_command(repo: PurePath, stage: Stage, output_dir: PurePath) -> list[str]:

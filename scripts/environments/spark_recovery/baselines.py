@@ -1,6 +1,6 @@
 """Baseline policies for Spark recovery, each answering through the same parser and scorer as a model, and their
 summaries on the draw of held-out items a model's eval takes, the fitted ones fitted on every item of the split's train
-scenarios. Usage: ``python scripts/environments/spark_recovery/baselines.py --table <dir> --split <file> --seed <n>
+scenarios. Usage: ``python scripts/environments/spark_recovery/baselines.py [--table <dir>] --split <file> --seed <n>
 [--items <n>] [--draw <n>]`` prints one JSON line per baseline."""
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from scripts.environments.spark_recovery.action_space import (  # noqa: E402
 from scripts.environments.spark_recovery.evaluation import ITEMS_PER_DRAW, REPORTED_DRAW, heldout_draw  # noqa: E402
 from scripts.environments.spark_recovery.items import Item, build_items  # noqa: E402
 from scripts.environments.spark_recovery.prompts import build_messages, shown_run  # noqa: E402
+from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, load_replay_table  # noqa: E402
 from scripts.environments.spark_recovery.runbook import runbook_action  # noqa: E402
 from scripts.environments.spark_recovery.scenario_split import load_scenario_split  # noqa: E402
@@ -137,7 +138,7 @@ def evaluate_policy(table: ReplayTable, items: Sequence[Item], policy: Policy, s
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
+    parser.add_argument("--table", type=Path, help=TABLE_HELP)
     parser.add_argument(
         "--split",
         type=Path,
@@ -151,7 +152,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--draw", type=int, default=REPORTED_DRAW, help="Draw of the held-out pool to score on (default: %(default)s)."
     )
     options = parser.parse_args(argv)
-    table = load_replay_table(options.table)
+    table = load_replay_table(resolve_table_dir(options.table))
     split = load_scenario_split(options.split, table)
     heldout = heldout_draw(table, split, options.items, options.draw)
     train = build_items(table, scenario_ids=split.train)

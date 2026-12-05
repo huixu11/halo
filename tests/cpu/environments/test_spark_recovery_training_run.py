@@ -1,7 +1,7 @@
 """A Spark recovery training run apart from Modal: its stages in order, each a script and a recipe of the repository;
 the stage lists and the checkpoints a flag names, and the default stage list, SFT alone; the run's directory;
-train.py, each stage and each merge run on flags their scripts declare, GRPO on the merged SFT checkpoint; the final
-checkpoint; and the steps it logged."""
+train.py, on a given table or the published one, each stage and each merge run on flags their scripts declare, GRPO on
+the merged SFT checkpoint; the final checkpoint; and the steps it logged."""
 
 import json
 import sys
@@ -89,6 +89,8 @@ def test_the_runner_runs_train_py_on_flags_it_declares():
         "--stages",
         "sft",
     ]
+    published = build_train_command(WORKSPACE, None, inputs / "split.json", inputs / "run", "sft")
+    assert published == [*command[:2], *command[4:]], "with no table train.py reads the published one"
     assert {argument for argument in command if argument.startswith("--")} <= declared_flags(REPO_ROOT / TRAIN_SCRIPT)
 
 

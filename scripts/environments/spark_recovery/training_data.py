@@ -1,6 +1,6 @@
 """Builds the Spark recovery training data from the train scenarios of a split alone: per item and per prompt a failed
 run of its start cell shows, an SFT row answering the target and an offline GRPO row of candidates' expected scores.
-Usage: ``python scripts/environments/spark_recovery/training_data.py --table <dir> --split <file> --output_dir <dir>
+Usage: ``python scripts/environments/spark_recovery/training_data.py [--table <dir>] --split <file> --output_dir <dir>
 [--seed <n>] [--candidates <k>]`` writes ``sft.jsonl`` and ``grpo.jsonl`` and prints one JSON line: the rows per job
 template, the share of escalation targets and the spread of the rewards."""
 
@@ -29,6 +29,7 @@ from scripts.environments.spark_recovery.action_space import (  # noqa: E402
 from scripts.environments.spark_recovery.baselines import memory_max_answer  # noqa: E402
 from scripts.environments.spark_recovery.items import Item, build_items  # noqa: E402
 from scripts.environments.spark_recovery.prompts import build_messages, start_runs  # noqa: E402
+from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import (  # noqa: E402
     ReplayTable,
     RunRecord,
@@ -191,7 +192,7 @@ def save_rows(rows: Sequence[Row], path: Path) -> None:
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
+    parser.add_argument("--table", type=Path, help=TABLE_HELP)
     parser.add_argument("--split", type=Path, required=True, help="The scenario split's JSON file.")
     parser.add_argument(
         "--output_dir", type=Path, required=True, help=f"Directory to write {SFT_FILE} and {GRPO_FILE} to."
@@ -211,7 +212,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     paths = [options.output_dir / name for name in (SFT_FILE, GRPO_FILE)]
     if existing := [str(path) for path in paths if path.exists()]:
         parser.error(f"{existing} exist: write the training data to a directory that holds neither file")
-    table = load_replay_table(options.table)
+    table = load_replay_table(resolve_table_dir(options.table))
     sft_rows, grpo_rows = build_training_rows(
         table, load_scenario_split(options.split, table), options.candidates, options.seed
     )

@@ -1,6 +1,6 @@
 """Trains the Spark recovery policy in one command: writes the training data of a split's train scenarios, then runs
 SFT with LoRA on the base and merges it; ``--stages sft,grpo`` goes on to offline GRPO with LoRA on the merged SFT
-model and merges that. Usage: ``python scripts/environments/spark_recovery/train.py --table <dir> --split <file>
+model and merges that. Usage: ``python scripts/environments/spark_recovery/train.py [--table <dir>] --split <file>
 --output_dir <dir> [--stages sft,grpo]`` keeps the data, each stage's adapter checkpoints and merged checkpoint, and
 summary.json in the output directory, outside the repository."""
 
@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import load_replay_table  # noqa: E402
 from scripts.environments.spark_recovery.repository import build_workspace_env, reject_output_dir  # noqa: E402
 from scripts.environments.spark_recovery.scenario_split import load_scenario_split  # noqa: E402
@@ -79,7 +80,7 @@ def _train_stage(stage: Stage, output_dir: Path, env: dict[str, str]) -> dict[st
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
+    parser.add_argument("--table", type=Path, help=TABLE_HELP)
     parser.add_argument("--split", type=Path, required=True, help="The scenario split's JSON file.")
     parser.add_argument(
         "--output_dir",
@@ -96,7 +97,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         stages = parse_stages(options.stages)
         reject_output_dir(options.output_dir, run_outputs(options.output_dir))
-        table = load_replay_table(options.table)
+        table_dir = resolve_table_dir(options.table)
+        table = load_replay_table(table_dir)
         split = load_scenario_split(options.split, table)
     except (ValueError, OSError) as error:
         parser.error(str(error))
@@ -111,7 +113,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         f"{len(sft_rows)} SFT rows and {len(grpo_rows)} GRPO rows of {CANDIDATES} candidates in {data_dir}", flush=True
     )
     summary: dict[str, object] = {
-        "table": str(options.table),
+        "table": str(table_dir),
         "split": str(options.split),
         "candidates": CANDIDATES,
         "draw_seed": DRAW_SEED,

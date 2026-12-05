@@ -40,16 +40,19 @@ def build_serve_command(model: str, served_name: str, port: int) -> list[str]:
 def build_eval_command(
     model: str,
     seed: int,
-    table: PurePath,
+    table: PurePath | None,
     split: PurePath,
     base_url: str,
     output_path: PurePath,
     items: int | None = None,
     draw: int | None = None,
 ) -> list[str]:
-    """The eval command of seed ``seed`` against ``base_url``, run from the repository root. It carries no key: the
-    command reads the endpoint's from $VLLM_API_KEY. An omitted ``items`` or ``draw`` keeps the command's default."""
-    command = ["python", EVAL_SCRIPT, "--model", model, "--seed", str(seed), "--table", str(table)]
+    """The eval command of seed ``seed`` against ``base_url``, run from the repository root, on the replay table in
+    ``table``, or the published one the command downloads when None. It carries no key: the command reads the
+    endpoint's from $VLLM_API_KEY. An omitted ``items`` or ``draw`` keeps the command's default."""
+    command = ["python", EVAL_SCRIPT, "--model", model, "--seed", str(seed)]
+    if table is not None:
+        command += ["--table", str(table)]
     command += ["--split", str(split), "--base_url", base_url, "--output_path", str(output_path)]
     if items is not None:
         command += ["--items", str(items)]

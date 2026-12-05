@@ -1,7 +1,7 @@
 """Trains the Spark recovery policy on Modal: one H100 runs train.py on a replay table and a split, from a `git
 archive` of one commit in the Hopper Halo image with the Hub cache Volume as HF_HOME, and the checkpoints Volume keeps
 what the run writes under the run's name. Usage, from the repository root: ``modal run -m
-scripts.environments.spark_recovery.modal_training --table <dir> --split <file> --run <name> --output_dir <dir>
+scripts.environments.spark_recovery.modal_training [--table <dir>] --split <file> --run <name> --output_dir <dir>
 [--stages sft,grpo] [--commit <ref>]`` writes the run's log and summary to the output directory."""
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from pathlib import Path
 import modal
 import modal.exception
 
+from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir
 from scripts.environments.spark_recovery.replay_table import RUNS_FILE, TABLE_FILE, load_replay_table
 from scripts.environments.spark_recovery.repository import (
     WORKSPACE,
@@ -108,11 +109,12 @@ def _run_logged(command: list[str], cwd: Path, env: dict[str, str], log: list[st
     volumes={HF_CACHE_MOUNT.as_posix(): hf_cache, CHECKPOINTS_MOUNT.as_posix(): checkpoints},
     timeout=RUN_TIMEOUT_S + CONTAINER_OVERHEAD_S,
 )
-def train(snapshot: bytes, table_files: dict[str, bytes], split: bytes, stages: str, run: str) -> dict:
-    """Runs train.py's ``stages`` on the replay table's files ``table_files`` and the split file ``split``, from the
-    commit in the gzipped tar ``snapshot`` unpacked over an emptied /workspace, with the Hub cache Volume as HF_HOME;
-    copies what the run wrote, a failed run's included, into the checkpoints Volume under ``run``. Returns the run's
-    log and its summary; raises with the log's tail when train.py fails."""
+def train(snapshot: bytes, table_files: dict[str, bytes] | None, split: bytes, stages: str, run: str) -> dict:
+    """Runs train.py's ``stages`` on the replay table's files ``table_files``, or the published table train.py
+    downloads when None, and the split file ``split``, from the commit in the gzipped tar ``snapshot`` unpacked over an
+    emptied /workspace, with the Hub cache Volume as HF_HOME; copies what the run wrote, a failed run's included, into
+    the checkpoints Volume under ``run``. Returns the run's log and its summary; raises with the log's tail when
+    train.py fails."""
     run_dir = Path(CHECKPOINTS_MOUNT / run)
     if run_dir.exists():
         raise ValueError(f"the checkpoints Volume already holds a run named {run}: name a new one")
@@ -120,10 +122,13 @@ def train(snapshot: bytes, table_files: dict[str, bytes], split: bytes, stages: 
     log: list[str] = []
     with tempfile.TemporaryDirectory() as scratch:
         inputs = Path(scratch)
-        table_dir, split_path, output_dir = inputs / "table", inputs / "split.json", inputs / "run"
-        table_dir.mkdir()
-        for name, content in table_files.items():
-            (table_dir / name).write_bytes(content)
+        split_path, output_dir = inputs / "split.json", inputs / "run"
+        table_dir = None
+        if table_files is not None:
+            table_dir = inputs / "table"
+            table_dir.mkdir()
+            for name, content in table_files.items():
+                (table_dir / name).write_bytes(content)
         split_path.write_bytes(split)
         # The datasets cache stays on the container's disk, so the Volume keeps the Hub's downloads alone.
         env = build_workspace_env(WORKSPACE) | {
@@ -154,7 +159,7 @@ def _has_run(name: str) -> bool:
 @app.local_entrypoint()
 def main(*arguments: str) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
+    parser.add_argument("--table", type=Path, help=TABLE_HELP)
     parser.add_argument("--split", type=Path, required=True, help="The scenario split's JSON file.")
     parser.add_argument(
         "--run", required=True, help="The run's name, under which the checkpoints Volume keeps what it writes."
@@ -177,8 +182,9 @@ def main(*arguments: str) -> None:
         validate_run_name(options.run)
         stages = parse_stages(options.stages)
         reject_output_dir(options.output_dir, (log_path, summary_path))
+        table_dir = resolve_table_dir(options.table)
         # The split train.py takes, checked against the table: refused here, before a GPU starts.
-        load_scenario_split(options.split, load_replay_table(options.table))
+        load_scenario_split(options.split, load_replay_table(table_dir))
         commit = resolve_commit(options.commit)
         if _has_run(options.run):
             raise ValueError(
@@ -187,7 +193,10 @@ def main(*arguments: str) -> None:
     except (ValueError, OSError) as error:
         parser.error(str(error))
     snapshot = build_snapshot(commit)
-    table_files = {name: (options.table / name).read_bytes() for name in (TABLE_FILE, RUNS_FILE)}
+    # With no --table nothing is shipped: train.py downloads the published table, as from a clean checkout.
+    table_files = None
+    if options.table is not None:
+        table_files = {name: (options.table / name).read_bytes() for name in (TABLE_FILE, RUNS_FILE)}
     split = options.split.read_bytes()
     options.output_dir.mkdir(parents=True, exist_ok=True)
     print(
@@ -197,7 +206,7 @@ def main(*arguments: str) -> None:
     result = train.remote(snapshot, table_files, split, ",".join(stages), options.run)
     summary = {
         "commit": commit,
-        "table": str(options.table),
+        "table": str(table_dir),
         "split": str(options.split),
         "run": options.run,
         "volume": CHECKPOINTS_VOLUME,

@@ -1,8 +1,8 @@
 """Evaluates a served model on one draw of the held-out items of a Spark recovery split: asks each through an
 OpenAI-compatible endpoint and scores the answers against the replay table. Usage: ``python
-scripts/environments/spark_recovery/evaluate.py --model <served name> --seed <n> --table <dir> --split <file> [--items
-<n>] [--draw <n>] [--base_url <url>] [--output_path <file>] [--max_workers <n>]`` prints one JSON line; ``--base_url``
-defaults to ``$VLLM_SERVER_URL/v1`` when that is set."""
+scripts/environments/spark_recovery/evaluate.py --model <served name> --seed <n> [--table <dir>] --split <file>
+[--items <n>] [--draw <n>] [--base_url <url>] [--output_path <file>] [--max_workers <n>]`` prints one JSON line;
+``--base_url`` defaults to ``$VLLM_SERVER_URL/v1`` when that is set."""
 
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ from scripts.environments.spark_recovery.evaluation import (  # noqa: E402
     save_records,
     score_answers,
 )
+from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import load_replay_table  # noqa: E402
 from scripts.environments.spark_recovery.scenario_split import load_scenario_split  # noqa: E402
 
@@ -57,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if server_url := env_str("VLLM_SERVER_URL"):
         parser.set_defaults(base_url=f"{server_url.rstrip('/')}/v1")
     parser.add_argument("--seed", type=int, required=True, help="Seed of the shown and the replayed runs.")
-    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
+    parser.add_argument("--table", type=Path, help=TABLE_HELP)
     parser.add_argument("--split", type=Path, required=True, help="The scenario split's JSON file.")
     parser.add_argument("--items", type=int, default=ITEMS_PER_DRAW, help="Items per draw (default: %(default)s).")
     parser.add_argument(
@@ -77,7 +78,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     options = parser.parse_args(argv)
     if options.output_path is not None and options.output_path.exists():
         parser.error(f"--output_path {options.output_path} exists: name a new file")
-    table = load_replay_table(options.table)
+    table = load_replay_table(resolve_table_dir(options.table))
     items = heldout_draw(table, load_scenario_split(options.split, table), options.items, options.draw)
     client = build_openai_client(base_url=options.base_url, api_key_override=options.api_key)
     reply = functools.partial(_reply_text, client=client, model=options.model)

@@ -1,7 +1,7 @@
 """The Spark recovery eval on Modal, apart from Modal: the vLLM server's argument list, serving a Hub model or a
-checkpoint directory under the name the eval asks for, the eval command each seed runs on flags the command declares
-and with no key on it, the seeds a run takes, where each seed's results land, and Modal imported by the modal_*
-runners alone."""
+checkpoint directory under the name the eval asks for, the eval command each seed runs on flags the command declares,
+on a given table or the published one, and with no key on it, the seeds a run takes, where each seed's results land,
+and Modal imported by the modal_* runners alone."""
 
 from pathlib import PurePosixPath
 
@@ -63,6 +63,8 @@ def test_each_seed_runs_the_eval_command_on_flags_it_declares_and_with_no_key():
         "/r.jsonl",
     ]
     assert (REPO_ROOT / command[1]).is_file()
+    published = build_eval_command(MODEL, 2, None, split, TUNNEL, records)
+    assert published == [*command[:6], *command[8:]], "with no table the command reads the published one"
     assert build_eval_command(MODEL, 2, table, split, TUNNEL, records, items=40) == [*command, "--items", "40"]
     assert build_eval_command(MODEL, 2, table, split, TUNNEL, records, draw=0) == [*command, "--draw", "0"]
     every_flag = build_eval_command(MODEL, 2, table, split, TUNNEL, records, items=40, draw=3)
