@@ -4,6 +4,8 @@ distinct; each count says how many share a twin's target answer; runs that read 
 
 import json
 
+import pytest
+
 from scripts.environments.spark_recovery.prompt_overlap import (
     METRICS_HEADING,
     build_overlap_report,
@@ -102,3 +104,7 @@ def test_the_command_prints_the_report_of_a_saved_table_and_split(tmp_path, caps
     split.write_text(json.dumps({"train": ["t"], "heldout": ["h", "s"]}), encoding="utf-8")
     main(["--table", str(tmp_path / "table"), "--split", str(split)])
     assert json.loads(capsys.readouterr().out) == build_overlap_report(_table(), SPLIT)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
