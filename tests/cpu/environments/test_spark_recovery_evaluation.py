@@ -1,6 +1,6 @@
 """The Spark recovery eval: disjoint draws of the held-out pool ordered by the sha256 of the item id, a loop that asks a
 model every item with bounded concurrency and stops on a failed request, answers scored into per-item records and
-summaries overall and per job, the boundary that keeps every module but the eval command free of halo, and the
+summaries overall and per job, the boundary that keeps every module but the eval commands free of halo, and the
 snake_case spelling of every flag the folder's modules declare."""
 
 import asyncio
@@ -13,6 +13,7 @@ from scripts.environments.spark_recovery.action_space import ACTION_SPACE, Escal
 from scripts.environments.spark_recovery.evaluation import (
     MAX_ANSWER_TOKENS,
     answer_items,
+    ask_concurrently,
     build_report,
     heldout_draw,
     save_records,
@@ -26,7 +27,7 @@ from scripts.environments.spark_recovery.scoring import Summary
 from tests.cpu.environments.spark_recovery_sources import SPARK_RECOVERY, declared_flags, imported_modules
 from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, config, scenario
 
-EVAL_COMMAND = SPARK_RECOVERY / "evaluate.py"
+EVAL_COMMANDS = {SPARK_RECOVERY / "evaluate.py", SPARK_RECOVERY / "evaluate_general_ability.py"}
 ESCALATE = '{"action": "escalate"}'
 
 
@@ -154,6 +155,26 @@ def test_the_loop_asks_each_items_prompt_with_bounded_concurrency_and_keeps_item
     assert len(asked) == len(items), "a refused loop asks nothing"
 
 
+def test_any_request_is_asked_with_bounded_concurrency_and_answered_in_request_order():
+    """What the asker returns comes back as it is, None included, in the order of the requests."""
+    pending, peak, asked = 0, 0, []
+
+    async def ask(request):
+        nonlocal pending, peak
+        pending += 1
+        peak = max(peak, pending)
+        asked.append(request)
+        # The earlier a request is asked, the later its answer comes.
+        await asyncio.sleep(0.002 * (10 - request))
+        pending -= 1
+        return None if request % 3 == 0 else f"answer {request}"
+
+    answers = asyncio.run(ask_concurrently(list(range(10)), ask, max_workers=3))
+    assert answers == [None if request % 3 == 0 else f"answer {request}" for request in range(10)]
+    assert sorted(asked) == list(range(10))
+    assert peak == 3
+
+
 def test_a_reply_with_no_text_is_an_empty_answer():
     items = heldout_draw(TABLE, SPLIT, 6, 0)
 
@@ -220,14 +241,15 @@ def test_the_answer_budget_holds_the_longest_answer_twice_over():
     assert 2 * max(len(answer) for answer in [*answers, ACTION_SPACE.format_action(Escalate())]) <= MAX_ANSWER_TOKENS
 
 
-def test_only_the_eval_command_imports_halo_or_the_shared_cli_arguments():
+def test_only_the_eval_commands_import_halo_or_the_shared_cli_arguments():
     for path in sorted(SPARK_RECOVERY.glob("*.py")):
         halo = sorted(
             module
             for module in imported_modules(path)
             if module.split(".")[0] == "halo" or module.split(".")[:2] == ["scripts", "cli_arguments"]
         )
-        assert bool(halo) == (path == EVAL_COMMAND), f"{path.name} imports {halo}"
+        assert bool(halo) == (path in EVAL_COMMANDS), f"{path.name} imports {halo}"
+    assert all(path.is_file() for path in EVAL_COMMANDS)
 
 
 def test_every_flag_a_module_of_the_folder_declares_is_snake_case():

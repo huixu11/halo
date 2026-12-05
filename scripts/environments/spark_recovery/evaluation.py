@@ -10,6 +10,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 from scripts.environments.spark_recovery.items import Item, build_items
 from scripts.environments.spark_recovery.prompts import build_messages, shown_run
@@ -69,24 +70,32 @@ def heldout_draw(table: ReplayTable, split: ScenarioSplit, count: int, draw: int
     return pool[end - count : end]
 
 
+async def ask_concurrently[Request, Result](
+    requests: Sequence[Request], ask: Callable[[Request], Awaitable[Result]], max_workers: int
+) -> list[Result]:
+    """What ``ask`` returns for each of ``requests``, in request order, with at most ``max_workers`` of them pending.
+    An exception ``ask`` raises cancels the pending ones and propagates in an ExceptionGroup. Raises on fewer than one
+    worker, which would never ask."""
+    if max_workers < 1:
+        raise ValueError(f"answering takes at least one worker, not {max_workers}")
+    slots = asyncio.Semaphore(max_workers)
+
+    async def bounded(request: Request) -> Result:
+        async with slots:
+            return await ask(request)
+
+    async with asyncio.TaskGroup() as group:
+        tasks = [group.create_task(bounded(request)) for request in requests]
+    return [task.result() for task in tasks]
+
+
 async def answer_items(
     table: ReplayTable, items: Sequence[Item], seed: int, reply: Reply, max_workers: int = MAX_CONCURRENT_REQUESTS
 ) -> list[str]:
     """Each item's answer, in item order: ``reply`` to the messages showing the run ``seed`` shows, an empty answer
-    when it returns None, with at most ``max_workers`` replies pending. An exception ``reply`` raises cancels the
-    pending replies and propagates in an ExceptionGroup. Raises on fewer than one worker, which would never reply."""
-    if max_workers < 1:
-        raise ValueError(f"answering takes at least one worker, not {max_workers}")
+    when it returns None, asked through :func:`ask_concurrently` with ``max_workers``."""
     prompts = [build_messages(table, item, shown_run(table, item, seed)) for item in items]
-    slots = asyncio.Semaphore(max_workers)
-
-    async def answer(messages: Messages) -> str:
-        async with slots:
-            return await reply(messages) or ""
-
-    async with asyncio.TaskGroup() as group:
-        tasks = [group.create_task(answer(messages)) for messages in prompts]
-    return [task.result() for task in tasks]
+    return [answer or "" for answer in await ask_concurrently(prompts, reply, max_workers)]
 
 
 def score_answers(table: ReplayTable, items: Sequence[Item], answers: Sequence[str], seed: int) -> Evaluation:
@@ -119,8 +128,9 @@ def build_report(model: str, seed: int, draw: int, evaluation: Evaluation) -> di
     }
 
 
-def save_records(records: Sequence[ItemRecord], path: Path) -> None:
-    """Write ``records`` to ``path`` as JSON lines, creating its directory; refuses to replace a file."""
+def save_records(records: Sequence[Any], path: Path) -> None:
+    """Write ``records``, dataclass instances such as :class:`ItemRecord`, to ``path`` as JSON lines, creating its
+    directory; refuses to replace a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8") as file:
         file.writelines(json.dumps(asdict(record)) + "\n" for record in records)
