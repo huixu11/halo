@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from spark_runner import SparkRunner
 
 
@@ -72,3 +74,7 @@ class SparkRunnerTests(unittest.TestCase):
         runner = SparkRunner(session_factory=lambda *_: _FakeSparkSession())
         with self.assertRaisesRegex(RuntimeError, "Start SparkRunner"):
             runner.run_job("sum", lambda _: 1)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
