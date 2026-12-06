@@ -1,0 +1,16 @@
+What each training target scores when it is read from the replay table at the held-out item itself, with no model.
+'target' is the published target: of the configurations within 5% of the best expected score, the one changing the
+fewest parameters of the start configuration. 'fastest' is the fastest-configuration target: the action of the best
+expected score at the item's scenario and budget.
+Each line scores the 750 answers of a draw's three eval seeds as a model's answers are scored. The last lines count,
+on the items of the train scenarios, how often the two targets differ and how many parameters each changes.
+main draw 0:  target 0.926344 (the 486 answers whose item has a working configuration 0.886334)  fastest 0.940349 (the 486 answers whose item has a working configuration 0.907946)
+main draw 1:  target 0.928751 (the 483 answers whose item has a working configuration 0.889364)  fastest 0.941957 (the 483 answers whose item has a working configuration 0.909872)
+main draw 2:  target 0.923056 (the 525 answers whose item has a working configuration 0.890080)  fastest 0.935510 (the 525 answers whose item has a working configuration 0.907871)
+extra_eval draw 0:  target 0.874960 (the 750 answers whose item has a working configuration 0.874960)  fastest 0.882541 (the 750 answers whose item has a working configuration 0.882541)
+train items 1887, with a working configuration 1383, target differs from fastest on 334
+  parameters target changes: mean 2.860, by count {1: 91, 2: 402, 3: 553, 4: 283, 5: 54}
+  expected score of target: 0.912308
+  parameters fastest changes: mean 3.141, by count {1: 61, 2: 297, 3: 521, 4: 394, 5: 110}
+  expected score of fastest: 0.918757
+  distinct targets per (scenario, budget) with a working configuration: {1: 19, 2: 10, 3: 3, 4: 2}; fastest gives 1 each

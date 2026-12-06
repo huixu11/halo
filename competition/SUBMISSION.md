@@ -29,6 +29,7 @@ The mean score on 250 held-out items, from 0 to 1, goes from 0.290867 for the ba
 - General ability, correct answers of the base model and of the checkpoint: MMLU 1011 and 1016 of 1447, GSM8K 652 and 635 of 712, BFCL 496 and 495 of 515.
 - Four runs of the recipe with the same seed score 0.762174, 0.743682, 0.775343 and 0.781291 on draw 0. The third was chosen among the first three and is the published one; the fourth ran after the choice.
 - An offline GRPO stage after SFT scored 0.711332 and 0.716614 on draw 0 and is not submitted.
+- A second training target, the fastest configuration that recovers, scored 0.746590, 0.740745 and 0.744665 on draw 0 in three runs and is not submitted.
 
 ## How to reproduce
 

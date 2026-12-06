@@ -1,0 +1,25 @@
+The three lookups of overlap/lookup-versus-model.txt on the three draws of the main split, with no model: once with
+the published target as the label of each training row ('target labels') and once with the fastest-configuration
+target ('fastest labels'). Lookup A is that file's head lookup, B its masked lookup and C its error lookup.
+training rows 3700, labels that differ 654
+main draw 0
+  target labels, lookup A: all 0.720672, item with a working configuration 0.784988 (0 of 486 score 0), item with none 0.602273
+  target labels, lookup B: all 0.759178, item with a working configuration 0.747703 (22 of 486 score 0), item with none 0.780303
+  target labels, lookup C: all 0.765632, item with a working configuration 0.735029 (31 of 486 score 0), item with none 0.821970
+  fastest labels, lookup A: all 0.718912, item with a working configuration 0.782272 (0 of 486 score 0), item with none 0.602273
+  fastest labels, lookup B: all 0.757481, item with a working configuration 0.745084 (22 of 486 score 0), item with none 0.780303
+  fastest labels, lookup C: all 0.763935, item with a working configuration 0.732410 (31 of 486 score 0), item with none 0.821970
+main draw 1
+  target labels, lookup A: all 0.638362, item with a working configuration 0.780065 (0 of 483 score 0), item with none 0.382022
+  target labels, lookup B: all 0.710180, item with a working configuration 0.763219 (10 of 483 score 0), item with none 0.614232
+  target labels, lookup C: all 0.761787, item with a working configuration 0.752257 (18 of 483 score 0), item with none 0.779026
+  fastest labels, lookup A: all 0.636271, item with a working configuration 0.776818 (0 of 483 score 0), item with none 0.382022
+  fastest labels, lookup B: all 0.708748, item with a working configuration 0.760997 (10 of 483 score 0), item with none 0.614232
+  fastest labels, lookup C: all 0.760265, item with a working configuration 0.749893 (18 of 483 score 0), item with none 0.779026
+main draw 2
+  target labels, lookup A: all 0.708297, item with a working configuration 0.788996 (0 of 525 score 0), item with none 0.520000
+  target labels, lookup B: all 0.739118, item with a working configuration 0.758740 (16 of 525 score 0), item with none 0.693333
+  target labels, lookup C: all 0.748717, item with a working configuration 0.738167 (32 of 525 score 0), item with none 0.773333
+  fastest labels, lookup A: all 0.703963, item with a working configuration 0.782805 (0 of 525 score 0), item with none 0.520000
+  fastest labels, lookup B: all 0.735494, item with a working configuration 0.753563 (16 of 525 score 0), item with none 0.693333
+  fastest labels, lookup C: all 0.745455, item with a working configuration 0.733508 (32 of 525 score 0), item with none 0.773333

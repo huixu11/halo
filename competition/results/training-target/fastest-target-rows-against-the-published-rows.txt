@@ -1,0 +1,9 @@
+The training rows that commit 2efdd56b7737c12dcb26333e6e861bd0d2a71bf8 builds from the published table, checked
+against the published rows of train/sft.jsonl and against the rule that a row's target is the action of the best
+expected score, which the check works out apart from the checkout's own oracle.
+rows 3700, same prompts and order as the published rows: yes
+rows whose target is not the first best answer in grid order: 0
+rows whose answer differs from the published row: 654, by job template {'skewed_aggregation': 100, 'range_join': 214, 'shuffled_hash_join': 290, 'broadcast_join': 50}
+escalation rows: built 1008, published 1008
+rows by number of answers tied for the best expected score: {1: 3700}
+distinct answers: built 23, published 30

@@ -1,0 +1,77 @@
+Three training runs on the fastest-configuration target beside the four runs of the published target, on draw 0 of
+each split: 250 items, eval seeds 0, 1 and 2, greedy decoding. The fastest-configuration target is the action of the
+best expected score at the item's scenario and budget. The published target is, of the configurations within 5% of
+that best, the one changing the fewest parameters of the start configuration. Both escalate where nothing within the
+budget succeeds. Run 3 of the published target is the published checkpoint, in its first eval.
+Per run: the seeds' mean scores and their mean; the mean score on the items with a working configuration; the outcome
+counts per seed; the mean score per job template; and on the main split the range join answers by the value they give
+spark.sql.autoBroadcastJoinThreshold, per seed as the number of answers and their mean score.
+Read from each eval's per-seed reports and per-item records. The records of the fastest-target runs on the main split
+are under eval/; those of the published target's runs 1, 2 and 4 are not in the repository.
+== main split, draw 0
+published target, run 1: qwen3-4b-spark-r3-run1/sft seeds 0.762229 0.760986 0.763306 mean 0.762174; with a working configuration 0.715289 (162 items)
+    fixable_fixed [158, 156, 155] fixable_escalated [4, 6, 7] unfixable_escalated [74, 74, 76] unfixable_configured [14, 14, 12] invalid [0, 0, 0] over budget [0, 0, 0]
+    broadcast_join 0.687866, driver_result 0.772343, range_join 0.695992, shuffled_hash_join 0.744224, skewed_aggregation 0.801811
+    range join answers by broadcast threshold, seed 0: 10m 2 answers mean 0.305738, 512m 31 answers mean 0.717661
+    range join answers by broadcast threshold, seed 1: 10m 2 answers mean 0.347849, 512m 31 answers mean 0.709824
+    range join answers by broadcast threshold, seed 2: 10m 2 answers mean 0.305738, 512m 31 answers mean 0.733306
+published target, run 2: qwen3-4b-spark-r3-run2/sft seeds 0.746487 0.730453 0.754105 mean 0.743682; with a working configuration 0.699097 (162 items)
+    fixable_fixed [155, 153, 155] fixable_escalated [7, 9, 7] unfixable_escalated [73, 71, 74] unfixable_configured [15, 17, 14] invalid [0, 0, 0] over budget [0, 0, 0]
+    broadcast_join 0.673468, driver_result 0.732796, range_join 0.697438, shuffled_hash_join 0.713879, skewed_aggregation 0.788561
+    range join answers by broadcast threshold, seed 0: 10m 3 answers mean 0.333812, 512m 30 answers mean 0.725030
+    range join answers by broadcast threshold, seed 1: 10m 2 answers mean 0.347849, 512m 31 answers mean 0.716231
+    range join answers by broadcast threshold, seed 2: 10m 2 answers mean 0.305738, 512m 31 answers mean 0.734958
+published target, run 3: qwen3-4b-spark-r3-run3/sft seeds 0.779917 0.776289 0.769822 mean 0.775343; with a working configuration 0.721208 (162 items)
+    fixable_fixed [160, 157, 160] fixable_escalated [2, 5, 2] unfixable_escalated [78, 78, 75] unfixable_configured [10, 10, 13] invalid [0, 0, 0] over budget [0, 0, 0]
+    broadcast_join 0.684626, driver_result 0.877120, range_join 0.684490, shuffled_hash_join 0.721757, skewed_aggregation 0.817690
+    range join answers by broadcast threshold, seed 0: 10m 3 answers mean 0.309588, 512m 30 answers mean 0.713999
+    range join answers by broadcast threshold, seed 1: 10m 2 answers mean 0.347849, 512m 31 answers mean 0.713007
+    range join answers by broadcast threshold, seed 2: 10m 4 answers mean 0.329681, 512m 29 answers mean 0.734417
+published target, run 4: qwen3-4b-spark-r3-run4/sft seeds 0.781740 0.780440 0.781692 mean 0.781291; with a working configuration 0.726271 (162 items)
+    fixable_fixed [159, 156, 159] fixable_escalated [3, 6, 3] unfixable_escalated [78, 78, 77] unfixable_configured [10, 10, 11] invalid [0, 0, 0] over budget [0, 0, 0]
+    broadcast_join 0.675098, driver_result 0.860217, range_join 0.712358, shuffled_hash_join 0.735320, skewed_aggregation 0.822438
+    range join answers by broadcast threshold, seed 0: 10m 1 answers mean 0.305738, 512m 32 answers mean 0.720508
+    range join answers by broadcast threshold, seed 1: 10m 1 answers mean 0.389960, 512m 32 answers mean 0.718408
+    range join answers by broadcast threshold, seed 2: 10m 1 answers mean 0.305738, 512m 32 answers mean 0.733648
+fastest target, run 1: qwen3-4b-spark-fastest-run1/sft seeds 0.743894 0.755878 0.739999 mean 0.746590; with a working configuration 0.666549 (162 items)
+    fixable_fixed [158, 156, 156] fixable_escalated [4, 5, 5] unfixable_escalated [77, 81, 78] unfixable_configured [11, 7, 10] invalid [0, 0, 0] over budget [0, 0, 0]
+    broadcast_join 0.680437, driver_result 0.828980, range_join 0.543671, shuffled_hash_join 0.674805, skewed_aggregation 0.832821
+    range join answers by broadcast threshold, seed 0: 10m 15 answers mean 0.333812, 512m 18 answers mean 0.717296
+    range join answers by broadcast threshold, seed 1: 10m 15 answers mean 0.322582, 512m 18 answers mean 0.707944
+    range join answers by broadcast threshold, seed 2: 10m 14 answers mean 0.335817, 512m 19 answers mean 0.716936
+fastest target, run 2: qwen3-4b-spark-fastest-run2/sft seeds 0.736949 0.740499 0.744785 mean 0.740745; with a working configuration 0.653412 (162 items)
+    fixable_fixed [156, 154, 157] fixable_escalated [6, 8, 5] unfixable_escalated [79, 80, 79] unfixable_configured [9, 8, 9] invalid [0, 0, 0] over budget [0, 0, 0]
+    broadcast_join 0.702354, driver_result 0.777897, range_join 0.505139, shuffled_hash_join 0.683039, skewed_aggregation 0.837313
+    range join answers by broadcast threshold, seed 0: 10m 18 answers mean 0.333812, 512m 15 answers mean 0.718268
+    range join answers by broadcast threshold, seed 1: 10m 17 answers mean 0.325555, 512m 16 answers mean 0.707333
+    range join answers by broadcast threshold, seed 2: 10m 19 answers mean 0.332334, 512m 14 answers mean 0.718571
+fastest target, run 3: qwen3-4b-spark-fastest-run3/sft seeds 0.744289 0.739647 0.750059 mean 0.744665; with a working configuration 0.663578 (162 items)
+    fixable_fixed [158, 155, 159] fixable_escalated [4, 7, 3] unfixable_escalated [78, 79, 79] unfixable_configured [10, 9, 9] invalid [0, 0, 0] over budget [0, 0, 0]
+    broadcast_join 0.673967, driver_result 0.835517, range_join 0.540410, shuffled_hash_join 0.663007, skewed_aggregation 0.834763
+    range join answers by broadcast threshold, seed 0: 10m 15 answers mean 0.333812, 512m 18 answers mean 0.717296
+    range join answers by broadcast threshold, seed 1: 10m 16 answers mean 0.326793, 512m 17 answers mean 0.707656
+    range join answers by broadcast threshold, seed 2: 10m 14 answers mean 0.335817, 512m 19 answers mean 0.716936
+published target, main split: 4 runs, mean of the runs' means 0.765622, lowest 0.743682, highest 0.781291
+fastest target, main split: 3 runs, mean of the runs' means 0.744000, lowest 0.740745, highest 0.746590
+== extra split, draw 0
+published target, run 1: qwen3-4b-spark-r3-run1/sft seeds 0.621069 0.627962 0.617654 mean 0.622229; with a working configuration 0.622229 (250 items)
+    fixable_fixed [223, 222, 220] fixable_escalated [1, 1, 0] unfixable_escalated [0, 0, 0] unfixable_configured [0, 0, 0] invalid [0, 0, 0] over budget [0, 0, 0]
+    exploded_join 0.622229
+published target, run 2: qwen3-4b-spark-r3-run2/sft seeds 0.551047 0.581259 0.568538 mean 0.566948; with a working configuration 0.566948 (250 items)
+    fixable_fixed [208, 208, 210] fixable_escalated [1, 1, 0] unfixable_escalated [0, 0, 0] unfixable_configured [0, 0, 0] invalid [0, 0, 0] over budget [0, 0, 0]
+    exploded_join 0.566948
+published target, run 3: qwen3-4b-spark-r3-run3/sft seeds 0.595721 0.621008 0.618615 mean 0.611781; with a working configuration 0.611781 (250 items)
+    fixable_fixed [220, 222, 224] fixable_escalated [1, 1, 1] unfixable_escalated [0, 0, 0] unfixable_configured [0, 0, 0] invalid [0, 0, 0] over budget [0, 0, 0]
+    exploded_join 0.611781
+published target, run 4: no eval on this split
+fastest target, run 1: qwen3-4b-spark-fastest-run1/sft seeds 0.613852 0.631954 0.620445 mean 0.622084; with a working configuration 0.622084 (250 items)
+    fixable_fixed [218, 222, 218] fixable_escalated [1, 2, 1] unfixable_escalated [0, 0, 0] unfixable_configured [0, 0, 0] invalid [0, 0, 0] over budget [0, 0, 0]
+    exploded_join 0.622084
+fastest target, run 2: qwen3-4b-spark-fastest-run2/sft seeds 0.624684 0.646287 0.642507 mean 0.637826; with a working configuration 0.637826 (250 items)
+    fixable_fixed [219, 221, 220] fixable_escalated [0, 0, 0] unfixable_escalated [0, 0, 0] unfixable_configured [0, 0, 0] invalid [0, 0, 0] over budget [0, 0, 0]
+    exploded_join 0.637826
+fastest target, run 3: qwen3-4b-spark-fastest-run3/sft seeds 0.588912 0.613125 0.604044 mean 0.602027; with a working configuration 0.602027 (250 items)
+    fixable_fixed [212, 216, 214] fixable_escalated [6, 4, 5] unfixable_escalated [0, 0, 0] unfixable_configured [0, 0, 0] invalid [0, 0, 0] over budget [0, 0, 0]
+    exploded_join 0.602027
+published target, extra split: 3 runs, mean of the runs' means 0.600319, lowest 0.566948, highest 0.622229
+fastest target, extra split: 3 runs, mean of the runs' means 0.620646, lowest 0.602027, highest 0.637826
