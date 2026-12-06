@@ -97,5 +97,29 @@ def test_builtin_sparkpilot_environment_uses_the_packaged_table():
     env.close()
 
 
+def test_builtin_sparkpilot_get_summary_returns_recorded_failure():
+    async def run():
+        env = build_environment("sparkpilot", {"backend": "replay"})
+        try:
+            episode_ids, _ = await env.reset_async(["Diagnose this Spark job"], [{"spark_job_id": COLLECT_BIG}])
+            tool_call = {
+                "id": "call-summary",
+                "type": "function",
+                "function": {"name": "get_summary", "arguments": "{}"},
+            }
+            await env.step_async(episode_ids, [""], [{"tool_calls": [tool_call]}])
+
+            observation = env.get_trajectories(episode_ids)[0].messages[-1]
+            assert observation.role == "tool"
+            assert observation.tool_call_id == "call-summary"
+            assert "Job: collect_big." in observation.content
+            assert "is bigger than spark.driver.maxResultSize" in observation.content
+        finally:
+            env.close()
+            await asyncio.sleep(0)
+
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
