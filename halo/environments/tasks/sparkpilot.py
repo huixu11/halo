@@ -84,11 +84,7 @@ def _validate_config_options(
                 or not isfinite(bound)
             ):
                 raise ValueError(f"SparkPilot config option {key!r} has invalid {bound_name} {bound!r}")
-        if (
-            option.minimum is not None
-            and option.maximum is not None
-            and option.minimum > option.maximum
-        ):
+        if option.minimum is not None and option.maximum is not None and option.minimum > option.maximum:
             raise ValueError(f"SparkPilot config option {key!r} has minimum above maximum")
         for choice in option.choices:
             _validate_config_value(option, key, choice)
@@ -129,45 +125,49 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
 
     def _build_tool_registry(self) -> NativeToolRegistry:
         keys = sorted(self.config_options)
-        option_descriptions = "; ".join(
-            _describe_config_option(key, self.config_options[key]) for key in keys
-        )
-        return NativeToolRegistry().register(
-            NativeTool(
-                name="get_summary",
-                description="Get the current Spark job summary.",
-                async_handler=self._get_summary,
+        option_descriptions = "; ".join(_describe_config_option(key, self.config_options[key]) for key in keys)
+        return (
+            NativeToolRegistry()
+            .register(
+                NativeTool(
+                    name="get_summary",
+                    description="Get the current Spark job summary.",
+                    async_handler=self._get_summary,
+                )
             )
-        ).register(
-            NativeTool(
-                name="show_plan",
-                description="Show the current Spark job plan.",
-                async_handler=self._show_plan,
+            .register(
+                NativeTool(
+                    name="show_plan",
+                    description="Show the current Spark job plan.",
+                    async_handler=self._show_plan,
+                )
             )
-        ).register(
-            NativeTool(
-                name="set_config",
-                description="Set one allowlisted Spark job config value.",
-                parameters=[
-                    ToolParameter(
-                        name="key",
-                        type="string",
-                        description=f"Allowlisted config key. {option_descriptions}",
-                        enum=keys,
-                    ),
-                    ToolParameter(
-                        name="value",
-                        type=None,
-                        description="Value matching the selected key's type and limits.",
-                    ),
-                ],
-                async_handler=self._set_config,
+            .register(
+                NativeTool(
+                    name="set_config",
+                    description="Set one allowlisted Spark job config value.",
+                    parameters=[
+                        ToolParameter(
+                            name="key",
+                            type="string",
+                            description=f"Allowlisted config key. {option_descriptions}",
+                            enum=keys,
+                        ),
+                        ToolParameter(
+                            name="value",
+                            type=None,
+                            description="Value matching the selected key's type and limits.",
+                        ),
+                    ],
+                    async_handler=self._set_config,
+                )
             )
-        ).register(
-            NativeTool(
-                name="rerun",
-                description="Rerun the current Spark job.",
-                async_handler=self._rerun,
+            .register(
+                NativeTool(
+                    name="rerun",
+                    description="Rerun the current Spark job.",
+                    async_handler=self._rerun,
+                )
             )
         )
 
@@ -181,9 +181,7 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
             raise RuntimeError("SparkPilot episode has no spark_job_id in its context")
         return job_id
 
-    def _reset_single(
-        self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None
-    ) -> Trajectory:
+    def _reset_single(self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None) -> Trajectory:
         job_id = (context or {}).get(_SPARK_JOB_ID_KEY)
         if not isinstance(job_id, str) or not job_id.strip():
             raise ValueError(f"SparkPilot episodes require a nonempty {_SPARK_JOB_ID_KEY!r} context field")
