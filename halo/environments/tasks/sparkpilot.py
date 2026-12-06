@@ -6,7 +6,8 @@ from math import isfinite
 from typing import Any, Literal, Protocol, get_args
 from uuid import uuid4
 
-from halo.environments.episodes.episode_keys import CONTEXT_KEY
+from halo.environments.episodes.episode_keys import COMPLETED_KEY, CONTEXT_KEY
+from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Trajectory
 from halo.environments.protocols.native_tool_use import AsyncNativeToolUseEnvironment
 from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, ToolArgumentError, ToolParameter
@@ -14,6 +15,11 @@ from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, 
 SparkConfigValueType = Literal["string", "integer", "number", "boolean"]
 _SPARK_CONFIG_VALUE_TYPES = get_args(SparkConfigValueType)
 _SPARK_JOB_ID_KEY = "spark_job_id"
+# One id per episode: rollouts of a GRPO group share a row, so they share spark_job_id, and the
+# Spark service keeps their configs and reruns apart by this id.
+_SPARK_SESSION_ID_KEY = "spark_session_id"
+# Set when a tool call hit a SparkInfraError: the episode is graded invalid, not 0.
+_SPARK_INFRA_ERROR_KEY = "spark_infra_error"
 
 
 @dataclass(frozen=True)
@@ -26,19 +32,46 @@ class SparkConfigOption:
 
 
 class SparkToolsClient(Protocol):
-    async def get_summary(self, *, job_id: str) -> str: ...
+    async def get_summary(self, *, job_id: str, session_id: str) -> str: ...
 
-    async def show_plan(self, *, job_id: str) -> str: ...
+    async def show_plan(self, *, job_id: str, session_id: str) -> str: ...
 
-    async def set_config(self, *, job_id: str, key: str, value: Any) -> str: ...
+    async def inspect_skew(self, *, job_id: str, session_id: str) -> str: ...
 
-    async def rerun(self, *, job_id: str, idempotency_key: str) -> str: ...
+    async def set_config(self, *, job_id: str, session_id: str, key: str, value: Any) -> str: ...
+
+    async def apply_rewrite(self, *, job_id: str, session_id: str, rewrite: str) -> str: ...
+
+    async def rerun(self, *, job_id: str, session_id: str, idempotency_key: str) -> str: ...
+
+    async def release(self, *, session_id: str) -> None: ...
 
     async def aclose(self) -> None: ...
+
+    def outcome(self, *, job_id: str, session_id: str) -> Mapping[str, Any]:
+        """The episode's result for the reward: at least ``final_correct`` (bool), ``final_job_wall_s`` and
+        ``best_job_wall_s`` (seconds or None)."""
+        ...
 
 
 class SparkToolError(RuntimeError):
     """A Spark API failure with a safe message for the model."""
+
+
+class SparkInfraError(SparkToolError):
+    """A failure of the Spark service, not the model's (unknown job, no recorded run, Spark did not start).
+    The model still sees the message; the episode is graded invalid so it leaves the GRPO baseline."""
+
+
+def sparkpilot_score(outcome: Mapping[str, Any]) -> float:
+    """0 unless the last rerun succeeded with the correct result; then 0.5, plus up to 0.5 for its speed
+    relative to the best time any correct code and config reaches on this job."""
+    if not outcome.get("final_correct"):
+        return 0.0
+    best, final = outcome.get("best_job_wall_s"), outcome.get("final_job_wall_s")
+    if not best or not final:  # no time to compare against
+        return 0.5
+    return 0.5 + 0.5 * min(1.0, best / final)
 
 
 def _validate_config_value(option: SparkConfigOption, key: str, value: Any) -> None:
@@ -117,7 +150,17 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
         self.client = client_factory()
         missing_methods = [
             name
-            for name in ("get_summary", "show_plan", "set_config", "rerun", "aclose")
+            for name in (
+                "get_summary",
+                "show_plan",
+                "inspect_skew",
+                "set_config",
+                "apply_rewrite",
+                "rerun",
+                "release",
+                "aclose",
+                "outcome",
+            )
             if not callable(getattr(self.client, name, None))
         ]
         if missing_methods:
@@ -144,6 +187,13 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
             )
             .register(
                 NativeTool(
+                    name="inspect_skew",
+                    description="Show the key distribution of the job's main shuffle and the last run's task-time spread.",
+                    async_handler=self._inspect_skew,
+                )
+            )
+            .register(
+                NativeTool(
                     name="set_config",
                     description="Set one allowlisted Spark job config value.",
                     parameters=[
@@ -164,6 +214,20 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
             )
             .register(
                 NativeTool(
+                    name="apply_rewrite",
+                    description="Switch the job's code to one of its rewrites, listed by get_summary ('none' = original).",
+                    parameters=[
+                        ToolParameter(
+                            name="rewrite",
+                            type="string",
+                            description="A rewrite name listed by get_summary, or 'none'.",
+                        ),
+                    ],
+                    async_handler=self._apply_rewrite,
+                )
+            )
+            .register(
+                NativeTool(
                     name="rerun",
                     description="Rerun the current Spark job.",
                     async_handler=self._rerun,
@@ -171,37 +235,84 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
             )
         )
 
-    def _job_id(self) -> str:
+    def _spark_ids(self) -> dict[str, str]:
+        """The client's ``job_id`` and ``session_id`` keyword arguments for the active episode."""
         trajectory = self.active_trajectory()
         if trajectory is None:
             raise RuntimeError("SparkPilot tool called outside an active episode")
+        return self._trajectory_ids(trajectory)
+
+    @staticmethod
+    def _trajectory_ids(trajectory: Trajectory) -> dict[str, str]:
         context = trajectory.info.get(CONTEXT_KEY)
         job_id = context.get(_SPARK_JOB_ID_KEY) if isinstance(context, dict) else None
         if not isinstance(job_id, str) or not job_id.strip():
             raise RuntimeError("SparkPilot episode has no spark_job_id in its context")
-        return job_id
+        return {"job_id": job_id, "session_id": trajectory.info[_SPARK_SESSION_ID_KEY]}
 
     def _reset_single(self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None) -> Trajectory:
         job_id = (context or {}).get(_SPARK_JOB_ID_KEY)
         if not isinstance(job_id, str) or not job_id.strip():
             raise ValueError(f"SparkPilot episodes require a nonempty {_SPARK_JOB_ID_KEY!r} context field")
-        return super()._reset_single(prompt, context)
+        trajectory = super()._reset_single(prompt, context)
+        trajectory.info[_SPARK_SESSION_ID_KEY] = uuid4().hex
+        return trajectory
+
+    def _release_episode(self, episode_id: int) -> None:
+        trajectory = self._trajectories.get(episode_id)
+        session_id = trajectory.info.get(_SPARK_SESSION_ID_KEY) if trajectory is not None else None
+        if session_id is not None:
+            self._run_or_schedule(self.client.release(session_id=session_id))
+        super()._release_episode(episode_id)
+
+    async def _call(self, method: Callable[..., Any], **kwargs: Any) -> str:
+        """One client call for the active episode; a SparkInfraError marks the episode before the protocol turns
+        the error into the tool result."""
+        ids = self._spark_ids()
+        try:
+            return await method(**ids, **kwargs)
+        except SparkInfraError as e:
+            trajectory = self.active_trajectory()
+            if trajectory is not None:
+                trajectory.info[_SPARK_INFRA_ERROR_KEY] = str(e)
+            raise
+
+    def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
+        """Graded on the last rerun (sparkpilot_score); runs before the episode is released, so the client still
+        holds its session."""
+        if not trajectory.info.get(COMPLETED_KEY):
+            return EpisodeGrade(0.0)
+        if trajectory.info.get(_SPARK_INFRA_ERROR_KEY):
+            return self._invalid_grade(trajectory, f"Spark service error: {trajectory.info[_SPARK_INFRA_ERROR_KEY]}")
+        try:
+            outcome = self.client.outcome(**self._trajectory_ids(trajectory))
+        except SparkInfraError as e:
+            return self._invalid_grade(trajectory, f"Spark service error: {e}")
+        return EpisodeGrade(sparkpilot_score(outcome))
 
     async def _get_summary(self) -> str:
-        return await self.client.get_summary(job_id=self._job_id())
+        return await self._call(self.client.get_summary)
 
     async def _show_plan(self) -> str:
-        return await self.client.show_plan(job_id=self._job_id())
+        return await self._call(self.client.show_plan)
+
+    async def _inspect_skew(self) -> str:
+        return await self._call(self.client.inspect_skew)
+
+    async def _apply_rewrite(self, *, rewrite: str) -> str:
+        if not isinstance(rewrite, str) or not rewrite.strip():
+            raise ToolArgumentError("apply_rewrite: rewrite must be a nonempty string")
+        return await self._call(self.client.apply_rewrite, rewrite=rewrite)
 
     async def _set_config(self, *, key: str, value: Any) -> str:
         option = self.config_options.get(key)
         if option is None:
             raise ToolArgumentError(f"set_config: key {key!r} is not allowlisted")
         _validate_config_value(option, key, value)
-        return await self.client.set_config(job_id=self._job_id(), key=key, value=value)
+        return await self._call(self.client.set_config, key=key, value=value)
 
     async def _rerun(self) -> str:
-        return await self.client.rerun(job_id=self._job_id(), idempotency_key=str(uuid4()))
+        return await self._call(self.client.rerun, idempotency_key=str(uuid4()))
 
     def close(self) -> None:
         self._run_or_schedule(self.client.aclose())

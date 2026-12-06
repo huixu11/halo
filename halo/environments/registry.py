@@ -16,6 +16,7 @@ from halo.environments.protocols.react import build_react_math_environment, buil
 from halo.environments.tasks.coding.code_contests import CodeContestsEnvironment
 from halo.environments.tasks.coding.swe import SweEnvironment
 from halo.environments.tasks.qa import ExamQAEnvironment, build_qa_search_environment
+from halo.environments.tasks.sparkpilot_service.client import build_environment as build_sparkpilot_environment
 from halo.environments.tools.definitions import NativeToolRegistry
 from halo.environments.tools.toolsets import (
     build_code_tools,
@@ -135,6 +136,8 @@ def _register_builtins():
     register_environment("code_contests", lambda c: CodeContestsEnvironment(**c))
     register_environment("codeforces", lambda c: CodeContestsEnvironment(**{"output_comparison": "tokens", **c}))
     register_environment("exam_qa", lambda c: ExamQAEnvironment(**c))
+    # Replay table packaged in sparkpilot_service/data; client arguments (max_reruns, ...) via environment_kwargs.
+    register_environment("sparkpilot", lambda c: build_sparkpilot_environment(**c))
 
 
 _register_builtins()

@@ -4,11 +4,14 @@ import json
 
 import pytest
 
+from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY
 from halo.environments.registry import build_environment, register_environment
 from halo.environments.tasks.sparkpilot import (
     SparkConfigOption,
+    SparkInfraError,
     SparkPilotEnvironment,
     SparkToolError,
+    sparkpilot_score,
 )
 
 
@@ -17,24 +20,49 @@ class FakeSparkClient:
         self.calls = []
         self.closed = False
 
-    async def get_summary(self, *, job_id):
+        self.sessions = []
+        self.released = []
+        self.outcomes = {}  # session_id -> outcome()
+
+    async def get_summary(self, *, job_id, session_id):
         self.calls.append(("get_summary", job_id))
+        self.sessions.append(session_id)
         return "summary"
 
-    async def show_plan(self, *, job_id):
+    async def show_plan(self, *, job_id, session_id):
         self.calls.append(("show_plan", job_id))
+        self.sessions.append(session_id)
         return "plan"
 
-    async def set_config(self, *, job_id, key, value):
+    async def inspect_skew(self, *, job_id, session_id):
+        self.calls.append(("inspect_skew", job_id))
+        self.sessions.append(session_id)
+        return "skew"
+
+    async def apply_rewrite(self, *, job_id, session_id, rewrite):
+        self.calls.append(("apply_rewrite", job_id, rewrite))
+        self.sessions.append(session_id)
+        return "rewritten"
+
+    async def set_config(self, *, job_id, session_id, key, value):
         self.calls.append(("set_config", job_id, key, value))
+        self.sessions.append(session_id)
         return "configured"
 
-    async def rerun(self, *, job_id, idempotency_key):
+    async def rerun(self, *, job_id, session_id, idempotency_key):
         self.calls.append(("rerun", job_id, idempotency_key))
+        self.sessions.append(session_id)
         return "rerun"
+
+    async def release(self, *, session_id):
+        self.released.append(session_id)
 
     async def aclose(self):
         self.closed = True
+
+    def outcome(self, *, job_id, session_id):
+        self.calls.append(("outcome", job_id))
+        return self.outcomes.get(session_id, {"final_correct": False})
 
 
 @pytest.fixture
@@ -69,7 +97,7 @@ def test_sparkpilot_tools_use_episode_job_and_validate_config(spark_config_optio
         config_schema = next(tool for tool in env.get_tools_schema() if tool["function"]["name"] == "set_config")
         properties = config_schema["function"]["parameters"]["properties"]
 
-        assert tool_names == ["get_summary", "show_plan", "set_config", "rerun"]
+        assert tool_names == ["get_summary", "show_plan", "inspect_skew", "set_config", "apply_rewrite", "rerun"]
         assert "job_id" not in properties
         assert properties["key"]["enum"] == ["batch_size"]
         assert "maximum 16" in properties["key"]["description"]
@@ -94,14 +122,44 @@ def test_sparkpilot_tools_use_episode_job_and_validate_config(spark_config_optio
         assert client.calls[2][2:] == ("batch_size", 8)
         assert client.calls[3][0:2] == ("rerun", "job-17")
         assert client.calls[3][2]
+        assert len(set(client.sessions)) == 1
 
         await invoke("set_config", {"key": "batch_size", "value": 17})
         assert len(client.calls) == 4
         assert "at most 16" in env.get_trajectories(episode_ids)[0].messages[-1].content
 
+        assert await invoke("inspect_skew") == "skew"
+        assert await invoke("apply_rewrite", {"rewrite": "salt_keys"}) == "rewritten"
+        assert client.calls[4:] == [("inspect_skew", "job-17"), ("apply_rewrite", "job-17", "salt_keys")]
+        await invoke("apply_rewrite", {"rewrite": ""})
+        assert len(client.calls) == 6
+        assert "nonempty string" in env.get_trajectories(episode_ids)[0].messages[-1].content
+
         env.close()
         await asyncio.sleep(0)
         assert client.closed
+
+    asyncio.run(run())
+
+
+def test_sparkpilot_rollouts_of_one_row_get_their_own_sessions(spark_config_options):
+    """A GRPO group resets one row several times: one spark_job_id, one session per episode."""
+
+    async def run():
+        client = FakeSparkClient()
+        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+        episode_ids, _ = await env.reset_async(["Run this job"] * 2, [{"spark_job_id": "job-17"}] * 2)
+        await env.step_async(
+            episode_ids,
+            ["", ""],
+            [{"tool_calls": [_tool_call("get_summary")]}] * 2,
+        )
+        assert [call[1] for call in client.calls] == ["job-17", "job-17"]
+        assert len(set(client.sessions)) == 2
+
+        env.cleanup(episode_ids)
+        await asyncio.sleep(0)
+        assert sorted(client.released) == sorted(client.sessions)
 
     asyncio.run(run())
 
@@ -131,6 +189,7 @@ def test_sparkpilot_registration_builds_per_actor_environment(isolated_registry,
             config_options=spark_config_options,
             **config,
         ),
+        override=True,
     )
     env = build_environment("sparkpilot", {"max_turns": 2})
     assert isinstance(env, SparkPilotEnvironment)
@@ -139,7 +198,7 @@ def test_sparkpilot_registration_builds_per_actor_environment(isolated_registry,
 
 def test_sparkpilot_api_errors_are_reported_as_tool_errors(spark_config_options):
     class FailingClient(FakeSparkClient):
-        async def get_summary(self, *, job_id):
+        async def get_summary(self, *, job_id, session_id):
             raise SparkToolError("Spark job is unavailable")
 
     async def run():
@@ -156,3 +215,58 @@ def test_sparkpilot_api_errors_are_reported_as_tool_errors(spark_config_options)
         assert "Spark job is unavailable" in env.get_trajectories(episode_ids)[0].messages[-1].content
 
     asyncio.run(run())
+
+
+def test_sparkpilot_score_pays_a_correct_last_rerun_by_its_speed():
+    assert sparkpilot_score({"final_correct": False, "final_job_wall_s": 3.0, "best_job_wall_s": 3.0}) == 0.0
+    assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 3.0, "best_job_wall_s": 3.0}) == 1.0
+    assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 6.0, "best_job_wall_s": 3.0}) == 0.75
+    assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 2.0, "best_job_wall_s": 3.0}) == 1.0
+    assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 6.0, "best_job_wall_s": None}) == 0.5
+
+
+def test_sparkpilot_grades_each_episode_by_its_own_outcome(spark_config_options):
+    async def run():
+        client = FakeSparkClient()
+        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+        episode_ids, _ = await env.reset_async(["Run this job"] * 2, [{"spark_job_id": "job-17"}] * 2)
+        fixed, unfixed = env.get_trajectories(episode_ids)
+        client.outcomes[fixed.info["spark_session_id"]] = {
+            "final_correct": True,
+            "final_job_wall_s": 4.0,
+            "best_job_wall_s": 2.0,
+        }
+        for trajectory in (fixed, unfixed):
+            trajectory.info[COMPLETED_KEY] = True
+        assert env._grade_episode(fixed).objective == 0.75
+        assert env._grade_episode(unfixed).objective == 0.0
+        assert ("outcome", "job-17") in client.calls
+
+        (unfinished,) = env.get_trajectories(
+            (await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}]))[0]
+        )
+        assert env._grade_episode(unfinished).objective == 0.0
+
+    asyncio.run(run())
+
+
+def test_sparkpilot_infra_error_makes_the_episode_invalid(spark_config_options):
+    class MissingJobClient(FakeSparkClient):
+        async def get_summary(self, *, job_id, session_id):
+            raise SparkInfraError("No recorded run for this job.")
+
+    async def run():
+        env = SparkPilotEnvironment(client_factory=MissingJobClient, config_options=spark_config_options)
+        episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
+        await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("get_summary")]}])
+        trajectory = env.get_trajectories(episode_ids)[0]
+        assert "No recorded run" in trajectory.messages[-1].content
+        trajectory.info[COMPLETED_KEY] = True
+        assert env._grade_episode(trajectory).objective == 0.0
+        assert trajectory.info[EPISODE_INVALID_KEY]
+
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
