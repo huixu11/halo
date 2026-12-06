@@ -1,0 +1,110 @@
+"""Spark recovery prompt overlap: a held-out prompt is exact when a training prompt reads the same and differs in
+metric values alone when only those numbers set it apart; a change of metric name, error or job description makes it
+distinct; each count says how many share a twin's target answer; runs that read alike show one prompt."""
+
+import json
+
+import pytest
+
+from scripts.environments.spark_recovery.prompt_overlap import (
+    METRICS_HEADING,
+    build_overlap_report,
+    build_prompts,
+    main,
+)
+from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, Scenario, save_replay_table
+from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
+from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, config
+
+JOIN = "Joins the orders table with the customers table."
+SCAN = "Scans the orders table."
+CELLS = [(memory, partitions) for memory in ("512m", "1g", "2g") for partitions in ("4", "200")]
+PEAK = {"peak_memory_mib": 400}
+
+
+def _failed(scenario_id, cell, repeat=0, summary="boom", metrics=PEAK) -> RunRecord:
+    return RunRecord(scenario_id, config(*cell), repeat, "failed", 30.0, "SparkException", summary, dict(metrics))
+
+
+def _table() -> ReplayTable:
+    """Train scenario t fails alike at every cell but 2g/200, which succeeds: its 11 items escalate under 512m and
+    1g and answer 2g/200 under 2g. Held-out h shares t's description and fails at every cell, so it escalates at
+    every budget; held-out s is another job template."""
+    train = [_failed("t", cell) for cell in CELLS[:-1]]
+    train.append(RunRecord("t", config("2g", "200"), 0, "success", 10.0, None, None, {}))
+    heldout = [
+        # Reads as t's 512m/4 at each of its three budgets; the second run reads as the first.
+        _failed("h", ("512m", "4")),
+        _failed("h", ("512m", "4"), repeat=1),
+        # Another value of the same metric, at three budgets.
+        _failed("h", ("512m", "200"), metrics={"peak_memory_mib": 450}),
+        # Another metric, and another error summary: distinct at two budgets each.
+        _failed("h", ("1g", "4"), metrics={"spill_mib": 400}),
+        _failed("h", ("1g", "200"), summary="other"),
+        # Reads as t's 2g/4 at its one budget, and a second run differs from it in the metric's value.
+        _failed("h", ("2g", "4")),
+        _failed("h", ("2g", "4"), repeat=1, metrics={"peak_memory_mib": 999}),
+        # A start cell t never starts from, since it succeeded there.
+        _failed("h", ("2g", "200")),
+    ]
+    other = [_failed("s", cell) for cell in CELLS]
+    scenarios = [Scenario("t", "join", JOIN, {}), Scenario("h", "join", JOIN, {}), Scenario("s", "scan", SCAN, {})]
+    return ReplayTable(SMALL_SPACE, scenarios, train + heldout + other)
+
+
+SPLIT = ScenarioSplit(train=("t",), heldout=("h", "s"))
+# h's exact prompts: 512m/4 under 512m, 1g and 2g, and 2g/4 under 2g. t escalates under 512m and 1g alone, as h does.
+JOIN_OVERLAP = {
+    "heldout_prompts": 13,
+    "exact": {"prompts": 4, "same_answer": 2},
+    "differs_in_metric_values_alone": {"prompts": 4, "same_answer": 2},
+}
+SCAN_OVERLAP = {
+    "heldout_prompts": 12,
+    "exact": {"prompts": 0, "same_answer": 0},
+    "differs_in_metric_values_alone": {"prompts": 0, "same_answer": 0},
+}
+
+
+def test_the_metrics_heading_is_the_line_that_opens_the_metrics_a_user_message_ends_with():
+    assert METRICS_HEADING == "Runtime metrics:\n"
+    table = _table()
+    for prompt in build_prompts(table, {"t", "h"}):
+        assert prompt.text.count(METRICS_HEADING) == 1
+        assert prompt.frame.endswith(METRICS_HEADING + ("peak_memory_mib" if "peak" in prompt.text else "spill_mib"))
+        assert "400" not in prompt.frame.rpartition(METRICS_HEADING)[2]
+
+
+def test_runs_that_read_alike_show_one_prompt_and_a_run_that_reads_otherwise_shows_another():
+    prompts = build_prompts(_table(), {"h"})
+    assert len(prompts) == 13
+    assert len({prompt.text for prompt in prompts}) == 13
+    assert sum("peak_memory_mib: 999" in prompt.text for prompt in prompts) == 1
+
+
+def test_a_heldout_prompt_is_exact_or_differs_in_metric_values_alone_or_is_distinct():
+    report = build_overlap_report(_table(), SPLIT)
+    assert report == {
+        "train_prompts": 11,
+        "heldout_prompts": 25,
+        "exact": JOIN_OVERLAP["exact"],
+        "differs_in_metric_values_alone": JOIN_OVERLAP["differs_in_metric_values_alone"],
+        "per_job": {"join": JOIN_OVERLAP, "scan": SCAN_OVERLAP},
+    }
+
+
+def test_a_split_holding_out_another_job_template_alone_overlaps_nowhere():
+    report = build_overlap_report(_table(), ScenarioSplit(train=("t",), heldout=("s",)))
+    assert report == {"train_prompts": 11, **SCAN_OVERLAP, "per_job": {"scan": SCAN_OVERLAP}}
+
+
+def test_the_command_prints_the_report_of_a_saved_table_and_split(tmp_path, capsys):
+    save_replay_table(_table(), tmp_path / "table")
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"train": ["t"], "heldout": ["h", "s"]}), encoding="utf-8")
+    main(["--table", str(tmp_path / "table"), "--split", str(split)])
+    assert json.loads(capsys.readouterr().out) == build_overlap_report(_table(), SPLIT)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

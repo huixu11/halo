@@ -52,3 +52,4 @@ The model knows five parameters with fixed value lists, and every score replays 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @huixu11, 2026-12-03
+- Rules read and accepted by: @xiaoxuansu, 2026-12-05
