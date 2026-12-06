@@ -16,10 +16,10 @@ from tests.cpu.environments.spark_recovery_hub import patch_table_download
 from tests.cpu.environments.spark_recovery_sources import SPARK_RECOVERY, declared_flags, required_flags
 
 EVALUATE = SPARK_RECOVERY / "evaluate.py"
-# The four commands that read the replay table, then the Modal runners of two of them.
+# The five commands that read the replay table, then the Modal runners of two of them.
 TABLE_READERS = [
     EVALUATE,
-    *(SPARK_RECOVERY / name for name in ("baselines.py", "training_data.py", "train.py")),
+    *(SPARK_RECOVERY / name for name in ("baselines.py", "training_data.py", "train.py", "prompt_overlap.py")),
     *(SPARK_RECOVERY / name for name in ("modal_evaluation.py", "modal_training.py")),
 ]
 

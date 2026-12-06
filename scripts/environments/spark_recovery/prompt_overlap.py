@@ -1,7 +1,8 @@
 """How far the prompts of a split's held-out items repeat its training prompts: a held-out prompt is exact when a
-training prompt reads the same, and differs in metric values alone when only the numbers of its runtime metrics set it
-apart; each count says how many of them also share the training prompt's target answer. Usage: ``python
-scripts/environments/spark_recovery/prompt_overlap.py --table <dir> --split <file>`` prints one JSON line."""
+training prompt reads the same, and differs in metric values alone when only the values of its runtime metrics,
+numbers or text, set it apart; each count says how many of them also share the training prompt's target answer.
+Usage: ``python scripts/environments/spark_recovery/prompt_overlap.py [--table <dir>] --split <file>`` prints one
+JSON line."""
 
 from __future__ import annotations
 
@@ -18,7 +19,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.environments.spark_recovery.items import build_items  # noqa: E402
-from scripts.environments.spark_recovery.prompts import USER_TEMPLATE, build_messages, start_runs  # noqa: E402
+from scripts.environments.spark_recovery.prompts import (  # noqa: E402
+    USER_TEMPLATE,
+    build_messages,
+    distinct_prompt_runs,
+)
+from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import ReplayTable, load_replay_table  # noqa: E402
 from scripts.environments.spark_recovery.scenario_split import ScenarioSplit, load_scenario_split  # noqa: E402
 from scripts.environments.spark_recovery.training_data import target_action  # noqa: E402
@@ -41,19 +47,17 @@ class Prompt:
 
 
 def build_prompts(table: ReplayTable, scenario_ids: Collection[str]) -> list[Prompt]:
-    """Every distinct user message of every item of ``scenario_ids``, in item order and then repeat order: two runs of
-    a start cell that read alike show one prompt, and an item's prompts are its own even where another item's read
-    the same."""
+    """Every distinct user message of every item of ``scenario_ids``, in item order and then repeat order: one per run
+    :func:`distinct_prompt_runs` gives the item, and an item's prompts are its own even where another item's read the
+    same."""
     prompts = []
     for item in build_items(table, scenario_ids=scenario_ids):
         job = table.require_scenario(item.scenario_id).job
         answer = table.space.format_action(target_action(table, item))
-        texts: dict[str, str] = {}
-        for run in start_runs(table, item):
+        for run in distinct_prompt_runs(table, item):
             text = build_messages(table, item, run)[-1]["content"]
             head, heading, _ = text.rpartition(METRICS_HEADING)
-            texts.setdefault(text, head + heading + "\n".join(run.metrics))
-        prompts.extend(Prompt(job, text, frame, answer) for text, frame in texts.items())
+            prompts.append(Prompt(job, text, head + heading + "\n".join(run.metrics), answer))
     return prompts
 
 
@@ -80,13 +84,14 @@ def _count_overlap(heldout: Sequence[Prompt], train: Sequence[Prompt]) -> dict[s
 
 
 def build_overlap_report(table: ReplayTable, split: ScenarioSplit) -> Mapping[str, object]:
-    """The overlap of ``split``'s held-out prompts with its training prompts, overall and per job template of the
-    held-out scenarios: how many held-out prompts there are, how many are exact and how many differ in metric values
-    alone, and of each how many share a twin's target answer."""
+    """The overlap of ``split``'s held-out prompts with its training prompts: the number of training prompts, and
+    overall and per job template of the held-out scenarios, the number of held-out prompts, how many are exact and
+    how many differ in metric values alone, and of each how many share a twin's target answer. Both prompt counts are
+    per item, so a prompt two items show counts twice."""
     train, heldout = build_prompts(table, split.train), build_prompts(table, split.heldout)
     jobs = sorted({prompt.job for prompt in heldout})
     return {
-        "train_prompts": len({prompt.text for prompt in train}),
+        "train_prompts": len(train),
         **_count_overlap(heldout, train),
         "per_job": {job: _count_overlap([prompt for prompt in heldout if prompt.job == job], train) for job in jobs},
     }
@@ -94,10 +99,10 @@ def build_overlap_report(table: ReplayTable, split: ScenarioSplit) -> Mapping[st
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--table", type=Path, required=True, help="The replay table's directory.")
+    parser.add_argument("--table", type=Path, help=TABLE_HELP)
     parser.add_argument("--split", type=Path, required=True, help="The scenario split's JSON file.")
     options = parser.parse_args(argv)
-    table = load_replay_table(options.table)
+    table = load_replay_table(resolve_table_dir(options.table))
     print(json.dumps(build_overlap_report(table, load_scenario_split(options.split, table))))
 
 

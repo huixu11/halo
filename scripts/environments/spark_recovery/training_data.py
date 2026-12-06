@@ -28,7 +28,7 @@ from scripts.environments.spark_recovery.action_space import (  # noqa: E402
 )
 from scripts.environments.spark_recovery.baselines import memory_max_answer  # noqa: E402
 from scripts.environments.spark_recovery.items import Item, build_items  # noqa: E402
-from scripts.environments.spark_recovery.prompts import build_messages, start_runs  # noqa: E402
+from scripts.environments.spark_recovery.prompts import build_messages, distinct_prompt_runs  # noqa: E402
 from scripts.environments.spark_recovery.published_table import TABLE_HELP, resolve_table_dir  # noqa: E402
 from scripts.environments.spark_recovery.replay_table import (  # noqa: E402
     ReplayTable,
@@ -142,15 +142,6 @@ def build_rows(
     return sft, grpo
 
 
-def _distinct_prompt_runs(table: ReplayTable, item: Item) -> list[RunRecord]:
-    """The runs of ``item``'s start cell in repeat order, less each run whose messages repeat an earlier run's: two
-    runs that failed alike show one prompt, and offline GRPO would score two rows of one prompt as two groups."""
-    runs: dict[str, RunRecord] = {}
-    for run in start_runs(table, item):
-        runs.setdefault(json.dumps(build_messages(table, item, run)), run)
-    return list(runs.values())
-
-
 def build_training_rows(
     table: ReplayTable, split: ScenarioSplit, count: int, seed: int
 ) -> tuple[list[Row], list[Row]]:
@@ -160,7 +151,8 @@ def build_training_rows(
     rows = [
         build_rows(table, split, item, run, count, seed)
         for item in build_items(table, scenario_ids=split.train)
-        for run in _distinct_prompt_runs(table, item)
+        # One row per prompt, not per run: offline GRPO would score two rows of one prompt as two groups.
+        for run in distinct_prompt_runs(table, item)
     ]
     if not rows:
         raise ValueError(f"the train scenarios {list(split.train)} hold no item: every configuration ran successfully")

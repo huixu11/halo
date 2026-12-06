@@ -1,11 +1,13 @@
 """Spark recovery prompts: the item's job, start configuration, budget and one failed run of its start cell, the grid's
 allowed values and the answer format, and nothing of the scenario's id, its parameters or another run; the run a seed
-shows is a sha256 draw of the seed and the item id."""
+shows is a sha256 draw of the seed and the item id, and runs that read alike show one prompt, the earlier repeat's."""
+
+from dataclasses import replace
 
 import pytest
 
 from scripts.environments.spark_recovery.items import Item
-from scripts.environments.spark_recovery.prompts import build_messages, shown_run, start_runs
+from scripts.environments.spark_recovery.prompts import build_messages, distinct_prompt_runs, shown_run, start_runs
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, Scenario, draw_key
 from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, build_runs, config
 
@@ -91,6 +93,15 @@ def test_a_seed_shows_the_start_cell_run_its_draw_key_samples():
     assert {run.repeat for run in shown} == {0, 1}, "the seeds draw both repeats of the start cell"
 
 
+def test_runs_that_read_alike_keep_the_earlier_repeat_alone_and_others_stay_in_repeat_order():
+    """Repeat 2 differs from repeat 0 in its wall time alone, which no prompt shows, and the table lists it first;
+    repeat 1 reads otherwise."""
+    again = replace(REPEATS[0], repeat=2, elapsed_s=47.0)
+    table = ReplayTable(SMALL_SPACE, [SCENARIO], [again, *REPEATS, *OTHER_CELLS])
+    assert build_messages(table, ITEM, again) == build_messages(table, ITEM, REPEATS[0])
+    assert distinct_prompt_runs(table, ITEM) == list(REPEATS)
+
+
 @pytest.mark.parametrize(
     ("status", "said"),
     [
@@ -122,6 +133,8 @@ def test_an_item_whose_start_cell_has_a_successful_run_has_no_prompt():
         item = Item(SCENARIO.scenario_id, start, "2g")
         with pytest.raises(ValueError, match="starts from a configuration with a successful run"):
             start_runs(TABLE, item)
+        with pytest.raises(ValueError, match="starts from a configuration with a successful run"):
+            distinct_prompt_runs(TABLE, item)
         for seed in range(4):
             with pytest.raises(ValueError, match="starts from a configuration with a successful run"):
                 shown_run(TABLE, item, seed)

@@ -1,6 +1,7 @@
 """Spark recovery prompt overlap: a held-out prompt is exact when a training prompt reads the same and differs in
-metric values alone when only those numbers set it apart; a change of metric name, error or job description makes it
-distinct; each count says how many share a twin's target answer; runs that read alike show one prompt."""
+metric values alone when only those values, numbers or text, set it apart; a change of metric name, error or job
+description makes it distinct; each count says how many share a twin's target answer; runs that read alike show one
+prompt, both prompt counts are per item, and the command reads the published table when given none."""
 
 import json
 
@@ -14,6 +15,7 @@ from scripts.environments.spark_recovery.prompt_overlap import (
 )
 from scripts.environments.spark_recovery.replay_table import ReplayTable, RunRecord, Scenario, save_replay_table
 from scripts.environments.spark_recovery.scenario_split import ScenarioSplit
+from tests.cpu.environments.spark_recovery_hub import patch_table_download
 from tests.cpu.environments.spark_recovery_tables import SMALL_SPACE, config
 
 JOIN = "Joins the orders table with the customers table."
@@ -24,6 +26,13 @@ PEAK = {"peak_memory_mib": 400}
 
 def _failed(scenario_id, cell, repeat=0, summary="boom", metrics=PEAK) -> RunRecord:
     return RunRecord(scenario_id, config(*cell), repeat, "failed", 30.0, "SparkException", summary, dict(metrics))
+
+
+def _one_failing_cell(scenario_id, metrics=PEAK) -> list[RunRecord]:
+    """A failed run of 512m/4 and a 10 s success of every other cell: one item per budget, each starting from 512m/4
+    and answering 512m/200."""
+    successes = [RunRecord(scenario_id, config(*cell), 0, "success", 10.0, None, None, {}) for cell in CELLS[1:]]
+    return [_failed(scenario_id, CELLS[0], metrics=metrics), *successes]
 
 
 def _table() -> ReplayTable:
@@ -93,6 +102,36 @@ def test_a_heldout_prompt_is_exact_or_differs_in_metric_values_alone_or_is_disti
     }
 
 
+def test_a_heldout_prompt_differing_only_in_a_text_metric_value_differs_in_metric_values_alone():
+    """Only the value of the failed stage, a text metric, sets h's three prompts apart from t's."""
+    runs = _one_failing_cell("t", {"failed_stage": "result stage, 4 tasks"})
+    runs += _one_failing_cell("h", {"failed_stage": "shuffle stage, 200 tasks"})
+    table = ReplayTable(SMALL_SPACE, [Scenario("t", "join", JOIN, {}), Scenario("h", "join", JOIN, {})], runs)
+    overlap = {
+        "heldout_prompts": 3,
+        "exact": {"prompts": 0, "same_answer": 0},
+        "differs_in_metric_values_alone": {"prompts": 3, "same_answer": 3},
+    }
+    report = build_overlap_report(table, ScenarioSplit(train=("t",), heldout=("h",)))
+    assert report == {"train_prompts": 3, **overlap, "per_job": {"join": overlap}}
+
+
+def test_both_prompt_counts_are_per_item_so_a_prompt_two_items_show_counts_twice():
+    """Train t and u, and held-out h and k, read alike at each budget: each pair shows 6 prompts of 3 texts, and every
+    held-out prompt is exact, with the same answer."""
+    ids = ("t", "u", "h", "k")
+    runs = [run for scenario_id in ids for run in _one_failing_cell(scenario_id)]
+    table = ReplayTable(SMALL_SPACE, [Scenario(scenario_id, "join", JOIN, {}) for scenario_id in ids], runs)
+    assert len({prompt.text for prompt in build_prompts(table, {"t", "u"})}) == 3
+    overlap = {
+        "heldout_prompts": 6,
+        "exact": {"prompts": 6, "same_answer": 6},
+        "differs_in_metric_values_alone": {"prompts": 0, "same_answer": 0},
+    }
+    report = build_overlap_report(table, ScenarioSplit(train=("t", "u"), heldout=("h", "k")))
+    assert report == {"train_prompts": 6, **overlap, "per_job": {"join": overlap}}
+
+
 def test_a_split_holding_out_another_job_template_alone_overlaps_nowhere():
     report = build_overlap_report(_table(), ScenarioSplit(train=("t",), heldout=("s",)))
     assert report == {"train_prompts": 11, **SCAN_OVERLAP, "per_job": {"scan": SCAN_OVERLAP}}
@@ -104,6 +143,20 @@ def test_the_command_prints_the_report_of_a_saved_table_and_split(tmp_path, caps
     split.write_text(json.dumps({"train": ["t"], "heldout": ["h", "s"]}), encoding="utf-8")
     main(["--table", str(tmp_path / "table"), "--split", str(split)])
     assert json.loads(capsys.readouterr().out) == build_overlap_report(_table(), SPLIT)
+
+
+def test_with_no_table_the_command_prints_the_same_report_from_the_published_one(tmp_path, monkeypatch, capsys):
+    """The download serves the snapshot whose table folder the first run names."""
+    snapshot, split = tmp_path / "snapshot", tmp_path / "split.json"
+    save_replay_table(_table(), snapshot / "table")
+    split.write_text(json.dumps({"train": ["t"], "heldout": ["h", "s"]}), encoding="utf-8")
+    download = patch_table_download(monkeypatch, snapshot)
+    main(["--table", str(snapshot / "table"), "--split", str(split)])
+    given = capsys.readouterr().out
+    assert not download.calls
+    main(["--split", str(split)])
+    assert capsys.readouterr().out == given
+    assert len(download.calls) == 1
 
 
 if __name__ == "__main__":

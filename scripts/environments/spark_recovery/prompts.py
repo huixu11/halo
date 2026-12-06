@@ -1,5 +1,6 @@
-"""The chat messages a model answers for one item showing one failed run of its start cell, and the run a seed shows.
-They hold the job's description and that run, never the scenario id, the scenario's parameters or another run."""
+"""The chat messages a model answers for one item showing one failed run of its start cell, the run a seed shows, and
+the runs of an item that show distinct prompts. The messages hold the job's description and that run, never the
+scenario id, the scenario's parameters or another run."""
 
 from __future__ import annotations
 
@@ -90,3 +91,12 @@ def build_messages(table: ReplayTable, item: Item, run: RunRecord) -> list[dict[
         {"role": "system", "content": _system_text(table.space)},
         {"role": "user", "content": _user_text(table, item, run)},
     ]
+
+
+def distinct_prompt_runs(table: ReplayTable, item: Item) -> list[RunRecord]:
+    """The runs of ``item``'s start cell in repeat order, less each run whose messages repeat an earlier run's: two
+    runs that read alike show one prompt, the earlier repeat's. Raises as :func:`start_runs` does."""
+    runs: dict[str, RunRecord] = {}
+    for run in start_runs(table, item):
+        runs.setdefault(json.dumps(build_messages(table, item, run)), run)
+    return list(runs.values())
