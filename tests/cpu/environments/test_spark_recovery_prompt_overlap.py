@@ -1,7 +1,8 @@
-"""Spark recovery prompt overlap: a held-out prompt is exact when a training prompt reads the same and differs in
-metric values alone when only those values, numbers or text, set it apart; a change of metric name, error or job
-description makes it distinct; each count says how many share a twin's target answer; runs that read alike show one
-prompt, both prompt counts are per item, and the command reads the published table when given none."""
+"""Spark recovery prompt overlap: a held-out prompt counts at the narrowest kind it meets, exact when a training prompt
+reads the same, differing in metric values alone when only those values, numbers or text, set it apart, and in failure
+numbers and metric values alone when its failure text's numbers do too; a changed metric name, configuration, word of
+the error or job description makes it distinct; each count says how many share a twin's target answer; runs that read
+alike show one prompt, both prompt counts are per item, and the command reads the published table when given none."""
 
 import json
 
@@ -22,17 +23,18 @@ JOIN = "Joins the orders table with the customers table."
 SCAN = "Scans the orders table."
 CELLS = [(memory, partitions) for memory in ("512m", "1g", "2g") for partitions in ("4", "200")]
 PEAK = {"peak_memory_mib": 400}
+SUMMARY = "boom"
 
 
-def _failed(scenario_id, cell, repeat=0, summary="boom", metrics=PEAK) -> RunRecord:
+def _failed(scenario_id, cell, repeat=0, summary=SUMMARY, metrics=PEAK) -> RunRecord:
     return RunRecord(scenario_id, config(*cell), repeat, "failed", 30.0, "SparkException", summary, dict(metrics))
 
 
-def _one_failing_cell(scenario_id, metrics=PEAK) -> list[RunRecord]:
+def _one_failing_cell(scenario_id, metrics=PEAK, summary=SUMMARY) -> list[RunRecord]:
     """A failed run of 512m/4 and a 10 s success of every other cell: one item per budget, each starting from 512m/4
     and answering 512m/200."""
     successes = [RunRecord(scenario_id, config(*cell), 0, "success", 10.0, None, None, {}) for cell in CELLS[1:]]
-    return [_failed(scenario_id, CELLS[0], metrics=metrics), *successes]
+    return [_failed(scenario_id, CELLS[0], summary=summary, metrics=metrics), *successes]
 
 
 def _table() -> ReplayTable:
@@ -67,11 +69,13 @@ JOIN_OVERLAP = {
     "heldout_prompts": 13,
     "exact": {"prompts": 4, "same_answer": 2},
     "differs_in_metric_values_alone": {"prompts": 4, "same_answer": 2},
+    "differs_in_failure_numbers_and_metric_values_alone": {"prompts": 0, "same_answer": 0},
 }
 SCAN_OVERLAP = {
     "heldout_prompts": 12,
     "exact": {"prompts": 0, "same_answer": 0},
     "differs_in_metric_values_alone": {"prompts": 0, "same_answer": 0},
+    "differs_in_failure_numbers_and_metric_values_alone": {"prompts": 0, "same_answer": 0},
 }
 
 
@@ -82,6 +86,19 @@ def test_the_metrics_heading_is_the_line_that_opens_the_metrics_a_user_message_e
         assert prompt.text.count(METRICS_HEADING) == 1
         assert prompt.frame.endswith(METRICS_HEADING + ("peak_memory_mib" if "peak" in prompt.text else "spill_mib"))
         assert "400" not in prompt.frame.rpartition(METRICS_HEADING)[2]
+
+
+def test_the_masked_frame_is_the_frame_with_the_numbers_of_its_failure_text_alone_replaced_by_0():
+    """The job description, the configuration, each budget and the metric name hold numbers too, which stay; the job
+    description also holds the failure heading, ahead of the failure text's own."""
+    description = "Reruns 2 joins.\nWhat went wrong:\nthe 2 joins failed 3 times."
+    summary = "Task 3 in stage 5.0 failed 4 times"
+    runs = _one_failing_cell("t", metrics={"p99_task_ms": 80}, summary=summary)
+    prompts = build_prompts(ReplayTable(SMALL_SPACE, [Scenario("t", "join", description, {})], runs), {"t"})
+    assert len(prompts) == 3
+    for prompt in prompts:
+        assert f"Error summary: {summary}\n" in prompt.frame
+        assert prompt.masked_frame == prompt.frame.replace(summary, "Task 0 in stage 0 failed 0 times")
 
 
 def test_runs_that_read_alike_show_one_prompt_and_a_run_that_reads_otherwise_shows_another():
@@ -95,9 +112,8 @@ def test_a_heldout_prompt_is_exact_or_differs_in_metric_values_alone_or_is_disti
     report = build_overlap_report(_table(), SPLIT)
     assert report == {
         "train_prompts": 11,
+        **JOIN_OVERLAP,
         "heldout_prompts": 25,
-        "exact": JOIN_OVERLAP["exact"],
-        "differs_in_metric_values_alone": JOIN_OVERLAP["differs_in_metric_values_alone"],
         "per_job": {"join": JOIN_OVERLAP, "scan": SCAN_OVERLAP},
     }
 
@@ -111,8 +127,29 @@ def test_a_heldout_prompt_differing_only_in_a_text_metric_value_differs_in_metri
         "heldout_prompts": 3,
         "exact": {"prompts": 0, "same_answer": 0},
         "differs_in_metric_values_alone": {"prompts": 3, "same_answer": 3},
+        "differs_in_failure_numbers_and_metric_values_alone": {"prompts": 0, "same_answer": 0},
     }
     report = build_overlap_report(table, ScenarioSplit(train=("t",), heldout=("h",)))
+    assert report == {"train_prompts": 3, **overlap, "per_job": {"join": overlap}}
+
+
+def test_a_heldout_prompt_differing_in_error_summary_numbers_differs_in_failure_numbers_and_metric_values_alone():
+    """h's three prompts differ from t's in the numbers of the error summary alone, a decimal against an integer, and
+    share t's answer. k fails at every cell, so it escalates where t answers 512m/200: its three prompts from 512m/4
+    differ from t's in the metric's value as well, and its nine others start from cells t never starts from."""
+    decimal = "Task 3 in stage 5.0 failed 4 times"
+    runs = _one_failing_cell("t", summary="Task 12 in stage 7 failed 1 times")
+    runs += _one_failing_cell("h", summary=decimal)
+    runs += [_failed("k", cell, summary=decimal, metrics={"peak_memory_mib": 450}) for cell in CELLS]
+    scenarios = [Scenario(scenario_id, "join", JOIN, {}) for scenario_id in ("t", "h", "k")]
+    table = ReplayTable(SMALL_SPACE, scenarios, runs)
+    overlap = {
+        "heldout_prompts": 15,
+        "exact": {"prompts": 0, "same_answer": 0},
+        "differs_in_metric_values_alone": {"prompts": 0, "same_answer": 0},
+        "differs_in_failure_numbers_and_metric_values_alone": {"prompts": 6, "same_answer": 3},
+    }
+    report = build_overlap_report(table, ScenarioSplit(train=("t",), heldout=("h", "k")))
     assert report == {"train_prompts": 3, **overlap, "per_job": {"join": overlap}}
 
 
@@ -127,6 +164,7 @@ def test_both_prompt_counts_are_per_item_so_a_prompt_two_items_show_counts_twice
         "heldout_prompts": 6,
         "exact": {"prompts": 6, "same_answer": 6},
         "differs_in_metric_values_alone": {"prompts": 0, "same_answer": 0},
+        "differs_in_failure_numbers_and_metric_values_alone": {"prompts": 0, "same_answer": 0},
     }
     report = build_overlap_report(table, ScenarioSplit(train=("t", "u"), heldout=("h", "k")))
     assert report == {"train_prompts": 6, **overlap, "per_job": {"join": overlap}}
