@@ -1,0 +1,36 @@
+all distinct questions:       n 712  base 652 (0.915730)  checkpoint 635 (0.891854)  lost 27 gained 10  sign test p 0.0076
+questions of the first draw:  n 300  base 279 (0.930000)  checkpoint 268 (0.893333)  lost 14 gained 3  sign test p 0.0127
+questions the first draw did not hold: n 412  base 373 (0.905340)  checkpoint 367 (0.890777)  lost 13 gained 7  sign test p 0.2632
+base: reply tokens mean 229.9 median 206 p90 409 p95 512 max 513; at the cap (>= 510) 37; no 'Answer:' 37, of them at the cap 37; at the cap and correct 4
+checkpoint: reply tokens mean 226.0 median 201 p90 422 p95 512 max 513; at the cap (>= 510) 51; no 'Answer:' 51, of them at the cap 51; at the cap and correct 4
+checkpoint reply longer than base's on 175 questions, shorter on 372, equal on 165
+questions where neither reply reaches the cap: n 653  base 630 (0.964778)  checkpoint 626 (0.958652)  lost 7 gained 3  sign test p 0.3438
+
+lost 27: checkpoint at the cap 20
+  450: base 324 tokens, checkpoint 512 tokens, 29 lines of which 0 repeat an earlier line; tail "is:\n\n- Movie ticket: $12  \n- Popcorn: let's call it **P**  \n- Soda: $3  \n\nSo total cost = $12 + P + $3 = $15 +"
+  1171: base 349 tokens, checkpoint 512 tokens, 43 lines of which 8 repeat an earlier line; tail 'bigger" is often misused. Technically, "5 times bigger" can mean "5 times as big", but sometimes people mean "'
+  1274: base 189 tokens, checkpoint 154 tokens, 14 lines of which 0 repeat an earlier line; tail 'at $3 each = 2 \xd7 $3 = $6\n\nStep 3: Total cost  \nTotal = ticket cost + popcorn cost = $20 + $6 = $26\n\nAnswer: 26'
+  1284: base 254 tokens, checkpoint 512 tokens, 32 lines of which 1 repeat an earlier line; tail 'nother 2 \u2192 so 10 \xd7 2 = 20 new children \u2192 total becomes 10 + 20 = 30\n- Then: "The original 5 children then give'
+  894: base 487 tokens, checkpoint 512 tokens, 28 lines of which 1 repeat an earlier line; tail 'we don\u2019t know how many times she mowed Joe\u2019s lawn in each week \u2014 only that in week 1, it was x, and in week 2,'
+  1254: base 216 tokens, checkpoint 470 tokens, 21 lines of which 0 repeat an earlier line; tail 'dditional time** required is:\n\n12 minutes (new) \u2212 7 minutes (old) = **5 minutes**\n\n### Final Answer:\nAnswer: 5'
+  155: base 299 tokens, checkpoint 281 tokens, 28 lines of which 2 repeat an earlier line; tail 'lengths together\n\nTotal length = rolls + croissants + baguettes  \n= 100 + 60 + 120 = **380 feet**\n\nAnswer: 380'
+  204: base 203 tokens, checkpoint 221 tokens, 18 lines of which 0 repeat an earlier line; tail ' 10  \n- Blue: 54  \n- Red: 12  \n\nTotal pens = 22 + 10 + 54 + 12  \n= 34 + 54 = 88  \n= 88 + 12 = 100\n\nAnswer: 100'
+  926: base 512 tokens, checkpoint 512 tokens, 41 lines of which 2 repeat an earlier line; tail 'ur boxes of candy that month."\n\nSo the **tonight\'s movie, popcorn, and candy** are **additional**.\n\nTherefore,'
+  466: base 298 tokens, checkpoint 294 tokens, 28 lines of which 4 repeat an earlier line; tail '0 cents  \nBecky paid: 800 cents  \nDifference:  \n$ 900 - 800 = 100 $ cents\n\n100 cents = $1.00\n\n---\n\nAnswer: 100'
+  164: base 200 tokens, checkpoint 512 tokens, 29 lines of which 0 repeat an earlier line; tail 'he has $15 more.\n\nYes.\n\nSo:  \nMoney lost if doing it herself: $105  \nMoney lost if hiring: $90  \nDifference: $'
+  815: base 410 tokens, checkpoint 512 tokens, 48 lines of which 0 repeat an earlier line; tail 't.\n\nAnd all conditions are satisfied:\n- zest = fragrance \u2192 1 = 1 \u2705\n- salt = sugar \u2192 2 = 2 \u2705\n- oil = twice salt'
+  1097: base 512 tokens, checkpoint 512 tokens, 23 lines of which 0 repeat an earlier line; tail '*not** inside the church \u2014 they were outside.\n\nTherefore, the people **inside** the church are not the ones in'
+  831: base 414 tokens, checkpoint 371 tokens, 33 lines of which 1 repeat an earlier line; tail 'd to base cost\n\nBase cost = $129.00  \nExtra cost = $225.00  \nTotal cost = 129 + 225 = **$354.00**\n\nAnswer: 354'
+  58: base 496 tokens, checkpoint 512 tokens, 29 lines of which 1 repeat an earlier line; tail 'that fee.\n\nSo that seems inconsistent.\n\n---\n\n**Interpretation 2**: The 25% fee is applied to the original $40.'
+  267: base 309 tokens, checkpoint 512 tokens, 41 lines of which 10 repeat an earlier line; tail 'me \u2212 5 minutes**\n\nSo, the cooking time is 48 \u2212 5 = 43 minutes.\n\nBut the total time from start to having cooked'
+  830: base 385 tokens, checkpoint 512 tokens, 30 lines of which 0 repeat an earlier line; tail 'this context, the problem is likely asking for **all time she spends on TikTok-related activities**, including'
+  1239: base 255 tokens, checkpoint 512 tokens, 37 lines of which 5 repeat an earlier line; tail 'leaning time over 5 days\n\n80 classrooms \xd7 15 minutes = 1200 minutes\n\nSo, over 5 days, total cleaning time = 12'
+  583: base 272 tokens, checkpoint 512 tokens, 32 lines of which 1 repeat an earlier line; tail "he question is asking for the **total number of cups and dishes** brought by both.\n\nSo let's compute the total"
+  409: base 428 tokens, checkpoint 341 tokens, 23 lines of which 2 repeat an earlier line; tail 'yment over two months\n\n- May: $24,000\n- June: $18,000\n- Total = $24,000 + $18,000 = **$42,000**\n\nAnswer: 42000'
+  114: base 454 tokens, checkpoint 512 tokens, 40 lines of which 8 repeat an earlier line; tail 'd the number of birds is the number of ducks (ducks are birds).\n\nSo:\n$$\nB = 50 \\times D\n$$\n\nWe already found $'
+  197: base 131 tokens, checkpoint 512 tokens, 42 lines of which 5 repeat an earlier line; tail 'ait \u2014 better to do:\n\n23,786  \n-17,509  \n= ?\n\nDo 23,786 - 17,509:\n\nBreak it down:\n\n23,786 - 17,000 = 6,786  \n6,'
+  1060: base 425 tokens, checkpoint 512 tokens, 33 lines of which 0 repeat an earlier line; tail ', and Silvia shared 4 pizzas. Each pizza had 8 slices. Becky ate 3 more slices than Jake did. Silvia ate twice'
+  960: base 457 tokens, checkpoint 512 tokens, 28 lines of which 1 repeat an earlier line; tail ') is 40.\n\nSo, the total holes at the end of day 4 is:\n\n$ 10 + 13 + (8 - 2) + x = 29 + x $\n\nSet that equal to 4'
+  116: base 499 tokens, checkpoint 512 tokens, 25 lines of which 0 repeat an earlier line; tail 'aspoons of sugar she used.\n\nBut the problem says: "a total of 120 teaspoons of sugar and cups of water" \u2014 this'
+  530: base 428 tokens, checkpoint 512 tokens, 35 lines of which 3 repeat an earlier line; tail 'r time, he spent 6 hours in one week."\n\n"Another time" suggests it\'s a **different** week \u2014 not overlapping.\n\n'
+  1082: base 512 tokens, checkpoint 512 tokens, 29 lines of which 0 repeat an earlier line; tail 'store \u2014 he turned back.\n\nSo he never reached the store.\n\nTherefore, the time it took him to reach the store is'

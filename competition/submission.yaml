@@ -28,13 +28,13 @@ track: "ft-hf"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Spark failure recovery: a 4B model answers a failed Spark job with a configuration that repairs it within a memory budget"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "A Spark job fails. The model reads the job, its configuration, an executor-memory budget, the error and the runtime metrics, and answers with values for five Spark parameters, or with an escalation when no configuration within the budget can work. Every outcome was recorded once on real Spark (22 scenarios, 108 configurations, 2 runs each). The training targets and the eval both read that table, so scoring a model needs no cluster. The code is in scripts/environments/spark_recovery/ (recorder, replay table, training data, eval, baselines), and the recipe is plain Halo SFT with LoRA. On scenarios at data sizes the training rows do not have, the mean score goes from 0.290867 to 0.772256, and the model stops answering a configuration over the budget. The held-out scenarios are training job templates at other data sizes, and looking up the training targets scores 0.759178 on the same items. A hand-written runbook scores higher than the model on those items (0.785517) and on a job template the model never saw, and lower on two more draws; limitations has the numbers."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
+  command: "python scripts/environments/spark_recovery/train.py --split scripts/environments/spark_recovery/splits/main.json --output_dir /tmp/spark-recovery-run"  # ONE command that reproduces your result
+  config: "examples/sft/qwen3/qwen3-4b-spark-recovery-lora.yaml"  # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "H100"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 10       # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,41 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "mean score on the Spark recovery eval, 250 held-out items of the main split's draw 0"  # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "score from 0 to 1"
+  baseline: 0.290867  # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.772256   # the same WITH it
+  repeats: 3        # how many times you measured each side. At least 3.
+  seed: 42
+  conditions: "baseline and value are means over eval seeds 0, 1 and 2, where a seed picks the failed run a prompt shows and the run an answer replays. Both models were served by Halo's vLLM image (vLLM 0.32.0) on one L4 in bfloat16 with --max-model-len 2048, and decoded greedily with at most 512 answer tokens. baseline is Qwen/Qwen3-4B-Instruct-2507 and value is the published checkpoint. Each ran in its own job with finetune.eval_command, the same seeds and the replay table of the dataset at commit 53442347d77bd49e9a1401e5b058184c6bdfefc2. Every other point scored the same weights as the training run's Volume holds them, which the reports name qwen3-4b-spark-r3-run3/sft; the published safetensors files have the SHA-256 of that copy. Between the first eval and this one the three-seed mean moved by 0.002 for the base model and by 0.003 for the checkpoint. seed is the training seed: the recipe sets none, so it is the default of transformers' TrainingArguments, which Halo passes to set_seed, with full_determinism off."  # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:           # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+    - {label: "main split draw 0, eval seed 0", baseline: 0.290019, value: 0.770902}
+    - {label: "main split draw 0, eval seed 1", baseline: 0.291255, value: 0.771795}
+    - {label: "main split draw 0, eval seed 2", baseline: 0.291326, value: 0.774072}
+    - {label: "main split draw 0, first eval, the checkpoint read from the training run's Volume before its upload (3 seeds)", baseline: 0.293129, value: 0.775343}
+    - {label: "main split draw 1, scored once after the checkpoint was chosen (3 seeds)", baseline: 0.317652, value: 0.784372}
+    - {label: "main split draw 2, scored once after the checkpoint was chosen (3 seeds)", baseline: 0.358448, value: 0.764819}
+    - {label: "extra split draw 0, a job template no training row uses (3 seeds)", baseline: 0.160572, value: 0.611781}
+    - {label: "range join scenario within main split draw 0, 33 items (3 seeds): below the base model", baseline: 0.762412, value: 0.686192}
+    - {label: "range join scenario within main split draw 1, 34 items (3 seeds): below the base model", baseline: 0.774526, value: 0.704201}
+    - {label: "range join scenario within main split draw 2, 41 items (3 seeds): below the base model", baseline: 0.763203, value: 0.689024}
+    - {label: "general ability, MMLU test: correct answers of 1447 distinct questions over 3 draws", baseline: 1011, value: 1016}
+    - {label: "general ability, GSM8K test: correct answers of 712 distinct questions over 3 draws, below the base model", baseline: 652, value: 635}
+    - {label: "general ability, BFCL v3 simple and multiple: correct calls of 515 distinct questions over 3 draws", baseline: 496, value: 495}
+    - {label: "general ability, MMLU replies that are one letter as asked, of 1447: below the base model", baseline: 1284, value: 1263}
+    - {label: "training run 1 of the same recipe and seed, main split draw 0 (3 seeds), not submitted; baseline is the base model's first eval", baseline: 0.293129, value: 0.762174}
+    - {label: "training run 2 of the same recipe and seed, main split draw 0 (3 seeds), not submitted; baseline is the base model's first eval", baseline: 0.293129, value: 0.743682}
+    - {label: "training run 4 of the same recipe and seed, in run.command's form, main split draw 0 (3 seeds), not submitted; baseline is the base model's second eval", baseline: 0.290867, value: 0.781291}
+    - {label: "training run 1 with an offline GRPO stage after SFT, main split draw 0 (3 seeds), not submitted; baseline is the base model's first eval", baseline: 0.293129, value: 0.711332}
+    - {label: "training run 2 with an offline GRPO stage after SFT, main split draw 0 (3 seeds), not submitted; baseline is the base model's first eval", baseline: 0.293129, value: 0.716614}
+    - {label: "training run 1, extra split draw 0 (3 seeds), not submitted", baseline: 0.160572, value: 0.622229}
+    - {label: "training run 2, extra split draw 0 (3 seeds), not submitted", baseline: 0.160572, value: 0.566948}
+    - {label: "training run 1 with an offline GRPO stage after SFT, extra split draw 0 (3 seeds), not submitted", baseline: 0.160572, value: 0.590827}
+    - {label: "training run 2 with an offline GRPO stage after SFT, extra split draw 0 (3 seeds), not submitted", baseline: 0.160572, value: 0.593652}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -105,7 +128,7 @@ finetune:
   checkpoint: "https://huggingface.co/huixuhsu/Qwen3-4B-Instruct-2507-spark-recovery"  # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
   recipe: "examples/sft/qwen3/qwen3-4b-spark-recovery-lora.yaml"  # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
+  command: "python scripts/environments/spark_recovery/train.py --split scripts/environments/spark_recovery/splits/main.json --output_dir /tmp/spark-recovery-run"  # the training command you ran. Its seed goes in result.seed.
   dataset: "https://huggingface.co/datasets/huixuhsu/spark-failure-recovery"  # where your FULL training dataset is, on HuggingFace
   dataset_code: "scripts/environments/spark_recovery/training_data.py"  # path of the code that generated it
   generated_with: []    # models that generated the data, each as "<service>: <model>"
@@ -120,7 +143,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
+  used: "Modal ran every job of the project. scripts/environments/spark_recovery/modal_recorder.py ran the real Spark jobs behind the replay table in CPU containers held to 4 CPUs and 8,192 MiB, 4,752 runs for the published table. scripts/environments/spark_recovery/modal_training.py ran train.py on one H100 in the Halo image, with one Volume for the checkpoints and one for the Hugging Face cache. scripts/environments/spark_recovery/modal_evaluation.py served each model from Halo's vLLM image on one L4 in a Sandbox and ran the eval command in a CPU container of the Halo image. The general-ability check and Halo's ruff and CPU tests also ran there in the Halo image, from two launchers kept outside the repository."  # which partner platforms you used, and for what
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -149,16 +172,16 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["Public question sets read only by the general-ability check (scripts/environments/spark_recovery/evaluate_general_ability.py), with no training row from them: cais/mmlu at c30699e8356da336a370243923dbaf21066bb9fe, openai/gsm8k at 740312add88f781978c0658806c59bc2815b9866 and gorilla-llm/Berkeley-Function-Calling-Leaderboard at 61fc0608cfd831fcfbbaa676ebdfef0ed963eeda (BFCL v3 simple and multiple)."]  # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
+artifacts: ["competition/results"]  # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-fable-5-2"}, {name: "Claude Code", model: "claude-opus-5-5"}]  # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+notes: "Eval. finetune.eval_command scores the model a vLLM server serves and prints one JSON line. Start the server from Halo's vLLM image with `vllm serve <model> --served-model-name <model> --dtype bfloat16 --max-model-len 2048 --gpu-memory-utilization 0.90 --port 8000`, then set VLLM_SERVER_URL to its address without /v1, or pass the address with /v1 as --base_url. --model is the served name and --seed the eval seed. A keyless server needs no key. Otherwise the command reads the key from VLLM_API_KEY, or else from OPENAI_API_KEY. It downloads the replay table from the dataset at a pinned commit and needs no token. --draw 1 or 2 takes other items of the same held-out scenarios, and no two draws share an item. --split scripts/environments/spark_recovery/splits/extra_eval.json scores the job template no training row uses. scripts/environments/spark_recovery/baselines.py takes the same --split, --seed and --draw and scores the baselines on the same items. Training. run.command builds the 3,700 training rows from the published table, trains the recipe and merges the adapter. The checkpoint to serve is sft/merged in the output directory, which can be any directory outside the checkout that holds no earlier run and has 9 GB free. The published checkpoint is the third of four runs of the recipe with seed 42. full_determinism is off and the runs differ: 0.762174, 0.743682, 0.775343 and 0.781291 on draw 0 of the main split. Run 3 was chosen among runs 1 to 3 by that score, and draws 1 and 2 were each scored once after the choice. Run 4 ran after the choice, to check run.command's form, and is not published. Runs 1 to 3 passed --table with a local copy of the published table, and the rows they trained on are byte for byte the published ones. Run 4 ran run.command's form at commit 585e1d66 and took 550 seconds on one H100 with the base model already in the Hugging Face cache; run 3 took 571 seconds. Baselines on draw 0 of the main split, means of 3 seeds: the hand-written runbook 0.785517, a rule fitted on the training items 0.370879, always escalating 0.352, the best single configuration 0.283976, the best answer in the table 0.940349. competition/results holds the reports of every eval above, the per-item records of the headline pair, the baselines' scores, the training summaries of runs 3 and 4, the lookup's output, and each general-ability draw's report and per-question records with the counts pooled over the three draws, where a question two draws share counts once. The scripts that pooled those counts and that ran the lookup are not in the repository."  # free form: anything else the judges should know
+limitations: "The model knows five parameters with fixed value lists and one prompt format. Every score replays runs recorded on one Spark version (PySpark 4.3.0) and one machine size with one executor, and nothing was measured on a production cluster. On the range join scenario the model scores below the base model on all three draws of the main split. On the job template it never saw, a hand-written runbook (0.691808) and a rule fitted on the training items (0.753532) both score higher than the model (0.611781). On the templates it trained on, the runbook scores 0.785517, 0.775472 and 0.758290 on draws 0, 1 and 2, which is above the model on draw 0 and below it on draws 1 and 2. No eval prompt equals a training prompt, but every prompt of the main split shares its job description, configuration and budget with training prompts, because a held-out scenario is a training job template at another data size. Of the 750 prompts of a draw's three seeds, 495, 481 and 511 on draws 0, 1 and 2 equal a training prompt once the numbers of the error and the metrics are masked. Answering each prompt with the commonest target of the training rows that match it that way, or else of those with the same job, configuration and budget, scores 0.759178, 0.710180 and 0.739118 on draws 0, 1 and 2, so most of the main split's score needs no reading of the failed run. The extra split shares no job description with a training row, and there that lookup scores 0. On draw 0, 88 items have no working configuration within the budget, and the model answers a configuration on 10 to 13 of them. In the general-ability check the math score is 2.4 points lower, and 20 of the 27 lost replies stop at the 512-token cap before an answer line. Instruction following was not measured, apart from the MMLU replies asked to be one letter. An offline GRPO stage after SFT lowered the main-split score in both runs that tried it and is not part of the submission. Training is not deterministic: four runs of the recipe with the same seed score from 0.743682 to 0.781291 on draw 0 of the main split."  # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

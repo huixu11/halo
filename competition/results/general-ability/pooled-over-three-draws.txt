@@ -1,0 +1,15 @@
+draws pooled: 3
+knowledge correct         distinct 1447  base 1011 (0.698687)  checkpoint 1016 (0.702142)  diff +0.003455  lost 19 gained 24  sign test p 0.5424
+knowledge followed_format distinct 1447  base 1284 (0.887353)  checkpoint 1263 (0.872840)  diff -0.014513  lost 23 gained 2  sign test p 0.0000
+knowledge repeats: {'asked again': 53, 'base reply differs': 0, 'base correct differs': 0, 'base followed_format differs': 0, 'checkpoint reply differs': 0, 'checkpoint correct differs': 0, 'checkpoint followed_format differs': 0}
+math      correct         distinct 712  base 652 (0.915730)  checkpoint 635 (0.891854)  diff -0.023876  lost 27 gained 10  sign test p 0.0076
+math      followed_format distinct 712  base 670 (0.941011)  checkpoint 658 (0.924157)  diff -0.016854  lost 23 gained 11  sign test p 0.0576
+math      repeats: {'asked again': 188, 'base reply differs': 78, 'base correct differs': 2, 'base followed_format differs': 1, 'checkpoint reply differs': 73, 'checkpoint correct differs': 3, 'checkpoint followed_format differs': 4}
+tool_use  correct         distinct 515  base 496 (0.963107)  checkpoint 495 (0.961165)  diff -0.001942  lost 3 gained 2  sign test p 1.0000
+tool_use  followed_format distinct 515  base 512 (0.994175)  checkpoint 512 (0.994175)  diff +0.000000  lost 1 gained 1  sign test p 1.0000
+tool_use  repeats: {'asked again': 385, 'base reply differs': 2, 'base correct differs': 1, 'base followed_format differs': 0, 'checkpoint reply differs': 3, 'checkpoint correct differs': 0, 'checkpoint followed_format differs': 0}
+math base: no 'Answer:' anywhere 37; wrong 60 (with a proper Answer line 25, with no 'Answer:' 33)
+math checkpoint: no 'Answer:' anywhere 51; wrong 77 (with a proper Answer line 29, with no 'Answer:' 47)
+math lost 27: checkpoint reply holds no 'Answer:' 20, has a proper Answer line 7
+math gained 10: base reply holds no 'Answer:' 7, has a proper Answer line 2
+math, questions where both replies hold 'Answer:': 653  base 630  checkpoint 626  lost 7 gained 3  sign test p 0.3438

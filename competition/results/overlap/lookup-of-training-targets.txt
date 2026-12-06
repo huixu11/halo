@@ -1,0 +1,6 @@
+training: 3700 rows, 3700 distinct prompts, 1726 distinct masked prompts, 888 distinct job+configuration+budget heads
+heads with one target: 246 of 888 | masked prompts with one target: 1283 of 1726
+main draw 0: of 750 eval prompts, equal to a training prompt 0, equal but for the numbers after the marker 495, same job+configuration+budget 750; masked lookup 0.759178 (0.763758, 0.761219, 0.752558); head lookup 0.720672 (0.723769, 0.719582, 0.718666)
+main draw 1: of 750 eval prompts, equal to a training prompt 0, equal but for the numbers after the marker 481, same job+configuration+budget 750; masked lookup 0.710180 (0.706163, 0.713463, 0.710913); head lookup 0.638362 (0.636607, 0.638615, 0.639864)
+main draw 2: of 750 eval prompts, equal to a training prompt 0, equal but for the numbers after the marker 511, same job+configuration+budget 750; masked lookup 0.739118 (0.739987, 0.750779, 0.726587); head lookup 0.708297 (0.704532, 0.713300, 0.707060)
+extra draw 0: of 750 eval prompts, equal to a training prompt 0, equal but for the numbers after the marker 0, same job+configuration+budget 0; masked lookup 0.000000 (0.000000, 0.000000, 0.000000); head lookup 0.000000 (0.000000, 0.000000, 0.000000)
