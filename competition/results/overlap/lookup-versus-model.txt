@@ -1,0 +1,43 @@
+Lookups of the training targets against the model, on the three draws of the main split. Each lookup answers the
+commonest target of the training rows it matches:
+  head    rows with the same job, configuration and budget, which reads nothing of the failed run
+  masked  rows whose prompt equals the eval prompt once the numbers after "What went wrong:" are masked, else head
+  error   as masked, then rows with the same job, configuration, budget and number-masked "What went wrong" text
+          (the metrics ignored), else head
+model is the published checkpoint's recorded answers. Every score is a mean over the answers named on its line.
+main draw 0, records in main-draw0-published-model
+  prompts shown over the three seeds: 750, distinct 438; with a masked match 495, distinct 292; with no masked match but the same job, configuration, budget and masked error text as a training row 140
+  all: 750 answers; head 0.720672, masked 0.759178, error 0.765632, model 0.772256
+  item with a working configuration: 486 answers; head 0.784988, masked 0.747703, error 0.735029, model 0.722617
+  item with no working configuration: 264 answers; head 0.602273, masked 0.780303, error 0.821970, model 0.863636; escalations: head 159, masked 206, error 217, model 228
+  escalations on an item with a working configuration: head 0, masked 18, error 27, model 9
+  prompt with a masked match: 495 answers; head 0.752440, masked 0.810782, error 0.810782, model 0.786641
+    of them, item with a working configuration: 389 answers; head 0.805804, masked 0.759221, error 0.759221, model 0.736214
+  prompt with no masked match: 255 answers; head 0.659006, masked 0.659006, error 0.677988, model 0.744333
+    of them, item with a working configuration: 97 answers; head 0.701511, masked 0.701511, error 0.638010, model 0.668092
+  the model's answer is the masked lookup's on 406 of 750, and on 192 of those both escalate
+  sum of model minus masked lookup over the 750 answers: 9.808, of which 22.000 on items with no working configuration
+main draw 1, records in main-draw1-run3-sft
+  prompts shown over the three seeds: 750, distinct 428; with a masked match 481, distinct 278; with no masked match but the same job, configuration, budget and masked error text as a training row 155
+  all: 750 answers; head 0.638362, masked 0.710180, error 0.761787, model 0.784372
+  item with a working configuration: 483 answers; head 0.780065, masked 0.763219, error 0.752257, model 0.741778
+  item with no working configuration: 267 answers; head 0.382022, masked 0.614232, error 0.779026, model 0.861423; escalations: head 102, masked 164, error 208, model 230
+  escalations on an item with a working configuration: head 0, masked 1, error 9, model 4
+  prompt with a masked match: 481 answers; head 0.710504, masked 0.822486, error 0.822486, model 0.816709
+    of them, item with a working configuration: 373 answers; head 0.808988, masked 0.787174, error 0.787174, model 0.763638
+  prompt with no masked match: 269 answers; head 0.509364, masked 0.509364, error 0.653250, model 0.726549
+    of them, item with a working configuration: 110 answers; head 0.681990, masked 0.681990, error 0.633858, model 0.667651
+  the model's answer is the masked lookup's on 353 of 750, and on 150 of those both escalate
+  sum of model minus masked lookup over the 750 answers: 55.644, of which 66.000 on items with no working configuration
+main draw 2, records in main-draw2-run3-sft
+  prompts shown over the three seeds: 750, distinct 450; with a masked match 511, distinct 305; with no masked match but the same job, configuration, budget and masked error text as a training row 124
+  all: 750 answers; head 0.708297, masked 0.739118, error 0.748717, model 0.764819
+  item with a working configuration: 525 answers; head 0.788996, masked 0.758740, error 0.738167, model 0.732598
+  item with no working configuration: 225 answers; head 0.520000, masked 0.693333, error 0.773333, model 0.840000; escalations: head 117, masked 156, error 174, model 189
+  escalations on an item with a working configuration: head 0, masked 7, error 23, model 4
+  prompt with a masked match: 511 answers; head 0.767003, masked 0.812239, error 0.812239, model 0.788168
+    of them, item with a working configuration: 429 answers; head 0.813376, masked 0.776350, error 0.776350, model 0.747678
+  prompt with no masked match: 239 answers; head 0.582780, masked 0.582780, error 0.612903, model 0.714896
+    of them, item with a working configuration: 96 answers; head 0.680045, masked 0.680045, error 0.567540, model 0.665211
+  the model's answer is the masked lookup's on 396 of 750, and on 138 of those both escalate
+  sum of model minus masked lookup over the 750 answers: 19.276, of which 33.000 on items with no working configuration

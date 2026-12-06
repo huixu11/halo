@@ -44,7 +44,7 @@ Nothing in the method, the data or the eval. The general-ability check reads thr
 
 ## Limits
 
-The model knows five parameters with fixed value lists, and every score replays runs of one Spark version on one machine size. It scores below the base model on the range join scenario. On the job template it never saw, a hand-written runbook (0.691808) and a rule fitted on the training items (0.753532) score higher than the model. On the templates it trained on, the runbook (0.785517) is above the model on draw 0 and below it on the two other draws. Every prompt of the main split shares its job description, configuration and budget with training prompts, and looking up the training targets scores 0.759178 on draw 0. The math score of the general-ability check is lower than the base model's. The manifest's `limitations` has the rest.
+The model knows five parameters with fixed value lists, and every score replays runs of one Spark version on one machine size. It scores below the base model on the range join scenario. On the job template it never saw, a hand-written runbook (0.691808) and a rule fitted on the training items (0.753532) score higher than the model. On the templates it trained on, the runbook (0.785517) is above the model on draw 0 and below it on the two other draws. Every prompt of the main split shares its job description, configuration and budget with training prompts. A lookup of the training targets scores 0.765632 on draw 0, and higher than the model on the items that can be repaired. The math score of the general-ability check is lower than the base model's. The manifest's `limitations` has the rest.
 
 ## Acknowledgment
 

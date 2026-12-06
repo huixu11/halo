@@ -1,0 +1,52 @@
+Modal's metered cost of the project's apps, in dollars, from `modal billing report --for "this month" --show-resources --json`
+read on 2026-12-06 at 04:21 UTC, which is 2026-12-05 at 23:21 Eastern time. The days below are UTC days. Credits paid all of it: the month's summary shows a billed cost of 0.
+rows 343 total 32.73840251
+by app name
+     16.2748  spark-recovery-recorder  (28 apps)
+     11.7854  spark-recovery-training  (7 apps)
+      2.2526  spark-recovery-evaluation  (31 apps)
+      1.3323  halo-image-checks  (11 apps)
+      0.6485  spark-recovery-general-check  (7 apps)
+      0.1751  spark-recovery-probe  (5 apps)
+      0.0787  spark-recovery-part-c-checks  (1 apps)
+      0.0641  spark-recovery-pipeline-preflight  (2 apps)
+      0.0301  spark-recovery-eval-cpu-checks  (1 apps)
+      0.0292  spark-recovery-final-check  (2 apps)
+      0.0263  spark-recovery-pipeline-recheck  (1 apps)
+      0.0214  spark-recovery-preflight  (2 apps)
+      0.0089  spark-recovery-arch-check  (1 apps)
+      0.0061  spark-recovery-length-check  (1 apps)
+      0.0020  halo-thread-env-probe  (1 apps)
+      0.0012  spark-recovery-vllm-image-probe  (1 apps)
+      0.0012  spark-recovery-orphan-check  (1 apps)
+      0.0002  spark-recovery-volume-probe  (1 apps)
+      0.0002  spark-recovery-stream-check  (2 apps)
+by resource
+     14.4353  CPU
+     10.2589  H100
+      5.5256  Memory
+      2.5045  L4
+      0.0140  Network Egress
+by day
+     30.2991  2026-12-04
+      1.1742  2026-12-06
+      1.0900  2026-12-05
+      0.1751  2026-12-03
+by app name and resource, above $0.05
+     12.1691  spark-recovery-recorder | CPU
+     10.2589  spark-recovery-training | H100
+      4.1057  spark-recovery-recorder | Memory
+      1.9474  spark-recovery-evaluation | L4
+      0.9060  spark-recovery-training | CPU
+      0.7952  halo-image-checks | CPU
+      0.6122  spark-recovery-training | Memory
+      0.5571  spark-recovery-general-check | L4
+      0.5371  halo-image-checks | Memory
+      0.2088  spark-recovery-evaluation | CPU
+      0.1311  spark-recovery-probe | CPU
+      0.0920  spark-recovery-evaluation | Memory
+      0.0554  spark-recovery-general-check | CPU
+the recorder's largest app, which recorded the published table
+     11.3310
+every app other than the recorder, training, evaluation, general-check and image-checks ones
+      0.4448
