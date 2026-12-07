@@ -33,10 +33,12 @@ def ending(episode: EpisodeOutcome) -> str:
     return WRONG_RESULT if episode.final_status == "success" else NOT_FIXED
 
 
-def speed_ratio(episode: EpisodeOutcome) -> float:
-    """The job's best recorded time over the last rerun's, capped at 1; of a fixed episode."""
+def speed_ratio(episode: EpisodeOutcome) -> float | None:
+    """The job's best recorded time over the last rerun's, capped at 1; of a fixed episode. ``None`` when either
+    time is missing: the Spark service has no best time for a job none of whose cells succeeds in most runs, and
+    ``sparkpilot_score`` then pays the base 0.5 with no speed part."""
     if not episode.best_job_wall_s or not episode.final_job_wall_s:
-        return 0.0
+        return None
     return min(1.0, episode.best_job_wall_s / episode.final_job_wall_s)
 
 
@@ -58,15 +60,15 @@ def efficiency(episode: EpisodeOutcome) -> float:
 
 def composite_score(episode: EpisodeOutcome) -> float | None:
     """0 unless the episode is fixed: a wrong or missing result earns nothing from speed or thrift. ``None`` for a
-    fixed episode whose tool accuracy is unknown: the score is not reported with a part left out."""
+    fixed episode whose speed ratio or tool accuracy is unknown: the score is not reported with a part left out."""
     if ending(episode) != FIXED:
         return 0.0
-    tool_use = tool_call_accuracy(episode)
-    if tool_use is None:
+    performance, tool_use = speed_ratio(episode), tool_call_accuracy(episode)
+    if performance is None or tool_use is None:
         return None
     parts = {
         "correct": 1.0,
-        "performance": speed_ratio(episode),
+        "performance": performance,
         "efficiency": efficiency(episode),
         "tool_use": tool_use,
     }
@@ -86,7 +88,14 @@ def fix_rate(episodes: Sequence[EpisodeOutcome]) -> float | None:
 
 
 def mean_speed_ratio(episodes: Sequence[EpisodeOutcome]) -> float | None:
-    return _mean([speed_ratio(e) for e in _fixed(episodes)])
+    """Over the fixed episodes that have both times; ``fixed_without_time`` counts the ones left out."""
+    ratios = [speed_ratio(e) for e in _fixed(episodes)]
+    return _mean([ratio for ratio in ratios if ratio is not None])
+
+
+def fixed_without_time(episodes: Sequence[EpisodeOutcome]) -> int:
+    """How many fixed episodes have no speed ratio, so are in neither its mean nor a composite score."""
+    return sum(speed_ratio(e) is None for e in _fixed(episodes))
 
 
 def mean_training_score(episodes: Sequence[EpisodeOutcome]) -> float | None:
@@ -121,12 +130,14 @@ def bootstrap_interval(
 
 
 def summarize(episodes: Sequence[EpisodeOutcome], *, seed: int = 0) -> dict[str, object]:
-    """One row of the report card. A mean over fixed episodes is ``None`` when none is fixed."""
+    """One row of the report card. A mean over fixed episodes is ``None`` when none is fixed; the composite score
+    is ``None`` when a fixed episode lacks one of its parts."""
     fixed = _fixed(episodes)
     summary: dict[str, object] = {"n": len(episodes)}
     summary.update({f"{name}_rate": _mean([ending(e) == name for e in episodes]) for name in ENDINGS})
     summary.update(
         speed_ratio=mean_speed_ratio(episodes),
+        fixed_without_time=fixed_without_time(episodes),
         resource=_mean([e.resource for e in fixed]),
         reruns=_mean([e.reruns for e in episodes]),
         config_changes=_mean([e.config_changes for e in episodes]),

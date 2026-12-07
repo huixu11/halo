@@ -282,6 +282,24 @@ def test_composite_score_weighs_the_four_parts():
     assert metrics.composite_score(_outcome(completed=False)) == 0.0
 
 
+def test_fixed_episode_without_a_time_is_left_out_of_the_speed_ratio():
+    timed, untimed = _outcome(), _outcome(best_job_wall_s=None, score=0.5)
+    assert metrics.ending(untimed) == metrics.FIXED
+    assert metrics.speed_ratio(untimed) is None and metrics.speed_ratio(_outcome(final_job_wall_s=None)) is None
+    assert metrics.composite_score(untimed) is None
+
+    card = metrics.report_card([timed, untimed])["all"]
+    assert card["fixed_rate"] == 1.0 and card["fixed_without_time"] == 1
+    assert card["speed_ratio"] == metrics.speed_ratio(timed) == 0.5  # not pulled to 0.25 by a made-up 0
+    assert card["speed_ratio_interval"] == (0.5, 0.5)
+    assert card["training_score"] == pytest.approx((0.75 + 0.5) / 2)
+    assert card["composite_score"] is None
+
+    only_untimed = metrics.report_card([untimed])["all"]
+    assert only_untimed["speed_ratio"] is None and only_untimed["speed_ratio_interval"] is None
+    assert metrics.report_card([timed])["all"]["fixed_without_time"] == 0
+
+
 def test_report_card_rates_and_groups():
     episodes = [
         _outcome(),
@@ -350,6 +368,12 @@ def test_evaluate_scores_trajectories_and_episode_records_side_by_side(tmp_path,
     out = capsys.readouterr().out
     assert "| a | all | 1 |" in out and "| b | all | 1 |" in out
     assert "b: left out 1 generation errors, 0 invalid" in out
+    assert "no time to compare" not in out
+
+    untimed = tmp_path / "untimed.jsonl"
+    untimed.write_text(json.dumps({**RECORD_FIXED, "best_job_wall_s": None, "score": 0.5}) + "\n")
+    evaluate.main(["--episode_records", f"c={untimed}"])
+    assert "c: 1 fixed episodes have no time to compare, left out of the speed ratio" in capsys.readouterr().out
 
     with pytest.raises(SystemExit):
         evaluate.main(["--trajectories", f"a={trajectories}", "--episode_records", f"a={records}"])

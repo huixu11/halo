@@ -94,6 +94,10 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     cards = {name: report_card(episodes, seed=args.seed) for name, episodes in outcomes.items()}
     print(format_report(cards))
+    for name, card in cards.items():
+        untimed = card["all"]["fixed_without_time"]
+        if untimed:
+            print(f"\n{name}: {untimed} fixed episodes have no time to compare, left out of the speed ratio")
     for name, counts in left_out.items():
         if any(counts.values()):
             print(f"\n{name}: left out {counts['generation_errors']} generation errors, {counts['invalid']} invalid")

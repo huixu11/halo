@@ -78,6 +78,11 @@ The columns, and the metric of the team plan (section 9.2) each one stands for:
 | training score | Mean `sparkpilot_score`: 0 unless fixed, else 0.5 + 0.5 × speed ratio. The objective the run paid | |
 | composite score | 0 unless fixed, else 0.45 + 0.30 × speed ratio + 0.15 × efficiency + 0.10 × tool accuracy | Plan 7.4 reward |
 
+A fixed episode with no time to compare has no speed ratio: the Spark service keeps no best time for a job none of
+whose configs succeeds in most runs. Such an episode is left out of the speed ratio, the card's `fixed_without_time`
+counts it, and `evaluate.py` prints the count under the table. The composite score is then `n/a`, as it is not
+reported with a part missing. The packaged table has no such episode: every successful run has a time.
+
 Efficiency is half the grid's smallest executor over the one used, half 1 over the number of reruns. The composite's
 weights are the plan's first guess and its efficiency term is a first version: both are for tuning once model runs
 exist.
