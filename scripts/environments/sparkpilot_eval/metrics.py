@@ -40,9 +40,14 @@ def speed_ratio(episode: EpisodeOutcome) -> float:
     return min(1.0, episode.best_job_wall_s / episode.final_job_wall_s)
 
 
-def tool_call_accuracy(episode: EpisodeOutcome) -> float:
-    """The share of the episode's tool calls that ran without an error; 1 with no call."""
-    return episode.successful_tool_calls / episode.tool_calls if episode.tool_calls else 1.0
+def tool_call_accuracy(episode: EpisodeOutcome) -> float | None:
+    """The share of the episode's tool calls that ran without an error; 1 with no call, ``None`` when the run's
+    file does not say."""
+    if not episode.tool_calls:
+        return 1.0
+    if episode.successful_tool_calls is None:
+        return None
+    return episode.successful_tool_calls / episode.tool_calls
 
 
 def efficiency(episode: EpisodeOutcome) -> float:
@@ -51,15 +56,19 @@ def efficiency(episode: EpisodeOutcome) -> float:
     return 0.5 * smallest_executor_resource() / episode.resource + 0.5 / episode.reruns
 
 
-def composite_score(episode: EpisodeOutcome) -> float:
-    """0 unless the episode is fixed: a wrong or missing result earns nothing from speed or thrift."""
+def composite_score(episode: EpisodeOutcome) -> float | None:
+    """0 unless the episode is fixed: a wrong or missing result earns nothing from speed or thrift. ``None`` for a
+    fixed episode whose tool accuracy is unknown: the score is not reported with a part left out."""
     if ending(episode) != FIXED:
         return 0.0
+    tool_use = tool_call_accuracy(episode)
+    if tool_use is None:
+        return None
     parts = {
         "correct": 1.0,
         "performance": speed_ratio(episode),
         "efficiency": efficiency(episode),
-        "tool_use": tool_call_accuracy(episode),
+        "tool_use": tool_use,
     }
     return sum(COMPOSITE_WEIGHTS[name] * value for name, value in parts.items())
 
@@ -85,7 +94,16 @@ def mean_training_score(episodes: Sequence[EpisodeOutcome]) -> float | None:
 
 
 def mean_composite_score(episodes: Sequence[EpisodeOutcome]) -> float | None:
-    return _mean([composite_score(e) for e in episodes])
+    scores = [composite_score(e) for e in episodes]
+    return None if None in scores else _mean(scores)
+
+
+def overall_tool_call_accuracy(episodes: Sequence[EpisodeOutcome]) -> float | None:
+    """Calls that ran without an error over all calls; ``None`` with no call, or when an episode does not say."""
+    calls = sum(e.tool_calls for e in episodes)
+    if not calls or any(e.successful_tool_calls is None for e in episodes):
+        return None
+    return sum(e.successful_tool_calls for e in episodes) / calls
 
 
 def bootstrap_interval(
@@ -105,7 +123,6 @@ def bootstrap_interval(
 def summarize(episodes: Sequence[EpisodeOutcome], *, seed: int = 0) -> dict[str, object]:
     """One row of the report card. A mean over fixed episodes is ``None`` when none is fixed."""
     fixed = _fixed(episodes)
-    calls = sum(e.tool_calls for e in episodes)
     summary: dict[str, object] = {"n": len(episodes)}
     summary.update({f"{name}_rate": _mean([ending(e) == name for e in episodes]) for name in ENDINGS})
     summary.update(
@@ -115,7 +132,7 @@ def summarize(episodes: Sequence[EpisodeOutcome], *, seed: int = 0) -> dict[str,
         config_changes=_mean([e.config_changes for e in episodes]),
         rewrite_changes=_mean([e.rewrite_changes for e in episodes]),
         tool_calls=_mean([e.tool_calls for e in episodes]),
-        tool_call_accuracy=sum(e.successful_tool_calls for e in episodes) / calls if calls else None,
+        tool_call_accuracy=overall_tool_call_accuracy(episodes),
         training_score=mean_training_score(episodes),
         composite_score=mean_composite_score(episodes),
     )

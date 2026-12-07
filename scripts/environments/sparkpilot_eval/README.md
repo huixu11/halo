@@ -34,6 +34,26 @@ Step 2 needs no GPU and no Spark. It replays each episode's tool calls on the re
 from the Spark service's own `outcome()`. It refuses a file whose replayed score differs from the objective the run
 paid, so a wrong `--replay_seed` or another replay table cannot pass unnoticed.
 
+### From a run of `sparkpilot_service/evaluate.py`
+
+Kira's evaluation script (PR #6) also plays the eval rows with a served model. Its `--out` file goes straight into
+the card, next to trajectory files or instead of them:
+
+```bash
+python -m halo.environments.tasks.sparkpilot_service.evaluate \
+  --base-url http://localhost:8000/v1 --model <served name> --out results/sft.jsonl
+python scripts/environments/sparkpilot_eval/evaluate.py \
+  --episode_records sft=results/sft.jsonl --reference_policies
+```
+
+Two things differ from a trajectory file:
+
+- Its lines do not say which tool calls ran without an error, so `tool accuracy` and `composite score` print `n/a`.
+  Every other column is filled. If a line carries a `successful_tool_calls` count, both are filled too.
+- Its summary's `success_rate` is not this card's `fixed`. `success_rate` counts every episode whose last rerun was
+  correct. `fixed` also asks for the final answer, since the reward pays nothing without one. So
+  `success_rate` = `fixed` + `unfinished`, and `fixed` is the lower of the two whenever a model runs out of turns.
+
 ## What is measured
 
 Every episode ends in exactly one of four ways:

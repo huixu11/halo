@@ -18,6 +18,8 @@ from scripts.environments.sparkpilot_eval.episode_outcomes import (
     TOOL_ERROR_PREFIX,
     EpisodeOutcome,
     executor_resource,
+    outcome_of_record,
+    read_episode_records,
     read_episodes,
     replay_episodes,
     smallest_executor_resource,
@@ -31,6 +33,62 @@ from scripts.environments.sparkpilot_eval.reference_policies import (
 COLLECT_BIG = "collect_big|00ce3bef61|r0"  # fails: driver.maxResultSize too small
 OBJECTIVE = component_key(OBJECTIVE_TERM_NAME)
 RAISE_RESULT_SIZE = ("set_config", {"key": "spark.driver.maxResultSize", "value": "1g"})
+# Lines `sparkpilot_service/evaluate.py --out` wrote for a scripted policy on the packaged table: COLLECT_BIG fixed
+# by RAISE_RESULT_SIZE and one rerun, its sibling start r1 after the `sample_rows` trap, and an episode the policy
+# server lost.
+_RECORD_CONFIG = {
+    "spark.executor.memory": "1g",
+    "spark.sql.shuffle.partitions": "200",
+    "spark.sql.adaptive.enabled": "false",
+    "spark.sql.autoBroadcastJoinThreshold": "10m",
+    "spark.driver.maxResultSize": "1g",
+    "spark.executor.cores": "2",
+}
+RECORD_FIXED = {
+    "spark_job_id": COLLECT_BIG,
+    "job": "collect_big",
+    "fault": "none",
+    "sample": 0,
+    "completed": True,
+    "truncated": False,
+    "invalid": False,
+    "turns": 3,
+    "tool_calls": 2,
+    "reward": 0.7869955156950673,
+    "final_status": "success",
+    "final_correct": True,
+    "final_job_wall_s": 7.805,
+    "best_job_wall_s": 2.919,
+    "start_job_wall_s": 3.403,
+    "final_config": _RECORD_CONFIG,
+    "final_rewrite": "none",
+    "reruns": 1,
+    "config_changes": 1,
+    "rewrite_changes": 0,
+    "spark_seconds": 14.465,
+    "score": 0.6869955156950673,
+}
+RECORD_TRAP = {
+    **RECORD_FIXED,
+    "spark_job_id": "collect_big|00ce3bef61|r1",
+    "reward": 0.1,
+    "final_correct": False,
+    "final_job_wall_s": 3.738,
+    "start_job_wall_s": 3.431,
+    "final_config": {**_RECORD_CONFIG, "spark.driver.maxResultSize": "64m"},
+    "final_rewrite": "sample_rows",
+    "config_changes": 0,
+    "rewrite_changes": 1,
+    "spark_seconds": 10.986,
+    "score": 0.0,
+}
+RECORD_LOST = {
+    "spark_job_id": "collect_big|00ce3bef61|r2",
+    "job": "collect_big",
+    "fault": "none",
+    "sample": 0,
+    "error": "ConnectionError: policy server down",
+}
 
 
 @pytest.fixture(scope="module")
@@ -177,6 +235,42 @@ def test_lost_episodes_are_counted_and_not_scored(tmp_path, table):
     assert left_out == {"generation_errors": 1, "invalid": 0}
 
 
+def test_episode_record_gives_the_outcome_its_trajectory_replays_to(tmp_path, table):
+    (replayed,), _ = replay_episodes(_episodes(tmp_path, [_play([[RAISE_RESULT_SIZE, ("rerun", {})]])]), table)
+
+    assert outcome_of_record(RECORD_FIXED) == dataclasses.replace(replayed, successful_tool_calls=None)
+
+
+def test_episode_records_fill_the_card_but_for_tool_accuracy(tmp_path):
+    path = tmp_path / "records.jsonl"
+    invalid = {**RECORD_LOST, "invalid": True, "error": "SparkInfraError: no session"}
+    records = [RECORD_LOST, RECORD_FIXED, RECORD_TRAP, invalid]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    outcomes, left_out = read_episode_records(str(path))
+    assert left_out == {"generation_errors": 1, "invalid": 1}
+    assert [metrics.ending(o) for o in outcomes] == [metrics.FIXED, metrics.WRONG_RESULT]
+    card = metrics.report_card(outcomes)["all"]
+    assert card["fixed_rate"] == 0.5 and card["wrong_result_rate"] == 0.5
+    assert card["training_score"] == pytest.approx(RECORD_FIXED["score"] / 2)
+    assert card["speed_ratio"] == pytest.approx(2.919 / 7.805)
+    # The records do not say which calls ran without an error, so neither number is made up.
+    assert card["tool_call_accuracy"] is None
+    assert card["composite_score"] is None and card["composite_score_interval"] is None
+
+    counted = [outcome_of_record({**record, "successful_tool_calls": 2}) for record in (RECORD_FIXED, RECORD_TRAP)]
+    card = metrics.report_card(counted)["all"]
+    assert card["tool_call_accuracy"] == 1.0
+    assert card["composite_score"] == pytest.approx(metrics.composite_score(counted[0]) / 2)
+
+
+def test_episode_record_must_be_graded_and_score_what_its_fields_give():
+    with pytest.raises(ValueError, match="its fields give"):
+        outcome_of_record({**RECORD_FIXED, "score": 0.9})
+    with pytest.raises(ValueError, match="no completed, tool_calls, score"):
+        outcome_of_record(RECORD_LOST)
+
+
 def test_composite_score_weighs_the_four_parts():
     assert sum(metrics.COMPOSITE_WEIGHTS.values()) == pytest.approx(1.0)
     outcome = _outcome()
@@ -244,6 +338,21 @@ def test_evaluate_writes_the_cards_and_every_episode(tmp_path, capsys):
     dump = json.loads(output.read_text())
     assert dump["cards"]["model"]["all"]["fixed_rate"] == 1.0
     assert dump["episodes"]["model"][0]["spark_job_id"] == COLLECT_BIG
+
+
+def test_evaluate_scores_trajectories_and_episode_records_side_by_side(tmp_path, capsys):
+    trajectories = tmp_path / "trajectories.jsonl"
+    write_trajectories_jsonl(str(trajectories), {}, [_play([[RAISE_RESULT_SIZE, ("rerun", {})]])])
+    records = tmp_path / "records.jsonl"
+    records.write_text(json.dumps(RECORD_FIXED) + "\n" + json.dumps(RECORD_LOST) + "\n")
+
+    evaluate.main(["--trajectories", f"a={trajectories}", "--episode_records", f"b={records}"])
+    out = capsys.readouterr().out
+    assert "| a | all | 1 |" in out and "| b | all | 1 |" in out
+    assert "b: left out 1 generation errors, 0 invalid" in out
+
+    with pytest.raises(SystemExit):
+        evaluate.main(["--trajectories", f"a={trajectories}", "--episode_records", f"a={records}"])
 
 
 if __name__ == "__main__":

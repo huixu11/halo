@@ -1,6 +1,7 @@
-"""What one SparkPilot episode ended with, read from an eval trajectory: the tool calls that took effect are replayed
-on the recorded Spark runs, which gives the last rerun's status, result, time and config. The Spark service's own
-``outcome()`` and ``sparkpilot_score`` produce every number, so a replayed episode scores what the run paid it."""
+"""What one SparkPilot episode ended with, read from either of the two files an eval run writes. From an eval
+trajectory, the tool calls that took effect are replayed on the recorded Spark runs, which gives the last rerun's
+status, result, time and config. From an episode record of ``sparkpilot_service/evaluate.py``, the fields are the
+Spark service's ``outcome()`` already. Either way ``sparkpilot_score`` must give the score the run paid."""
 
 from __future__ import annotations
 
@@ -29,7 +30,8 @@ _MEMORY_UNITS_GB = {"m": 1 / 1024, "g": 1.0}
 @dataclass(frozen=True)
 class EpisodeOutcome:
     """``score`` is the run's objective: ``sparkpilot_score`` of a completed episode, 0 of one that never answered.
-    ``resource`` is executor memory in GB times executor cores of the last rerun, ``None`` without a rerun."""
+    ``resource`` is executor memory in GB times executor cores of the last rerun, ``None`` without a rerun.
+    ``successful_tool_calls`` is ``None`` when the run's file does not say how many calls ran without an error."""
 
     spark_job_id: str
     job: str
@@ -44,7 +46,7 @@ class EpisodeOutcome:
     rewrite_changes: int
     resource: float | None
     tool_calls: int
-    successful_tool_calls: int
+    successful_tool_calls: int | None
     score: float
 
 
@@ -61,7 +63,7 @@ def smallest_executor_resource() -> float:
 
 
 def build_episode_outcome(
-    outcome: Mapping[str, Any], *, completed: bool, tool_calls: int, successful_tool_calls: int
+    outcome: Mapping[str, Any], *, completed: bool, tool_calls: int, successful_tool_calls: int | None
 ) -> EpisodeOutcome:
     """``outcome`` is the Spark service's ``outcome()`` of the episode's session."""
     final_config = outcome["final_config"]
@@ -164,3 +166,44 @@ def replay_episodes(
         return outcomes
 
     return asyncio.run(replay_all()), left_out
+
+
+# What a graded line of ``sparkpilot_service/evaluate.py --out`` holds, beyond the Spark service's outcome fields.
+_RECORD_FIELDS = ("spark_job_id", "job", "fault", "completed", "tool_calls", "score")
+
+
+def outcome_of_record(record: Mapping[str, Any]) -> EpisodeOutcome:
+    """Raises ``ValueError`` when the line is not a graded episode record, or when its score is not what
+    ``sparkpilot_score`` gives its own fields."""
+    missing = [name for name in _RECORD_FIELDS if name not in record]
+    if missing:
+        raise ValueError(f"not a graded episode record of sparkpilot_service/evaluate.py: no {', '.join(missing)}")
+    outcome = build_episode_outcome(
+        {**record, "job_id": record["spark_job_id"], "start_fault": record["fault"]},
+        completed=bool(record["completed"]),
+        tool_calls=record["tool_calls"],
+        successful_tool_calls=record.get("successful_tool_calls"),
+    )
+    if not math.isclose(record["score"], outcome.score, abs_tol=1e-9):
+        raise ValueError(
+            f"episode {outcome.spark_job_id!r} records a score of {record['score']}, its fields give {outcome.score}"
+        )
+    return outcome
+
+
+def read_episode_records(path: str) -> tuple[list[EpisodeOutcome], dict[str, int]]:
+    """The outcomes of the graded lines of ``sparkpilot_service/evaluate.py --out``, and how many lines were left
+    out, counted as ``replay_episodes`` counts them: ``generation_errors`` (the policy server lost the episode)
+    and ``invalid`` (the Spark service failed)."""
+    with open(path) as f:
+        records = [json.loads(line) for line in f if line.strip()]
+    left_out = {"generation_errors": 0, "invalid": 0}
+    outcomes = []
+    for record in records:
+        if record.get("invalid"):
+            left_out["invalid"] += 1
+        elif "error" in record:
+            left_out["generation_errors"] += 1
+        else:
+            outcomes.append(outcome_of_record(record))
+    return outcomes, left_out
