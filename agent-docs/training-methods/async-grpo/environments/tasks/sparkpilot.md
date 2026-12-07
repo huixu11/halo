@@ -12,7 +12,7 @@ The model never supplies `job_id` or `session_id`. Each dataset row must include
 
 Set `environment_type: sparkpilot` in the training config, use `sparkpilot_service/data/sparkpilot_train.jsonl` as the dataset (`sparkpilot_train.eval.jsonl` for eval), and include `spark_job_id` in the script's `context_fields`. `environment_kwargs` may set the client's `max_reruns` (default 8), `max_spark_seconds`, `replay_seed` and `backend` (`live` runs real Spark on every rerun and needs Java 17 and pyspark on every node); the rest go to the environment.
 
-The environment grades each completed episode on its last rerun, through the client's `outcome()`: 0 unless that rerun succeeded with the job's correct result, otherwise 0.5 plus up to 0.5 for its time relative to the best time any correct code and config reaches (`sparkpilot_score`). A tool call that raises `SparkInfraError`, a failure of the Spark service rather than the model's, grades the episode invalid, so it leaves the GRPO baseline.
+The environment grades each completed episode on its last rerun, through the client's `outcome()`: 0 unless that rerun succeeded with the job's correct result, otherwise 0.5 plus up to 0.5 for its time relative to the best time any correct code and config reaches (`sparkpilot_score`). Each episode whose outcome the client can still give keeps it in its `info` under `spark_outcome` (`SPARK_OUTCOME_KEY`), an unfinished episode included, so a recorded trajectory shows what its last rerun did. A tool call that raises `SparkInfraError`, a failure of the Spark service rather than the model's, grades the episode invalid, so it leaves the GRPO baseline.
 
 ## Models without online RL (Nemotron-H)
 
@@ -54,6 +54,37 @@ python -m halo.environments.tasks.sparkpilot_service.evaluate --base-url http://
 ```
 
 Each episode is one line of `--out`: its score and reward, whether the last rerun was correct, its status and job time beside the best time, the final config and rewrite, and the counts of turns, tool calls, reruns and Spark seconds. A rerun of the command keeps the graded episodes and retries the ones a policy error lost. `<out>.summary.json` holds the success rate, mean score and the means of the counts, overall, per job and per starting fault. Job times are averaged over correct episodes only. Its `execution` field states what a rerun was: under the default `replay` backend a run recorded on real Spark, under `live` (`--env-kwargs '{"backend": "live"}'`) a real Spark run.
+
+## End-to-end check
+
+The scripts in `scripts/environments/sparkpilot/` check the whole loop on Modal: the model calls a tool, the tool runs a Spark job, the result goes back to the model and the environment judges the episode. Run the launcher from the repository root on a host with the Modal client; it imports no `halo` module, so the host needs no torch.
+
+```bash
+modal run -m scripts.environments.sparkpilot.modal_episodes --policy served --model <hub id> --output_dir <dir>
+modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted --output_dir <dir>
+```
+
+The launcher ships one commit, `HEAD` unless `--commit` names another, as `git archive` stores it, so an uncommitted change never reaches the run. A commit that lacks a script the run executes is refused before the server starts.
+
+Under `--policy served`, a GPU Sandbox serves `--model` with vLLM behind a Modal tunnel, on an H100 unless `--gpu` names another GPU. `eval_env.py` plays the first `--rows_per_job` eval rows of each job that start from a config failure, the rows whose `fault` is none. A model that ships no chat template, such as the Base release or its SFT export, takes one with `--chat_template`, a path in the commit. The Sandbox gets no Hugging Face token, so a gated model fails to download.
+
+The server stores the Mamba state in float32, the dtype the model's config declares. It runs four sequences at once, as many as `eval_env.py` keeps episodes in flight, which leaves its per-sequence caches small beside the weights on one 80 GB GPU. `--serve_args` adds `vllm serve` flags and `--episodes_args` adds `eval_env.py` flags, each as one string after the launcher's own, so a flag given there overrides the launcher's: `--episodes_args "--max_tokens 2048 --temperature 0.2"`. The launcher stops the server when the episodes end. `--server_minutes`, 45 unless given, caps its life, start-up and episodes together: Modal stops the GPU then, even when the launcher has died.
+
+Under `--policy scripted` no model runs. `scripted_episodes.py` reads the summary, reruns the job unchanged and answers, on the first `--num_examples` rows that start from an injected fault, which a plain rerun fixes.
+
+`--backend live`, the default, runs every rerun on Spark: PySpark 4.1.4 on Java 17, the releases the replay table was recorded on, added to a CPU container of the Halo image. `--backend replay` returns the recorded runs.
+
+`acceptance.py` reads the episodes back. An episode closes the loop when it holds a tool call, a Spark run, an assistant turn after a call's result and the outcome the environment kept. A Spark run is a `rerun` call whose result is no tool error. An episode with a generation error never closes the loop and is counted apart. A closed episode is fixed when its last rerun produced the job's correct result. The report gives the totals and each episode's facts. `acceptance.py` exits 1 when no episode closed the loop, and the launcher exits with its code.
+
+The launcher writes `trajectories.jsonl`, `report.json` and `run.json` to `--output_dir`, which must lie outside the repository and hold none of the three yet. `run.json` records the commit, policy, model and backend, the episodes' image and command, the Java and PySpark releases the container reported and the rows played. Under `--policy served` it adds the server's command, image, GPU and `server_minutes`. It also times the two stages that fill `--server_minutes`: `server_startup_seconds`, from the Sandbox's creation until the server answered, and `episodes_seconds`, the episodes container's whole run, check included.
+
+Both scripts also run in the image without Modal, on the replay backend as the image ships:
+
+```bash
+python scripts/environments/sparkpilot/scripted_episodes.py --env_kwargs '{"backend": "replay"}' \
+    --save_trajectories <run>/trajectories.jsonl
+python scripts/environments/sparkpilot/acceptance.py --trajectories <run>/trajectories.jsonl
+```
 
 ## Another client
 

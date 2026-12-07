@@ -16,6 +16,7 @@ from halo.environments.episodes.messages import Trajectory, truncate_text
 from halo.environments.sandbox.results import SandboxFault, SandboxInfraError
 from halo.environments.tools.definitions import (
     TOOL_CALL_REFUSALS,
+    TOOL_ERROR_PREFIX,
     NativeTool,
     NativeToolRegistry,
     ToolBudgetExhausted,
@@ -68,7 +69,7 @@ def tool_call_outcome(name: str, outcome: str | Exception) -> tuple[str, bool, S
         logger.debug("Tool %r refused the call: %s", name, outcome)
     elif fault is None:
         logger.warning("Tool %r raised during execution", name, exc_info=outcome)
-    return f"Error: {outcome}", False, fault
+    return f"{TOOL_ERROR_PREFIX}{outcome}", False, fault
 
 
 class ToolCallAccountingMixin:
