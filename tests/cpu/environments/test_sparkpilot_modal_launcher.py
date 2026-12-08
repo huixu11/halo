@@ -200,6 +200,20 @@ class _Server:
             self.returncode = -15
 
 
+class _InlineThread:
+    """A stand-in for threading.Thread that runs its target when started, so a reader of the server's output has
+    taken all of it before the launcher goes on."""
+
+    def __init__(self, target, args, daemon):
+        self.target, self.args = target, args
+
+    def start(self):
+        self.target(*self.args)
+
+    def join(self, timeout):
+        pass
+
+
 class _World:
     """A launch against the repository ``repo``: each Modal call is recorded with the text of the run record it found
     in the output directory, and the server, its health checks and the episodes' result are stand-ins a test sets."""
@@ -406,16 +420,25 @@ def test_the_servers_start_up_time_counts_from_its_creation_and_a_response_that_
 
 
 @pytest.mark.parametrize("stopped_after", [None, 181])
-def test_a_server_not_healthy_when_its_life_ends_is_raised_naming_server_minutes(world, stopped_after):
+def test_a_server_not_healthy_when_its_life_ends_is_raised_naming_server_minutes_with_its_output(
+    world, monkeypatch, stopped_after
+):
     """Its life, here shorter than the start-up time allowed, counts from before the call that creates it, which
     takes 7 s. Modal counts it from within that call, so it stops the server no sooner than the launcher's count ends:
-    an exit then, as at 181 s, is no crash of the server's own."""
+    an exit then, as at 181 s, is no crash of the server's own. The error carries the output read by then: these
+    readers take it as they start, since the launcher does not wait for them here."""
+    monkeypatch.setattr(world.launcher, "threading", types.SimpleNamespace(Thread=_InlineThread))
+    world.server.stdout = ["downloading weights\n"]
+    world.server.stderr = ["loading safetensors checkpoint shards\n"]
     start = world.clock.now
     world.create_seconds = 7
     world.server.stop_at = None if stopped_after is None else start + stopped_after
     world.failed_health_checks = 10**6
-    with pytest.raises(RuntimeError, match="not healthy by the end of its --server_minutes 3, when Modal stops it"):
+    with pytest.raises(
+        RuntimeError, match="not healthy by the end of its --server_minutes 3, when Modal stops it"
+    ) as raised:
         world.run(*SERVED, "--server_minutes", "3")
+    assert {"downloading weights", "loading safetensors checkpoint shards"} <= set(str(raised.value).splitlines())
     assert world.server.tunnel_timeouts == [3 * 60 - 7]
     assert 0 <= world.clock.now - start - 3 * 60 < 5
     assert world.server.terminated == 1
@@ -441,7 +464,9 @@ def test_the_results_are_kept_when_the_sandbox_is_gone_after_the_episodes(world)
 
 def test_a_server_that_died_during_the_episodes_fails_the_run_after_its_results_are_kept(world):
     world.server_exit_during_episodes = 137
-    with pytest.raises(SystemExit, match="exited with 137 before the episodes ended"):
+    with pytest.raises(
+        SystemExit, match="exited with 137 before the episodes ended, so no request after that was answered"
+    ):
         world.run(*SERVED)
     record = world.record()
     assert (record["finished"], record["server_exit_code"]) == (True, 137)

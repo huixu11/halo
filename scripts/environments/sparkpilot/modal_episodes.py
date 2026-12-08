@@ -545,9 +545,8 @@ def main(*arguments: str) -> None:
     failures = []
     if played.get("server_exit_code") is not None:
         failures.append(
-            f"the vLLM server exited with {played['server_exit_code']} before the episodes ended, so each episode "
-            f"after that is a generation error; its output above shows why, and one Modal stopped at "
-            f"--server_minutes needs more"
+            f"the vLLM server exited with {played['server_exit_code']} before the episodes ended, so no request after "
+            f"that was answered; its output above shows why, and one Modal stopped at --server_minutes needs more"
         )
     if report is None:
         failures.append(f"the acceptance check wrote no report: {result['acceptance_error']}")

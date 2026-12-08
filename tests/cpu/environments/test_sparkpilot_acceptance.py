@@ -323,7 +323,7 @@ def test_an_episode_the_environment_graded_invalid_does_not_close_the_loop_and_i
     # Marked invalid with no reason recorded: still counted invalid, with a reason of the check's own.
     del closed["info"][EPISODE_INVALID_REASON_KEY]
     facts = episode_facts(closed)
-    assert facts["judged"]["invalid"] and not facts["closes_loop"]
+    assert facts["judged"]["invalid"] == "no reason recorded" and not facts["closes_loop"]
 
 
 def test_an_episode_recorded_without_its_trajectory_never_closes_the_loop_and_is_counted_apart(closed, tmp_path):
