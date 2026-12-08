@@ -51,6 +51,8 @@ TRAIN_IMAGES = {
     "hopper": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
     "blackwell": "public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
 }
+# The training GPUs by their architecture.
+TRAIN_GPU_ARCH = {"H100": "hopper", "H200": "hopper", "B200": "blackwell"}
 PACKAGE = "scripts.environments.sparkpilot"
 RUNS_VOLUME = "sparkpilot-runs"
 HF_CACHE_VOLUME = "sparkpilot-hf-cache"
@@ -152,19 +154,20 @@ _TRAIN_FUNCTION = {
 }
 
 
-@app.function(image=train_images["hopper"], gpu=f"H200:{TRAIN_GPUS}", **_TRAIN_FUNCTION)
-def train_h200(snapshot: bytes, stage: str, data: str, run: str, model: str | None) -> int:
-    """``_train`` on eight H200s."""
+# Declared without a GPU, which each call names (with_options), so a run claims only the GPU it uses.
+@app.function(image=train_images["hopper"], **_TRAIN_FUNCTION)
+def train_hopper(snapshot: bytes, stage: str, data: str, run: str, model: str | None) -> int:
+    """``_train`` on Hopper GPUs."""
     return _train(snapshot, stage, data, run, model)
 
 
-@app.function(image=train_images["blackwell"], gpu=f"B200:{TRAIN_GPUS}", **_TRAIN_FUNCTION)
-def train_b200(snapshot: bytes, stage: str, data: str, run: str, model: str | None) -> int:
-    """``_train`` on eight B200s."""
+@app.function(image=train_images["blackwell"], **_TRAIN_FUNCTION)
+def train_blackwell(snapshot: bytes, stage: str, data: str, run: str, model: str | None) -> int:
+    """``_train`` on Blackwell GPUs."""
     return _train(snapshot, stage, data, run, model)
 
 
-TRAIN_FUNCTIONS = {"H200": train_h200, "B200": train_b200}
+TRAIN_FUNCTIONS = {"hopper": train_hopper, "blackwell": train_blackwell}
 
 
 def _keep_tail(stream: Iterable[str], tail: collections.deque[str], api_key: str) -> None:
@@ -262,7 +265,7 @@ def _build_parser() -> argparse.ArgumentParser:
     trained.add_argument(
         "--init", help="grpo: the SFT checkpoint to start from, e.g. /runs/<sft run>/output/checkpoint-N."
     )
-    trained.add_argument("--train_gpu", choices=sorted(TRAIN_FUNCTIONS), default="H200")
+    trained.add_argument("--train_gpu", choices=sorted(TRAIN_GPU_ARCH), default="H200")
     return parser
 
 
@@ -297,8 +300,9 @@ def main(*arguments: str) -> None:
     if served:
         code = _serve_and_run(options, snapshot, template)
     else:
-        code = TRAIN_FUNCTIONS[options.train_gpu].remote(
-            snapshot, options.stage, options.data, options.run, options.init
+        train = TRAIN_FUNCTIONS[TRAIN_GPU_ARCH[options.train_gpu]].with_options(
+            gpu=f"{options.train_gpu}:{TRAIN_GPUS}"
         )
+        code = train.remote(snapshot, options.stage, options.data, options.run, options.init)
     if code != 0:
         raise SystemExit(code)
