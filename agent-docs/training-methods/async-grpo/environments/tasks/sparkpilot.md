@@ -46,6 +46,24 @@ The Base release ships no chat template and has not learned tool calls, so it tr
 
 Step 3 samples from the model it trains, so its groups compare that model's own turns. The rows of step 1 come from another model, so they are not used for GRPO.
 
+### On Modal
+
+`scripts/environments/sparkpilot/modal_training.py` runs each stage on Modal from one commit, `HEAD` unless `--commit` names another, and keeps every file under `/<run>/` on the Modal Volume `sparkpilot-runs`. Run it from the repository root with a logged-in Modal client and a Modal Secret `huggingface-secret` holding `HF_TOKEN`:
+
+```bash
+M=scripts.environments.sparkpilot.modal_training
+modal run -m $M collect --run collect-instruct --sft --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 \
+    --client_args "--limit 50"
+modal run -m $M sft --run sft-1 --data collect-instruct
+modal run -m $M evaluate --run eval-sft-1 --model /runs/sft-1/output/checkpoint-<step> \
+    --chat_template jinja-templates/nemotron/nemotron-3.5-lightning.jinja
+modal run -m $M collect --run collect-sft-1 --model /runs/sft-1/output/checkpoint-<step> \
+    --chat_template jinja-templates/nemotron/nemotron-3.5-lightning.jinja
+modal run -m $M grpo --run grpo-1 --data collect-sft-1 --init /runs/sft-1/output/checkpoint-<step>
+```
+
+`collect` and `evaluate` serve `--model` with vLLM on one GPU Sandbox (`--gpu`, H200 by default) with the parser flags above and `--max-num-seqs 64`, then run the collector or the evaluation on the replay backend in a CPU container, which publishes its files to the volume every five minutes; `--client_args` passes the script's own flags. Running the same command again resumes into the same files, and the scripts' settings record refuses one that changed a setting. `sft` and `grpo` fill the recipe's dataset placeholder with the collection run's `sft.jsonl` or `rows.jsonl`, write the filled recipe to `/<run>/recipe.yaml`, and run it with `torchrun` on eight H200s (`--train_gpu B200` for eight B200s), saving under `/<run>/output/` with `--report_to=none`; `grpo` starts from `--init`. The Halo images hold Halo 1.3.0, so every stage unpacks the commit over the image's copy first. `modal volume ls sparkpilot-runs /<run>` lists a run's files.
+
 ## Evaluation
 
 `sparkpilot_service/evaluate.py` runs whole episodes of a served policy on a dataset split (the eval split by default) and grades them as training does:
