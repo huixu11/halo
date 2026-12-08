@@ -15,6 +15,7 @@ from scripts.environments.sparkpilot.training_run import (
     RUNS_MOUNT,
     build_collect_command,
     build_evaluate_command,
+    build_open_swe_command,
     build_train_command,
     fill_recipe_dataset,
     run_dir,
@@ -54,6 +55,22 @@ def test_grpo_starts_from_the_given_checkpoint_and_sft_from_the_recipe():
     sft = build_train_command("sft", PurePosixPath("/runs/sft-1/recipe.yaml"), output, model=None, nproc=8)
     assert sft[2] == "scripts/training/sft.py"
     assert not any(arg.startswith("--model_name_or_path") for arg in sft)
+
+
+def test_overrides_come_last_and_an_sft_can_start_from_another_sft():
+    output = RUNS_MOUNT / "spark-sft" / "output"
+    general = "/runs/general-sft/output/checkpoint-50"
+    command = build_train_command(
+        "sft", PurePosixPath("/r.yaml"), output, model=general, nproc=8, extra_args=["--max_length=16384"]
+    )
+    assert command[-2:] == [f"--model_name_or_path={general}", "--max_length=16384"]
+
+
+def test_open_swe_writes_the_rows_the_sft_stage_reads():
+    command = build_open_swe_command(RUNS_MOUNT / "open-swe", ["--max_trajectories", "10"])
+    assert command[:2] == ["python", "scripts/environments/sparkpilot/open_swe_traces.py"]
+    assert command[command.index("--out") + 1] == "/runs/open-swe/sft.jsonl"
+    assert (REPO_ROOT / command[1]).is_file() and command[-2:] == ["--max_trajectories", "10"]
 
 
 @pytest.mark.parametrize("name", ["", "../escape", "a/b", "-flag", ".hidden"])

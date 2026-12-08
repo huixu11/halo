@@ -15,6 +15,7 @@ SFT_RECIPE = "examples/sft/nemotron_h/nemotron-3.5-lightning-base-sparkpilot-ep8
 GRPO_RECIPE = "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-base-sparkpilot-ep8.yaml"
 TRAINING_SCRIPTS = {"sft": "scripts/training/sft.py", "grpo": "scripts/training/grpo/offline.py"}
 RECIPES = {"sft": SFT_RECIPE, "grpo": GRPO_RECIPE}
+OPEN_SWE_SCRIPT = "scripts/environments/sparkpilot/open_swe_traces.py"
 # The file of a collection run each training stage trains on.
 STAGE_DATA = {"sft": "sft.jsonl", "grpo": "rows.jsonl"}
 # A recipe's dataset entry the run fills: the one `- path/to/<file>.jsonl` line under `dataset:`.
@@ -71,6 +72,12 @@ def build_evaluate_command(
     ]
 
 
+def build_open_swe_command(run: PurePosixPath, extra_args: Sequence[str] = ()) -> list[str]:
+    """The Open-SWE-Traces conversion, writing the general agent SFT rows to ``sft.jsonl`` under ``run``, with
+    ``extra_args`` last."""
+    return ["python", OPEN_SWE_SCRIPT, "--out", str(run / STAGE_DATA["sft"]), *extra_args]
+
+
 def fill_recipe_dataset(recipe: str, dataset: PurePosixPath) -> str:
     """``recipe`` with its one ``- path/to/<file>.jsonl`` dataset entry replaced by ``dataset``. Raises ValueError when
     the recipe holds no such entry or more than one."""
@@ -84,11 +91,17 @@ def fill_recipe_dataset(recipe: str, dataset: PurePosixPath) -> str:
 
 
 def build_train_command(
-    stage: str, recipe: PurePosixPath, output_dir: PurePosixPath, *, model: str | None, nproc: int
+    stage: str,
+    recipe: PurePosixPath,
+    output_dir: PurePosixPath,
+    *,
+    model: str | None,
+    nproc: int,
+    extra_args: Sequence[str] = (),
 ) -> list[str]:
     """``torchrun`` of ``stage``'s training script on ``recipe`` across ``nproc`` GPUs, saving under ``output_dir``,
-    starting from ``model`` when given (the GRPO recipe's ``model_name_or_path`` is a placeholder), and logging to no
-    service."""
+    starting from ``model`` when given (the GRPO recipe's ``model_name_or_path`` is a placeholder; an SFT on another
+    SFT's checkpoint), logging to no service, with ``extra_args`` (``--key=value`` overrides) last."""
     command = [
         "torchrun",
         f"--nproc_per_node={nproc}",
@@ -99,4 +112,4 @@ def build_train_command(
     ]
     if model is not None:
         command.append(f"--model_name_or_path={model}")
-    return command
+    return [*command, *extra_args]

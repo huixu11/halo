@@ -39,6 +39,7 @@ from scripts.environments.sparkpilot.training_run import (
     STAGE_DATA,
     build_collect_command,
     build_evaluate_command,
+    build_open_swe_command,
     build_train_command,
     fill_recipe_dataset,
     run_dir,
@@ -74,6 +75,7 @@ CLIENT_OVERHEAD_S = 120
 # How often a long client run publishes what it wrote to the runs volume.
 COMMIT_INTERVAL_S = 300
 TRAIN_GPUS = 8
+OPEN_SWE_TIMEOUT_S = 2 * 3600
 TRAIN_TIMEOUT_S = MAX_MINUTES * 60
 LOG_TAIL_LINES = 80
 
@@ -131,7 +133,7 @@ def run_client(snapshot: bytes, command: list[str], api_key: str, timeout_s: flo
         runs.commit()
 
 
-def _train(snapshot: bytes, stage: str, data: str, run: str, model: str | None) -> int:
+def _train(snapshot: bytes, stage: str, data: str, run: str, model: str | None, extra_args: list[str]) -> int:
     """Trains ``stage``'s recipe on the collection run ``data`` into ``/<run>/`` from the commit in ``snapshot``."""
     unpack_snapshot(snapshot, WORKSPACE)
     runs.reload()
@@ -139,7 +141,9 @@ def _train(snapshot: bytes, stage: str, data: str, run: str, model: str | None) 
     recipe_path = run_dir(run) / "recipe.yaml"
     Path(recipe_path).parent.mkdir(parents=True, exist_ok=True)
     Path(recipe_path).write_text(recipe)
-    command = build_train_command(stage, recipe_path, run_dir(run) / "output", model=model, nproc=TRAIN_GPUS)
+    command = build_train_command(
+        stage, recipe_path, run_dir(run) / "output", model=model, nproc=TRAIN_GPUS, extra_args=extra_args
+    )
     print(shlex.join(command), flush=True)
     try:
         return subprocess.run(command, cwd=WORKSPACE, env=build_workspace_env(WORKSPACE) | _TRAIN_ENV).returncode
@@ -156,15 +160,15 @@ _TRAIN_FUNCTION = {
 
 # Declared without a GPU, which each call names (with_options), so a run claims only the GPU it uses.
 @app.function(image=train_images["hopper"], **_TRAIN_FUNCTION)
-def train_hopper(snapshot: bytes, stage: str, data: str, run: str, model: str | None) -> int:
+def train_hopper(snapshot: bytes, stage: str, data: str, run: str, model: str | None, extra_args: list[str]) -> int:
     """``_train`` on Hopper GPUs."""
-    return _train(snapshot, stage, data, run, model)
+    return _train(snapshot, stage, data, run, model, extra_args)
 
 
 @app.function(image=train_images["blackwell"], **_TRAIN_FUNCTION)
-def train_blackwell(snapshot: bytes, stage: str, data: str, run: str, model: str | None) -> int:
+def train_blackwell(snapshot: bytes, stage: str, data: str, run: str, model: str | None, extra_args: list[str]) -> int:
     """``_train`` on Blackwell GPUs."""
-    return _train(snapshot, stage, data, run, model)
+    return _train(snapshot, stage, data, run, model, extra_args)
 
 
 TRAIN_FUNCTIONS = {"hopper": train_hopper, "blackwell": train_blackwell}
@@ -245,7 +249,7 @@ def _serve_and_run(options: argparse.Namespace, snapshot: bytes, template: bytes
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=("collect", "evaluate", "sft", "grpo"))
+    parser.add_argument("stage", choices=("collect", "evaluate", "open-swe", "sft", "grpo"))
     parser.add_argument("--run", required=True, help=f"The run's directory on the {RUNS_VOLUME} volume.")
     parser.add_argument("--commit", default="HEAD", help="Commit whose code runs the stage (default: %(default)s).")
     served = parser.add_argument_group("collect and evaluate")
@@ -259,11 +263,20 @@ def _build_parser() -> argparse.ArgumentParser:
     served.add_argument("--max_num_seqs", type=int, default=DEFAULT_MAX_NUM_SEQS)
     served.add_argument("--server_minutes", type=int, default=DEFAULT_SERVER_MINUTES, help=f"At most {MAX_MINUTES}.")
     served.add_argument("--serve_args", help="More vllm serve flags as one string.")
-    served.add_argument("--client_args", help="More offline.py or evaluate.py flags as one string, e.g. '--limit 50'.")
+    served.add_argument(
+        "--client_args",
+        help="More offline.py, evaluate.py or (open-swe) open_swe_traces.py flags as one string, e.g. '--limit 50'.",
+    )
     trained = parser.add_argument_group("sft and grpo")
     trained.add_argument("--data", help="The collection run whose sft.jsonl (sft) or rows.jsonl (grpo) trains.")
     trained.add_argument(
-        "--init", help="grpo: the SFT checkpoint to start from, e.g. /runs/<sft run>/output/checkpoint-N."
+        "--init",
+        help="The checkpoint to start from, e.g. /runs/<sft run>/output/checkpoint-N: required by grpo; sft starts "
+        "from the recipe's Base release without it.",
+    )
+    trained.add_argument(
+        "--train_args",
+        help="Scalar overrides of the recipe as one string, written --train_args='--max_length=16384 ...'.",
     )
     trained.add_argument("--train_gpu", choices=sorted(TRAIN_GPU_ARCH), default="H200")
     return parser
@@ -281,12 +294,10 @@ def main(*arguments: str) -> None:
             raise ValueError(f"{options.stage} needs --model")
         if served and not 1 <= options.server_minutes <= MAX_MINUTES:
             raise ValueError(f"--server_minutes runs from 1 to {MAX_MINUTES}")
-        if not served and options.data is None:
+        if options.stage in ("sft", "grpo") and options.data is None:
             raise ValueError(f"{options.stage} needs --data, the collection run it trains on")
         if options.stage == "grpo" and options.init is None:
             raise ValueError("grpo needs --init, the SFT checkpoint it starts from")
-        if options.stage == "sft" and options.init is not None:
-            raise ValueError("sft starts from the recipe's Base release; --init is a grpo flag")
         if options.stage != "collect" and options.sft:
             raise ValueError("--sft is a collect flag")
         commit = resolve_commit(options.commit)
@@ -299,10 +310,14 @@ def main(*arguments: str) -> None:
     print(f"commit {commit}: {options.stage} into {RUNS_VOLUME}:/{options.run}/", flush=True)
     if served:
         code = _serve_and_run(options, snapshot, template)
+    elif options.stage == "open-swe":
+        command = build_open_swe_command(run_dir(options.run), shlex.split(options.client_args or ""))
+        code = run_client.remote(snapshot, command, "", OPEN_SWE_TIMEOUT_S)
     else:
         train = TRAIN_FUNCTIONS[TRAIN_GPU_ARCH[options.train_gpu]].with_options(
             gpu=f"{options.train_gpu}:{TRAIN_GPUS}"
         )
-        code = train.remote(snapshot, options.stage, options.data, options.run, options.init)
+        train_args = shlex.split(options.train_args or "")
+        code = train.remote(snapshot, options.stage, options.data, options.run, options.init, train_args)
     if code != 0:
         raise SystemExit(code)

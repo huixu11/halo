@@ -52,9 +52,11 @@ Step 3 samples from the model it trains, so its groups compare that model's own 
 
 ```bash
 M=scripts.environments.sparkpilot.modal_training
+modal run -m $M open-swe --run open-swe --client_args "--max_trajectories 1000"
+modal run -m $M sft --run general-sft --data open-swe --train_args=--max_length=16384
 modal run -m $M collect --run collect-instruct --sft --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 \
     --client_args "--limit 50"
-modal run -m $M sft --run sft-1 --data collect-instruct
+modal run -m $M sft --run sft-1 --data collect-instruct --init /runs/general-sft/output/checkpoint-<step>
 modal run -m $M evaluate --run eval-sft-1 --model /runs/sft-1/output/checkpoint-<step> \
     --chat_template jinja-templates/nemotron/nemotron-3.5-lightning.jinja
 modal run -m $M collect --run collect-sft-1 --model /runs/sft-1/output/checkpoint-<step> \
@@ -62,7 +64,11 @@ modal run -m $M collect --run collect-sft-1 --model /runs/sft-1/output/checkpoin
 modal run -m $M grpo --run grpo-1 --data collect-sft-1 --init /runs/sft-1/output/checkpoint-<step>
 ```
 
-`collect` and `evaluate` serve `--model` with vLLM on one GPU Sandbox (`--gpu`, H200 by default) with the parser flags above and `--max-num-seqs 64`, then run the collector or the evaluation on the replay backend in a CPU container, which publishes its files to the volume every five minutes; `--client_args` passes the script's own flags. Running the same command again resumes into the same files, and the scripts' settings record refuses one that changed a setting. `sft` and `grpo` fill the recipe's dataset placeholder with the collection run's `sft.jsonl` or `rows.jsonl`, write the filled recipe to `/<run>/recipe.yaml`, and run it with `torchrun` on eight H200s (`--train_gpu B200` for eight B200s), saving under `/<run>/output/` with `--report_to=none`; `grpo` starts from `--init`. The Halo images hold Halo 1.3.0, so every stage unpacks the commit over the image's copy first. `modal volume ls sparkpilot-runs /<run>` lists a run's files.
+`collect` and `evaluate` serve `--model` with vLLM on one GPU Sandbox (`--gpu`, H200 by default) with the parser flags above and `--max-num-seqs 64`, then run the collector or the evaluation on the replay backend in a CPU container, which publishes its files to the volume every five minutes; `--client_args` passes the script's own flags. Running the same command again resumes into the same files, and the scripts' settings record refuses one that changed a setting. `open-swe` writes general agent SFT rows from Open-SWE-Traces to `/<run>/sft.jsonl` (below). `sft` and `grpo` fill the recipe's dataset placeholder with the data run's `sft.jsonl` or `rows.jsonl`, write the filled recipe to `/<run>/recipe.yaml`, and run it with `torchrun` on eight H200s (`--train_gpu` H100 or B200 for eight of those; each call names its GPU, so Modal checks access only to the one a run uses), saving under `/<run>/output/` with `--report_to=none` and the scalar overrides `--train_args='--key=value ...'` adds. `grpo` starts from `--init`, and so does an `sft` on another SFT's checkpoint; without it `sft` starts from the recipe's Base release. The Halo images hold Halo 1.3.0, so every stage unpacks the commit over the image's copy first. `modal volume ls sparkpilot-runs /<run>` lists a run's files.
+
+### General agent rows from Open-SWE-Traces
+
+`scripts/environments/sparkpilot/open_swe_traces.py` turns resolved trajectories of [nvidia/Open-SWE-Traces](https://huggingface.co/datasets/nvidia/Open-SWE-Traces) (CC BY 4.0) into SFT rows for a general agent stage before the SparkPilot one, from one harness and generating model (`--harness openhands --generator qwen38_flash_next` by default). Its trajectories run far past a training row, a median of about 120 messages, so each row is one sampled assistant turn (`--turns_per_trajectory`, 2 by default): the system and task messages, then as many of the turns before it as fit `--max_chars` of JSON (48,000 by default), starting at an assistant turn, then the turn with its reasoning. History turns lose their reasoning, as the engine's history does, and each tool result keeps its first `--max_tool_chars` characters (4,000). On a shard of the OpenHands Qwen3.8-27B traces, rows at the default budget rendered to 4.9k–15.6k tokens under the Nemotron template, so train them with `--max_length=16384` and `train_on_last_assistant_only: true`, which the SFT recipe sets. `<out>.meta.json` records the dataset revision and the counts.
 
 ## Evaluation
 
