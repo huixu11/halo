@@ -26,6 +26,10 @@ TURN_MAX_TOKENS = 4096
 EPISODE_WORKERS = 4
 EPISODES_SCRIPT = "scripts/environments/inference/eval_env.py"
 SCRIPTED_SCRIPT = "scripts/environments/sparkpilot/scripted_episodes.py"
+# The scripted command's policies: rerun reruns the job unchanged, rules repairs its config by fixed rules.
+SCRIPTED_POLICIES = ("rerun", "rules")
+# The rows the scripted command plays from: those that start from an injected fault, or any row.
+SCRIPTED_STARTS = ("fault", "any")
 ACCEPTANCE_SCRIPT = "scripts/environments/sparkpilot/acceptance.py"
 # The flags the served policy's episodes command passes that a run may set again to tune its episodes.
 TUNABLE_EPISODE_FLAGS = ("--max_tokens", "--max_workers")
@@ -136,14 +140,20 @@ def reject_rewiring_episode_flags(extra_args: Sequence[str]) -> None:
 
 
 def build_scripted_command(
-    trajectories: PurePosixPath, *, env_kwargs: Mapping[str, Any], num_examples: int | None = None
+    trajectories: PurePosixPath,
+    *,
+    env_kwargs: Mapping[str, Any],
+    policy: str | None = None,
+    start: str | None = None,
+    num_examples: int | None = None,
 ) -> list[str]:
-    """The scripted policy's episodes on the first ``num_examples`` eval rows that start from an injected fault,
-    recorded in ``trajectories``, run from the repository root. An omitted ``num_examples`` keeps the command's
-    default."""
+    """The scripted ``policy``'s episodes on the first ``num_examples`` eval rows that ``start`` admits, recorded in
+    ``trajectories``, run from the repository root. An omitted ``policy``, ``start`` or ``num_examples`` keeps the
+    command's default."""
     command = ["python", SCRIPTED_SCRIPT, "--env_kwargs", json.dumps(dict(env_kwargs))]
-    if num_examples is not None:
-        command += ["--num_examples", str(num_examples)]
+    for flag, value in (("--policy", policy), ("--start", start), ("--num_examples", num_examples)):
+        if value is not None:
+            command += [flag, str(value)]
     return [*command, "--save_trajectories", str(trajectories)]
 
 

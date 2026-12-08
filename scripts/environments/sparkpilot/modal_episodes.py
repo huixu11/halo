@@ -8,8 +8,8 @@ from the repository root:
         [--chat_template <path in the commit>] [--hf_secret <modal secret>] [--rows_per_job <n>] \\
         [--server_minutes <n>] [--serve_args "<vllm serve flags>"] [--episodes_args "<eval_env.py flags>"] \\
         [--backend live|replay] --output_dir <dir>
-    modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--num_examples <n>] \\
-        [--backend live|replay] --output_dir <dir>
+    modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--scripted_policy rerun|rules] \\
+        [--start fault|any] [--num_examples <n>] [--backend live|replay] --output_dir <dir>
 
 claims run.json in the output directory once the episodes command parses, before the server starts or an episode
 runs, writes trajectories.jsonl, report.json and the finished run.json there, and exits non-zero when the check wrote
@@ -44,7 +44,9 @@ from scripts.environments.sparkpilot.episode_run import (
     EPISODES_SCRIPT,
     EVAL_ROWS,
     PYSPARK_VERSION,
+    SCRIPTED_POLICIES,
     SCRIPTED_SCRIPT,
+    SCRIPTED_STARTS,
     TURN_MAX_TOKENS,
     build_acceptance_command,
     build_episodes_command,
@@ -399,9 +401,21 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
         ],
         "scripted": [
             scripted.add_argument(
+                "--scripted_policy",
+                choices=SCRIPTED_POLICIES,
+                help="The scripted command's --policy: rerun reruns the job unchanged, rules repairs its config by "
+                "fixed rules (default: the scripted command's own).",
+            ),
+            scripted.add_argument(
+                "--start",
+                choices=SCRIPTED_STARTS,
+                help="The scripted command's --start: fault plays the eval rows that start from an injected fault, any "
+                "every eval row (default: the scripted command's own).",
+            ),
+            scripted.add_argument(
                 "--num_examples",
                 type=int,
-                help="Eval rows played, the first that start from an injected fault (default: the scripted "
+                help="Eval rows played, the first that --start admits; 0 plays every one (default: the scripted "
                 "command's own).",
             ),
         ],
@@ -471,7 +485,11 @@ def main(*arguments: str) -> None:
         play = functools.partial(_play_served, options, snapshot, rows, template, serve_args, build_command)
     else:
         command = build_scripted_command(
-            RUN_DIR / TRAJECTORIES_FILE, env_kwargs=env_kwargs, num_examples=options.num_examples
+            RUN_DIR / TRAJECTORIES_FILE,
+            env_kwargs=env_kwargs,
+            policy=options.scripted_policy,
+            start=options.start,
+            num_examples=options.num_examples,
         )
         play = functools.partial(_play_scripted, snapshot, command)
     record = {

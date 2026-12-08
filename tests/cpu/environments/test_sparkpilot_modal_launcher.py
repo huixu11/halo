@@ -433,13 +433,24 @@ def test_an_episodes_command_its_scripts_parser_refuses_claims_nothing_so_the_fi
     assert world.record()["finished"] is True
 
 
-def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_command_with_no_server(world):
-    world.run("--policy", "scripted", "--num_examples", "2", "--backend", "replay")
+@pytest.mark.parametrize(
+    ("flags", "given"),
+    [
+        ((), {}),
+        (("--num_examples", "2"), {"num_examples": 2}),
+        (
+            ("--scripted_policy", "rules", "--start", "any", "--num_examples", "0"),
+            {"policy": "rules", "start": "any", "num_examples": 0},
+        ),
+    ],
+)
+def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_command_with_no_server(world, flags, given):
+    world.run("--policy", "scripted", *flags, "--backend", "replay")
     ((name, claimed, _),) = world.calls
     assert (name, json.loads(claimed)["policy"], json.loads(claimed)["finished"]) == ("episodes", "scripted", False)
     command, rows, api_key, timeout_s = world.call("episodes")
     trajectories = world.launcher.RUN_DIR / world.launcher.TRAJECTORIES_FILE
-    assert command == build_scripted_command(trajectories, env_kwargs={"backend": "replay"}, num_examples=2)
+    assert command == build_scripted_command(trajectories, env_kwargs={"backend": "replay"}, **given)
     assert (rows, api_key, timeout_s) == (None, None, world.launcher.SCRIPTED_TIMEOUT_S)
     record = world.record()
     assert (record["finished"], record["server_image"]) == (True, None)
@@ -469,6 +480,10 @@ def _hold_a_run(world):
     ("arguments", "prepare", "refusal"),
     [
         ((*SERVED, "--num_examples", "2"), None, "--num_examples: not a flag of --policy served"),
+        ((*SERVED, "--scripted_policy", "rules"), None, "--scripted_policy: not a flag of --policy served"),
+        ((*SERVED, "--start", "any"), None, "--start: not a flag of --policy served"),
+        (("--policy", "scripted", "--scripted_policy", "model"), None, "--scripted_policy: invalid choice: 'model'"),
+        (("--policy", "scripted", "--start", "config"), None, "--start: invalid choice: 'config'"),
         (("--policy", "scripted", "--model", "m"), None, "--model: not a flag of --policy scripted"),
         (("--policy", "served"), None, "--policy served needs --model"),
         ((*SERVED, "--max_model_len", "4096"), None, "--max_model_len 4096: a turn may generate 4096 tokens"),

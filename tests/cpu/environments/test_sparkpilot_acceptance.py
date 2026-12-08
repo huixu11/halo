@@ -40,8 +40,9 @@ from scripts.environments.sparkpilot.episode_run import build_episodes_command
 from scripts.environments.sparkpilot.scripted_episodes import (
     SCRIPTED_TURNS,
     build_examples,
+    resolve_rerun_turn,
     scripted_completion,
-    select_fault_rows,
+    select_scripted_rows,
 )
 from tests.common.fake_chat_client import chat_reply, scripted_chat
 
@@ -131,7 +132,7 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
     (episode,) = report["episodes"]
     _, (record,) = read_trajectories_jsonl(str(scripted_file))
     components = record["info"][REWARD_COMPONENTS_KEY]
-    assert episode["id"] == select_fault_rows(_eval_rows(), 1)[0]["spark_job_id"]
+    assert episode["id"] == select_scripted_rows(_eval_rows(), "fault", 1)[0]["spark_job_id"]
     assert episode["recorded"] and episode["generation_error"] is None
     assert episode["tool_calls"] == {"count": 2, "names": ["get_summary", "rerun"]}
     assert episode["spark_runs"] == {"count": 1, "answered": True, "outcome_reruns": 1}
@@ -163,7 +164,7 @@ def test_the_scripted_record_is_the_one_the_eval_writes_for_a_served_model_makin
         )
         for text, calls in SCRIPTED_TURNS
     ]
-    examples = build_examples(select_fault_rows(_eval_rows(), 1))
+    examples = build_examples(select_scripted_rows(_eval_rows(), "fault", 1))
     (served,) = _recorded(tmp_path / "served.jsonl", _collect(examples, replies))
     _, (scripted,) = read_trajectories_jsonl(str(scripted_file))
     assert set(scripted) == set(served)
@@ -175,7 +176,7 @@ def test_the_scripted_record_is_the_one_the_eval_writes_for_a_served_model_makin
 
 
 def test_the_scripted_examples_are_the_ones_the_served_episodes_command_builds_from_the_same_rows(monkeypatch):
-    rows = select_fault_rows(_eval_rows(), 2)
+    rows = select_scripted_rows(_eval_rows(), "fault", 2)
     command = build_episodes_command(
         PurePosixPath("rows.jsonl"), "policy", "https://server", PurePosixPath("t.jsonl"), env_kwargs=REPLAY
     )
@@ -184,14 +185,16 @@ def test_the_scripted_examples_are_the_ones_the_served_episodes_command_builds_f
     assert build_examples(rows) == generic_env_eval.build_column_examples(eval_env.parse_args())
 
 
-def test_the_scripted_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script():
+def test_the_rerun_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script():
     done = [{"role": "user", "content": "task"}]
     for turn, (text, calls) in enumerate(SCRIPTED_TURNS):
-        message = asyncio.run(scripted_completion(messages=done)).model_dump()["choices"][0]["message"]
-        assert (message["content"], message["tool_calls"] or []) == (text, calls), turn
+        completion = asyncio.run(scripted_completion(resolve_rerun_turn, messages=done)).model_dump()
+        (choice,) = completion["choices"]
+        assert (choice["message"]["content"], choice["message"]["tool_calls"] or []) == (text, calls), turn
+        assert choice["finish_reason"] == ("tool_calls" if calls else "stop"), turn
         done += [{"role": "assistant", "content": text}, {"role": "tool", "content": "result"}]
     with pytest.raises(IndexError, match=f"plays {len(SCRIPTED_TURNS)} turns"):
-        asyncio.run(scripted_completion(messages=done))
+        asyncio.run(scripted_completion(resolve_rerun_turn, messages=done))
 
 
 def test_a_scripted_success_is_the_evals_reward_threshold_not_the_fix(scripted_file):
@@ -209,6 +212,7 @@ def test_the_scripted_meta_line_holds_what_the_evals_does_but_the_model(scripted
     assert set(meta) == {
         "type",
         "policy",
+        "scripted_policy",
         "env_type",
         "dataset",
         "max_turns",
@@ -218,8 +222,9 @@ def test_the_scripted_meta_line_holds_what_the_evals_does_but_the_model(scripted
         "tools",
         "env_kwargs",
     }
-    assert (meta["policy"], meta["env_type"], meta["num_samples"], meta["env_kwargs"]) == (
+    assert (meta["policy"], meta["scripted_policy"], meta["env_type"], meta["num_samples"], meta["env_kwargs"]) == (
         "scripted",
+        "rerun",
         "sparkpilot",
         1,
         REPLAY,
@@ -432,13 +437,32 @@ def test_a_file_without_the_meta_line_is_refused(closed, tmp_path, monkeypatch):
         acceptance.main(["--trajectories", str(path)])
 
 
-def test_the_scripted_rows_are_the_first_fault_starts_and_too_many_is_refused():
+def test_the_scripted_rows_are_the_first_the_start_admits_in_file_order_and_0_takes_every_one():
     rows = _eval_rows()
-    starts = [row for row in rows if row["fault"] != "none"]
-    assert select_fault_rows(rows, 2) == starts[:2]
-    for count in (0, len(starts) + 1):
-        with pytest.raises(ValueError, match=f"--num_examples {count}"):
-            select_fault_rows(rows, count)
+    faults = [row for row in rows if row["fault"] != "none"]
+    assert 0 < len(faults) < len(rows)
+    assert select_scripted_rows(rows, "fault", 2) == faults[:2]
+    assert select_scripted_rows(rows, "fault", 0) == faults
+    assert select_scripted_rows(rows, "any", 3) == rows[:3]
+    assert select_scripted_rows(rows, "any", 0) == rows
+
+
+@pytest.mark.parametrize("start", ["fault", "any"])
+def test_a_negative_count_or_one_past_the_rows_the_start_admits_is_refused(start):
+    rows = _eval_rows()
+    with pytest.raises(ValueError, match="--num_examples -1: pass how many rows to play"):
+        select_scripted_rows(rows, start, -1)
+    admitted = len(select_scripted_rows(rows, start, 0))
+    refusal = f"--num_examples {admitted + 1}: the rows hold {admitted} that --start {start} admits"
+    with pytest.raises(ValueError, match=refusal):
+        select_scripted_rows(rows, start, admitted + 1)
+
+
+def test_rows_none_of_which_the_start_admits_are_refused_whatever_the_count():
+    configs = [row for row in _eval_rows() if row["fault"] == "none"]
+    for count in (0, 1):
+        with pytest.raises(ValueError, match="the rows hold 0 that --start fault admits"):
+            select_scripted_rows(configs, "fault", count)
 
 
 if __name__ == "__main__":

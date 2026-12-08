@@ -21,7 +21,9 @@ from scripts.environments.sparkpilot.episode_run import (
     EPISODES_SCRIPT,
     EVAL_ROWS,
     PYSPARK_VERSION,
+    SCRIPTED_POLICIES,
     SCRIPTED_SCRIPT,
+    SCRIPTED_STARTS,
     TUNABLE_EPISODE_FLAGS,
     TURN_MAX_TOKENS,
     build_acceptance_command,
@@ -148,16 +150,31 @@ def test_an_abbreviation_eval_envs_parser_expands_to_a_wired_flag_is_refused(mon
             reject_rewiring_episode_flags([abbreviation, "x"])
 
 
-@pytest.mark.parametrize("num_examples", [None, 3])
-def test_the_scripted_command_parses_under_its_parser_and_keeps_its_default_when_omitted(monkeypatch, num_examples):
-    command = build_scripted_command(TRAJECTORIES, env_kwargs={"backend": "replay"}, num_examples=num_examples)
+@pytest.mark.parametrize(
+    "given",
+    [
+        {},
+        {"policy": "rules"},
+        {"start": "any"},
+        {"num_examples": 3},
+        {"policy": "rules", "start": "any", "num_examples": 0},
+    ],
+)
+def test_the_scripted_command_parses_under_its_parser_and_keeps_its_defaults_where_omitted(given):
+    command = build_scripted_command(TRAJECTORIES, env_kwargs={"backend": "replay"}, **given)
     assert command[:2] == ["python", SCRIPTED_SCRIPT]
-    assert ("--num_examples" in command) == (num_examples is not None)
-    args = scripted_episodes.parse_args(command[2:])
-    default = scripted_episodes.parse_args(["--save_trajectories", "x"]).num_examples
-    assert args.num_examples == (default if num_examples is None else num_examples)
-    assert json.loads(args.env_kwargs) == {"backend": "replay"}
-    assert args.save_trajectories == str(TRAJECTORIES)
+    args = vars(scripted_episodes.parse_args(command[2:]))
+    defaults = vars(scripted_episodes.parse_args(["--save_trajectories", "x"]))
+    for name in ("policy", "start", "num_examples"):
+        assert (f"--{name}" in command) == (name in given), name
+        assert args[name] == given.get(name, defaults[name]), name
+    assert json.loads(args["env_kwargs"]) == {"backend": "replay"}
+    assert args["save_trajectories"] == str(TRAJECTORIES)
+
+
+def test_the_scripted_policies_and_starts_are_the_ones_the_scripted_command_plays():
+    assert sorted(SCRIPTED_POLICIES) == sorted(scripted_episodes.POLICY_TURNS)
+    assert sorted(SCRIPTED_STARTS) == sorted(scripted_episodes.START_FILTERS)
 
 
 def test_the_acceptance_command_parses_under_its_parser():
