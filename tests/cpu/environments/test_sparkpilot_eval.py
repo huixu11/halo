@@ -102,11 +102,12 @@ def eval_rows():
         return [json.loads(line) for line in f]
 
 
-def _play(turns, final_text="Fixed.", job_id=COLLECT_BIG):
-    """One episode on the built-in environment: each turn is a list of (tool, arguments); returns its eval record."""
+def _play(turns, final_text="Fixed.", job_id=COLLECT_BIG, max_turns=None):
+    """One episode on the built-in environment: each turn is a list of (tool, arguments); returns its eval record.
+    With ``max_turns`` the environment ends the episode itself once that many turns are played."""
 
     async def run():
-        env = build_environment("sparkpilot", {})
+        env = build_environment("sparkpilot", {} if max_turns is None else {"max_turns": max_turns})
         try:
             ids, _ = await env.reset_async(["Fix the job"], [{"spark_job_id": job_id}])
             number = 0
@@ -202,9 +203,11 @@ def test_trap_rewrite_is_a_wrong_result_and_scores_nothing(tmp_path, table):
 
 
 def test_fixed_job_without_a_final_answer_is_unfinished(tmp_path, table):
-    record = _play([[RAISE_RESULT_SIZE, ("rerun", {})]], final_text=None)
-    (outcome,), _ = replay_episodes(_episodes(tmp_path, [record]), table)
+    record = _play([[RAISE_RESULT_SIZE, ("rerun", {})]], final_text=None, max_turns=1)
+    (episode,) = _episodes(tmp_path, [record])
+    (outcome,), _ = replay_episodes([episode], table)
 
+    assert episode["info"][REWARD_COMPONENTS_KEY][OBJECTIVE] == 0.0
     assert outcome.final_correct and not outcome.completed
     assert metrics.ending(outcome) == metrics.UNFINISHED
     assert outcome.score == 0.0
@@ -224,6 +227,30 @@ def test_replay_refuses_a_score_the_run_did_not_pay(tmp_path, table):
 
     with pytest.raises(ValueError, match="replay_seed"):
         replay_episodes([episode], table)
+
+
+def test_replay_refuses_an_episode_with_no_objective_to_check(tmp_path, table):
+    (episode,) = _episodes(tmp_path, [_play([[RAISE_RESULT_SIZE, ("rerun", {})]])])
+    del episode["info"][REWARD_COMPONENTS_KEY][OBJECTIVE]
+
+    with pytest.raises(ValueError, match="records no objective"):
+        replay_episodes([episode], table)
+
+
+def test_replay_closes_its_client_when_an_episode_is_refused(tmp_path, table, monkeypatch):
+    (episode,) = _episodes(tmp_path, [_play([[RAISE_RESULT_SIZE, ("rerun", {})]])])
+    closed = []
+    aclose = service.ReplaySparkToolsClient.aclose
+
+    async def recording_aclose(self):
+        closed.append(self)
+        await aclose(self)
+
+    monkeypatch.setattr(service.ReplaySparkToolsClient, "aclose", recording_aclose)
+
+    with pytest.raises(ValueError, match="no info"):
+        replay_episodes([episode, {"type": "episode", "id": COLLECT_BIG, "messages": []}], table)
+    assert len(closed) == 1
 
 
 def test_lost_episodes_are_counted_and_not_scored(tmp_path, table):
@@ -377,6 +404,15 @@ def test_evaluate_scores_trajectories_and_episode_records_side_by_side(tmp_path,
 
     with pytest.raises(SystemExit):
         evaluate.main(["--trajectories", f"a={trajectories}", "--episode_records", f"a={records}"])
+
+
+def test_evaluate_ends_on_a_refused_file_with_its_run_and_the_reason(tmp_path, capsys):
+    tampered = tmp_path / "tampered.jsonl"
+    tampered.write_text(json.dumps({**RECORD_FIXED, "score": 0.9}) + "\n")
+
+    with pytest.raises(SystemExit):
+        evaluate.main(["--episode_records", f"sft={tampered}"])
+    assert f"sft ({tampered}): episode" in capsys.readouterr().err
 
 
 if __name__ == "__main__":

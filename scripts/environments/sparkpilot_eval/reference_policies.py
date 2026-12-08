@@ -77,16 +77,20 @@ def play_reference_policy(
 
     async def play_all() -> list[EpisodeOutcome]:
         outcomes = []
-        for position, row in enumerate(rows):
-            ids = {"job_id": row["spark_job_id"], "session_id": str(position)}
-            calls = await policy(client, **ids)
-            outcomes.append(
-                build_episode_outcome(
-                    client.outcome(**ids), completed=True, tool_calls=calls, successful_tool_calls=calls
-                )
-            )
-            await client.release(session_id=ids["session_id"])
-        await client.aclose()
+        try:
+            for position, row in enumerate(rows):
+                ids = {"job_id": row["spark_job_id"], "session_id": str(position)}
+                try:
+                    calls = await policy(client, **ids)
+                    outcomes.append(
+                        build_episode_outcome(
+                            client.outcome(**ids), completed=True, tool_calls=calls, successful_tool_calls=calls
+                        )
+                    )
+                finally:
+                    await client.release(session_id=ids["session_id"])
+        finally:
+            await client.aclose()
         return outcomes
 
     return asyncio.run(play_all())

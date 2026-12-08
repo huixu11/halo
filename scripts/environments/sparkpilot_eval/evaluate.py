@@ -87,10 +87,13 @@ def main(argv: Sequence[str] | None = None) -> None:
             rows = [json.loads(line) for line in f if line.strip()]
         for name, policy in REFERENCE_POLICIES.items():
             outcomes[name] = play_reference_policy(policy, rows, table, replay_seed=args.replay_seed)
-    for name, path in args.trajectories:
-        outcomes[name], left_out[name] = replay_episodes(read_episodes(path), table, replay_seed=args.replay_seed)
-    for name, path in args.episode_records:
-        outcomes[name], left_out[name] = read_episode_records(path)
+    try:
+        for name, path in args.trajectories:
+            outcomes[name], left_out[name] = replay_episodes(read_episodes(path), table, replay_seed=args.replay_seed)
+        for name, path in args.episode_records:
+            outcomes[name], left_out[name] = read_episode_records(path)
+    except ValueError as e:
+        parser.error(f"{name} ({path}): {e}")
 
     cards = {name: report_card(episodes, seed=args.seed) for name, episodes in outcomes.items()}
     print(format_report(cards))

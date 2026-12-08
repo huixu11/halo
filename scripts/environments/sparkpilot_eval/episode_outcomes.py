@@ -24,6 +24,8 @@ TOOL_ERROR_PREFIX = "Error: "
 MEMORY_KEY = "spark.executor.memory"
 CORES_KEY = "spark.executor.cores"
 _STATE_CHANGING_TOOLS = ("set_config", "apply_rewrite", "rerun")
+# What a played episode line of ``eval_env.py --save_trajectories`` holds, beyond its messages.
+_EPISODE_FIELDS = ("id", "info")
 _MEMORY_UNITS_GB = {"m": 1 / 1024, "g": 1.0}
 
 
@@ -102,7 +104,8 @@ async def replay_episode(
     client: ReplaySparkToolsClient, episode: Mapping[str, Any], session_id: str
 ) -> EpisodeOutcome:
     """Raises ``ValueError`` when a call the trajectory records as run is refused here, or when the replayed score
-    is not the objective the run paid: the table or ``replay_seed`` is not the run's."""
+    is not the objective the run paid: the table or ``replay_seed`` is not the run's. Also when the episode records
+    no objective, since its replay then has nothing to be checked against."""
     job_id = episode["id"]
     ids = {"job_id": job_id, "session_id": session_id}
     calls = executed_tool_calls(episode["messages"])
@@ -130,7 +133,12 @@ async def replay_episode(
         successful_tool_calls=sum(succeeded for _, succeeded in calls),
     )
     paid = (info.get(REWARD_COMPONENTS_KEY) or {}).get(component_key(OBJECTIVE_TERM_NAME))
-    if paid is not None and not math.isclose(paid, replayed.score, abs_tol=1e-9):
+    if paid is None:
+        raise ValueError(
+            f"episode {job_id!r} records no objective, so its replay cannot be checked against the run: score a run "
+            "whose reward config has the environment term"
+        )
+    if not math.isclose(paid, replayed.score, abs_tol=1e-9):
         raise ValueError(
             f"episode {job_id!r} replays to a score of {replayed.score}, the run paid {paid}: pass the run's "
             "replay_seed and replay table"
@@ -149,20 +157,30 @@ def replay_episodes(
     episodes: Iterable[Mapping[str, Any]], table: ReplayTable, *, replay_seed: int = 0
 ) -> tuple[list[EpisodeOutcome], dict[str, int]]:
     """The outcomes of the graded episodes, and how many were left out: ``generation_errors`` (the driver lost the
-    episode) and ``invalid`` (the Spark service failed). Neither is the model's result, so neither is scored."""
+    episode) and ``invalid`` (the Spark service failed). Neither is the model's result, so neither is scored.
+    Raises ``ValueError`` as ``replay_episode`` does, and for an episode line with no ``id`` or ``info``."""
     client = ReplaySparkToolsClient(table, replay_seed=replay_seed)
     left_out = {"generation_errors": 0, "invalid": 0}
 
     async def replay_all() -> list[EpisodeOutcome]:
         outcomes = []
-        for position, episode in enumerate(episodes):
-            if episode.get(GENERATION_ERROR_KEY) or "messages" not in episode:
-                left_out["generation_errors"] += 1
-            elif episode["info"].get(EPISODE_INVALID_KEY):
-                left_out["invalid"] += 1
-            else:
-                outcomes.append(await replay_episode(client, episode, session_id=str(position)))
-        await client.aclose()
+        try:
+            for position, episode in enumerate(episodes):
+                if episode.get(GENERATION_ERROR_KEY) or "messages" not in episode:
+                    left_out["generation_errors"] += 1
+                    continue
+                missing = [name for name in _EPISODE_FIELDS if name not in episode]
+                if missing:
+                    raise ValueError(
+                        f"episode line {position + 1} is not one of eval_env.py --save_trajectories: "
+                        f"no {', '.join(missing)}"
+                    )
+                if episode["info"].get(EPISODE_INVALID_KEY):
+                    left_out["invalid"] += 1
+                else:
+                    outcomes.append(await replay_episode(client, episode, session_id=str(position)))
+        finally:
+            await client.aclose()
         return outcomes
 
     return asyncio.run(replay_all()), left_out

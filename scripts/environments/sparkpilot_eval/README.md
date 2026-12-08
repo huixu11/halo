@@ -32,7 +32,9 @@ This folder only reads what an eval run wrote and reports on it.
 
 Step 2 needs no GPU and no Spark. It replays each episode's tool calls on the recorded runs and takes every number
 from the Spark service's own `outcome()`. It refuses a file whose replayed score differs from the objective the run
-paid, so a wrong `--replay_seed` or another replay table cannot pass unnoticed.
+paid, so a wrong `--replay_seed` or another replay table cannot pass unnoticed. It also refuses an episode that
+records no objective, which happens when the run's reward config has no environment term: such a replay has nothing
+to be checked against. A refused file ends the script with the run's name and the reason.
 
 ### From a run of `sparkpilot_service/evaluate.py`
 
@@ -128,5 +130,5 @@ and 0.88 on `broadcast_join`: above that, the model switched to a rewrite.
 ## Checks
 
 `tests/cpu/environments/test_sparkpilot_eval.py` plays episodes through the real environment and its packaged table:
-a fix with refused calls on the way, a trap rewrite, a fix with no final answer, an episode with no rerun, a
-tampered score, and both reference policies on all eval rows.
+a fix with refused calls on the way, a trap rewrite, a fix that runs out of turns before its final answer, an
+episode with no rerun, a tampered score, an episode with no objective, and both reference policies on all eval rows.
