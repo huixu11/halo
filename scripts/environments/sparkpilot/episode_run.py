@@ -187,9 +187,9 @@ def build_scripted_command(
     start: ScriptedStart | None = None,
     num_examples: int | None = None,
 ) -> list[str]:
-    """The scripted ``policy``'s episodes on the first ``num_examples`` eval rows that ``start`` admits, recorded in
-    ``trajectories``, run from the repository root. An omitted ``policy``, ``start`` or ``num_examples`` keeps the
-    command's default."""
+    """The scripted ``policy``'s episodes on the first ``num_examples`` eval rows that ``start`` admits, or every one
+    at ``num_examples`` 0, recorded in ``trajectories``, run from the repository root. An omitted ``policy``,
+    ``start`` or ``num_examples`` keeps the command's default."""
     command = ["python", SCRIPTED_SCRIPT, "--env_kwargs", json.dumps(dict(env_kwargs))]
     for flag, value in (("--policy", policy), ("--start", start), ("--num_examples", num_examples)):
         if value is not None:

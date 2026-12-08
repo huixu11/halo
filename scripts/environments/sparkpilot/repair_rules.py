@@ -81,12 +81,13 @@ REPAIR_RULES = (
         _build_largest_repair("spark.executor.memory", "an executor ran out of heap memory"),
     ),
 )
-# Taken when no rule has a change to make for the last failure and the episode's one unchanged rerun is spent.
+# Taken when no rule has a change to make for the last failure, the episode's one unchanged rerun is spent and the
+# config does not hold it yet.
 LAST_RESORT = ConfigRepair(
     "spark.sql.autoBroadcastJoinThreshold",
     "-1",
-    "the last failure left no rule a change to make and the episode's one unchanged rerun was spent, so broadcast "
-    "joins were turned off",
+    "the failure before this change left no rule a change to make and the episode's one unchanged rerun was spent, "
+    "so broadcast joins were turned off",
 )
 
 
@@ -184,7 +185,7 @@ def resolve_repair_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[
         return "", [_build_tool_call(0, "get_summary")]
     last = calls[-1]
     if last.result.startswith(TOOL_ERROR_PREFIX):
-        return f'The job is not fixed: the {last.name} call was refused with "{last.result}".', []
+        return f'No rerun has succeeded: the {last.name} call returned "{last.result}".', []
     if last.name == "set_config":
         return "", [_build_tool_call(len(calls), "rerun")]
     if last.name == "rerun" and _report_line(last.result, "SUCCEEDED"):

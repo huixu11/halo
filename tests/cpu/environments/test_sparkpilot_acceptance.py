@@ -228,7 +228,7 @@ def test_the_rerun_policy_answers_a_refused_rerun_with_the_refusal_and_plays_its
     messages = _play_rerun_policy(refused, refusal)
     expected = list(SCRIPTED_TURNS)
     if refused == "rerun":
-        expected[-1] = (f'The job was not rerun: the rerun call was refused with "{refusal}".', [])
+        expected[-1] = (f'No rerun has succeeded: the rerun call returned "{refusal}".', [])
     turns = [
         (message["content"], message.get("tool_calls", [])) for message in messages if message["role"] == "assistant"
     ]

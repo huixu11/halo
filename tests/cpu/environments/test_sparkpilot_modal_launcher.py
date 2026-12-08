@@ -493,14 +493,22 @@ def test_the_run_exits_with_the_checks_code_after_its_results_are_kept(world):
     assert json.loads((world.output_dir / "report.json").read_text(encoding="utf-8")) == REPORT
 
 
-def test_a_check_that_wrote_no_report_fails_the_run_and_keeps_the_trajectories(world):
+@pytest.mark.parametrize(
+    ("arguments", "spark_job_ids"),
+    [(SERVED, [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]), (("--policy", "scripted"), None)],
+    ids=["served", "scripted"],
+)
+def test_a_check_that_wrote_no_report_fails_the_run_and_keeps_the_trajectories(world, arguments, spark_job_ids):
+    """A scripted run's rows come from its report, since the scripted command selects them, so a run whose check wrote
+    none records no rows."""
     world.result |= {"report": None, "acceptance_error": "acceptance.py exited with 1:\nValueError", "verdict": 1}
     with pytest.raises(SystemExit, match="wrote no report: acceptance.py exited with 1:\nValueError"):
-        world.run(*SERVED)
+        world.run(*arguments)
     assert (world.output_dir / "trajectories.jsonl").read_text(encoding="utf-8") == TRAJECTORIES
     assert not (world.output_dir / "report.json").exists()
     record = world.record()
     assert (record["finished"], record["acceptance_error"]) == (True, "acceptance.py exited with 1:\nValueError")
+    assert record["spark_job_ids"] == spark_job_ids
 
 
 def test_a_run_whose_server_died_and_whose_check_wrote_no_report_fails_naming_both(world):
@@ -558,14 +566,17 @@ def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_comman
     assert record["spark_job_ids"] == [episode["id"] for episode in REPORT["episodes"]]
 
 
-def test_the_scripted_episodes_run_up_to_the_minutes_given_which_the_run_record_keeps(world):
-    longest = world.launcher.MAX_SCRIPTED_MINUTES
-    world.run("--policy", "scripted", "--scripted_minutes", str(longest))
+@pytest.mark.parametrize("longest", [False, True], ids=["1", "MAX_SCRIPTED_MINUTES"])
+def test_the_scripted_episodes_run_up_to_the_minutes_given_from_1_to_the_longest_allowed_which_the_run_record_keeps(
+    world, longest
+):
+    minutes = world.launcher.MAX_SCRIPTED_MINUTES if longest else 1
+    world.run("--policy", "scripted", "--scripted_minutes", str(minutes))
     command, _, _, timeout_s = world.call("episodes")
     trajectories = world.launcher.RUN_DIR / world.launcher.TRAJECTORIES_FILE
     assert command == build_scripted_command(trajectories, env_kwargs={"backend": "live"})
-    assert timeout_s == longest * 60
-    assert world.record()["scripted_minutes"] == longest
+    assert timeout_s == minutes * 60
+    assert world.record()["scripted_minutes"] == minutes
 
 
 def test_scripted_episodes_that_fail_leave_the_claimed_record_naming_the_command_and_its_minutes(world):

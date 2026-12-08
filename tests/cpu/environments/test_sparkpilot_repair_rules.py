@@ -2,9 +2,10 @@
 """SparkPilot's rule baseline: each rule sets a value set_config takes, ``find_repair`` takes the first rule whose
 signal its line of the report carries and whose value the config lacks, each turn and answer follows from the request's
 messages alone, and a cut tool result raises. On the replay backend the rules fix every training row with no code
-rewrite, first by the change its failure calls for or, when no rule names it, an unchanged rerun, and answer that the
-job is not fixed when a rerun is refused; an unchanged rerun fixes no config failure whose cell records no success."""
+rewrite, first by the change its failure calls for or, when no rule names it, an unchanged rerun, and answer that no
+rerun has succeeded when one is refused; an unchanged rerun fixes no config failure whose cell records no success."""
 
+import inspect
 import json
 import re
 
@@ -14,7 +15,13 @@ from halo.environments.episodes.episode_keys import COMPLETED_KEY, REWARD_COMPON
 from halo.environments.episodes.messages import truncate_text
 from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, read_trajectories_jsonl
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY, SparkPilotEnvironment, sparkpilot_score
-from halo.environments.tasks.sparkpilot_service.client import CONFIG_OPTIONS, REPLAY_PATHS, TRAIN_PATH, ReplayTable
+from halo.environments.tasks.sparkpilot_service.client import (
+    CONFIG_OPTIONS,
+    REPLAY_PATHS,
+    TRAIN_PATH,
+    ReplayTable,
+    build_environment,
+)
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.rewards.terms import OBJECTIVE_REWARD_KEY
 from scripts.environments.sparkpilot import scripted_episodes
@@ -39,10 +46,17 @@ RESULTS = (
 HEAP = "Executor log: java.lang.OutOfMemoryError: Java heap space"
 LOST = "Error: org.apache.spark.SparkException: Job aborted: ExecutorLostFailure (executor 0 exited)"
 TIMEOUT = "Error: timeout after 300s in phase=running"
+# A Java stack trace, which makes a report or an error longer than the summary.
+TRACE = ("  at org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:2898)",) * 8
 GET_SUMMARY = ("get_summary", {})
 RERUN = ("rerun", {})
 # The rules' answer once the last rerun failed and they have no change left to try.
 NOT_FIXED = "The job is not fixed: the last rerun still fails and the rules have no change left to try."
+# The last resort's change as the rules' answer names it.
+LAST_RESORT_CHANGE = (
+    f"{THRESHOLD} = -1, because the failure before this change left no rule a change to make and the episode's one "
+    "unchanged rerun was spent, so broadcast joins were turned off"
+)
 # The config change the rules make first on a row whose first run hit this failure, as the replay table names it; on
 # any other row they first rerun the job unchanged.
 FIRST_CHANGE = {"executor_oom": MEMORY, "driver_max_result_size": RESULT_SIZE, "broadcast_oom_driver": THRESHOLD}
@@ -218,9 +232,16 @@ def test_a_failure_no_rule_has_a_change_for_is_rerun_unchanged_and_its_success_p
 def test_an_unchanged_rerun_that_fails_again_takes_the_last_resort_which_the_answer_names(lines):
     messages = _play_rules(_summary(HELD_MEMORY, FAILED, *lines), [(FAILED, *lines), (SUCCEEDED,)])
     assert _calls(messages) == [GET_SUMMARY, RERUN, _set_call(LAST_RESORT), RERUN]
+    assert messages[-1]["content"] == f"The last rerun succeeded after these config changes: {LAST_RESORT_CHANGE}."
+
+
+def test_the_answer_names_a_rules_change_after_the_last_resort_whose_cause_reads_as_the_failure_before_it():
+    memory = _rule_repair(MEMORY)
+    messages = _play_rules(_summary(OPEN, FAILED, LOST), [(FAILED, LOST), (FAILED, LOST, HEAP), (SUCCEEDED,)])
+    assert _calls(messages) == [GET_SUMMARY, RERUN, _set_call(LAST_RESORT), RERUN, _set_call(memory), RERUN]
     assert messages[-1]["content"] == (
-        f"The last rerun succeeded after these config changes: {THRESHOLD} = -1, because the last failure left no rule "
-        f"a change to make and the episode's one unchanged rerun was spent, so broadcast joins were turned off."
+        f"The last rerun succeeded after these config changes: {LAST_RESORT_CHANGE}; {MEMORY} = {memory.value}, "
+        f"because {memory.cause}."
     )
 
 
@@ -228,6 +249,13 @@ def test_a_repaired_run_that_fails_on_no_named_cause_is_rerun_unchanged_before_t
     messages = _play_rules(_summary(OPEN, FAILED, LOST, HEAP), [(FAILED, LOST), (FAILED, LOST), (SUCCEEDED,)])
     memory, last_resort = _set_call(_rule_repair(MEMORY)), _set_call(LAST_RESORT)
     assert _calls(messages) == [GET_SUMMARY, memory, RERUN, RERUN, last_resort, RERUN]
+
+
+def test_the_rules_read_only_the_last_runs_report_so_a_signal_only_an_earlier_report_carried_is_not_acted_on():
+    """The summary carries the maxResultSize error and an executor's OutOfMemoryError; the rerun after the
+    maxResultSize change fails with neither."""
+    messages = _play_rules(_summary(OPEN, FAILED, RESULTS, HEAP), [(FAILED, LOST), (SUCCEEDED,)])
+    assert _calls(messages) == [GET_SUMMARY, _set_call(_rule_repair(RESULT_SIZE)), RERUN, RERUN]
 
 
 def test_the_unchanged_rerun_is_spent_once_per_episode_so_a_failure_after_a_change_takes_the_last_resort_at_once():
@@ -250,13 +278,27 @@ def test_the_last_resort_is_never_taken_when_the_config_already_holds_it():
     assert messages[-1]["content"] == NOT_FIXED
 
 
+def test_the_longest_path_the_rules_take_stays_inside_the_environments_default_turn_and_rerun_budgets():
+    """The unchanged rerun, then the last resort, which makes the broadcast rule's change, then the other two rules'
+    changes: each comes at most once an episode, so no episode holds more calls. ``_play_rules`` fails past the
+    default turn limit."""
+    repairs = [LAST_RESORT, _rule_repair(RESULT_SIZE), _rule_repair(MEMORY)]
+    messages = _play_rules(
+        _summary(OPEN, FAILED, LOST), [(FAILED, LOST), (FAILED, RESULTS), (FAILED, HEAP), (SUCCEEDED,)]
+    )
+    calls = _calls(messages)
+    assert calls == [GET_SUMMARY, RERUN, *(call for repair in repairs for call in (_set_call(repair), RERUN))]
+    changes = "; ".join(f"{repair.key} = {repair.value}, because {repair.cause}" for repair in repairs)
+    assert messages[-1]["content"] == f"The last rerun succeeded after these config changes: {changes}."
+    assert calls.count(RERUN) <= inspect.signature(build_environment).parameters["max_reruns"].default
+
+
 @pytest.mark.parametrize(("refused", "made"), [("get_summary", 1), ("set_config", 2), ("rerun", 3)])
 def test_a_call_answered_by_a_tool_error_ends_the_episode_on_the_answer_that_quotes_it(refused, made):
     refusal = f"{TOOL_ERROR_PREFIX}the Spark service refused this {refused} call"
     messages = _play_rules(_summary(OPEN, FAILED, LOST, HEAP), [], {refused: refusal})
     assert _calls(messages) == [GET_SUMMARY, _set_call(_rule_repair(MEMORY)), RERUN][:made]
-    answer = messages[-1]["content"]
-    assert answer.startswith("The job is not fixed") and f"the {refused} call" in answer and f'"{refusal}"' in answer
+    assert messages[-1]["content"] == f'No rerun has succeeded: the {refused} call returned "{refusal}".'
 
 
 @pytest.mark.parametrize("key", [MEMORY, RESULT_SIZE, THRESHOLD])
@@ -282,10 +324,16 @@ def test_a_summary_cut_after_its_config_block_raises_naming_the_call_and_max_obs
 
 def test_a_rerun_report_cut_to_max_observation_chars_raises_naming_the_call():
     summary = _summary(OPEN, FAILED, LOST, HEAP)
-    trace = ["  at org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:2898)"] * 8
     with pytest.raises(RuntimeError, match=_cut_refusal("rerun")) as raised:
-        _play_rules(summary, [(FAILED, LOST, *trace)], max_observation_chars=len(summary))
+        _play_rules(summary, [(FAILED, LOST, *TRACE)], max_observation_chars=len(summary))
     assert "raise max_observation_chars" in str(raised.value)
+
+
+def test_a_tool_error_cut_to_max_observation_chars_raises_naming_the_call_instead_of_being_quoted():
+    summary = _summary(OPEN, FAILED, LOST, HEAP)
+    error = "\n".join([f"{TOOL_ERROR_PREFIX}The Spark service could not start the job.", *TRACE])
+    with pytest.raises(RuntimeError, match=_cut_refusal("rerun")):
+        _play_rules(summary, [], {"rerun": error}, max_observation_chars=len(summary))
 
 
 @pytest.fixture(scope="module")
@@ -371,7 +419,7 @@ def test_a_rerun_past_the_rerun_budget_ends_the_episode_on_the_answer_that_quote
             assert info[REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] == 0
             *_, refusal, answer = [message["content"] for message in record["messages"]]
             assert refusal.startswith(TOOL_ERROR_PREFIX)
-            assert answer == f'The job is not fixed: the rerun call was refused with "{refusal}".'
+            assert answer == f'No rerun has succeeded: the rerun call returned "{refusal}".'
 
 
 def test_a_summary_cut_to_max_observation_chars_ends_the_episode_as_a_generation_error_naming_it(

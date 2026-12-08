@@ -51,14 +51,14 @@ TurnResolver = Callable[[list[dict[str, Any]]], tuple[str, list[dict[str, Any]]]
 
 def resolve_rerun_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """The rerun policy's turn after the assistant turns ``messages`` holds: its text and its tool calls, or, once its
-    rerun came back as a tool error, the answer that quotes the refusal. Raises IndexError once the script holds no
-    turn left."""
+    rerun came back as a tool error, the answer that quotes the error. Raises IndexError once the script holds no turn
+    left."""
     turn = sum(message.get("role") == "assistant" for message in messages)
     if turn >= len(SCRIPTED_TURNS):
         raise IndexError(f"the rerun policy plays {len(SCRIPTED_TURNS)} turns; the episode asked for turn {turn + 1}")
     result = next((message["content"] for message in messages if message.get("tool_call_id") == _RERUN_CALL["id"]), "")
     if result.startswith(TOOL_ERROR_PREFIX):
-        return f'The job was not rerun: the rerun call was refused with "{result}".', []
+        return f'No rerun has succeeded: the rerun call returned "{result}".', []
     return SCRIPTED_TURNS[turn]
 
 
