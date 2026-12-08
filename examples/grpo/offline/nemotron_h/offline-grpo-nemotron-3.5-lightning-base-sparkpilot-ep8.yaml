@@ -11,7 +11,9 @@
 # Launch: torchrun --nproc_per_node=8 scripts/training/grpo/offline.py <this config>
 
 # --- Model ---
-model_name_or_path: checkpoints/nemotron-3.5-lightning-base-sparkpilot-sft
+# Placeholder: the SFT recipe saves under its output_dir in checkpoint-<step>/; name the last one. Serve the same
+# folder for the collection above.
+model_name_or_path: checkpoints/nemotron-3.5-lightning-base-sparkpilot-sft/checkpoint-<step>
 moe_balancing: none                   # the release's bias still routes; none leaves it where it ships
 
 # --- Parallelism (EP=8: one dispatch group, DP=8) ---

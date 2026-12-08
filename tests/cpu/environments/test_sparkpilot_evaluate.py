@@ -6,7 +6,9 @@ import asyncio
 import json
 import os
 
+import httpx
 import pytest
+from openai import APITimeoutError
 
 from halo.environments.tasks.sparkpilot_service import evaluate
 from halo.environments.tasks.sparkpilot_service.client import build_environment
@@ -19,6 +21,9 @@ TRAP = {**FIX, "prompt": "trap", "spark_job_id": f"{CELL}|r1"}
 # Asks for a config key off the allowlist first, then fixes the job as FIX does.
 SLIP = {**FIX, "prompt": "slip"}
 CRASH = {**FIX, "prompt": "crash", "spark_job_id": f"{CELL}|r2"}
+# Fixes the config, then the server times out before the rerun.
+STALL = {**FIX, "prompt": "stall"}
+SETTINGS = {"model": "scripted"}
 
 
 def _call(name, **arguments):
@@ -32,6 +37,8 @@ async def _policy(messages, tools, n):
     last = messages[-1]
     if plan == "crash":
         raise ConnectionError("policy server down")
+    if plan == "stall" and last["role"] == "tool":
+        raise APITimeoutError(request=httpx.Request("POST", "http://server/v1/chat/completions"))
     if last.get("name") == "rerun":
         return [Turn("Done.")] * n
     if plan == "slip" and last["role"] != "tool":
@@ -67,12 +74,29 @@ def test_episode_record_is_graded_like_training(env):
     assert trap["final_status"] == "success" and not trap["final_correct"] and trap["score"] == 0.0
 
 
+def test_request_fault_is_graded_unfinished_not_lost(env):
+    record = asyncio.run(evaluate.run_episode(env, STALL, _policy))
+    assert "error" not in record and record["request_fault"].startswith("APITimeoutError")
+    assert not record["completed"] and record["score"] == 0.0 and record["config_changes"] == 1
+    summary = evaluate.summarize([record])["overall"]
+    assert (summary["graded"], summary["lost"], summary["request_faults"], summary["fixed_rate"]) == (1, 0, 1, 0.0)
+
+
+def test_environment_error_stops_the_evaluation(env):
+    async def broken_step(*args, **kwargs):
+        raise KeyError("environment bug")
+
+    env.step_async = broken_step
+    with pytest.raises(KeyError, match="environment bug"):
+        asyncio.run(evaluate.run_episode(env, FIX, _policy))
+
+
 def test_summary_and_resume(env, tmp_path):
     out = str(tmp_path / "eval.jsonl")
-    summary = asyncio.run(evaluate.evaluate([FIX, TRAP, CRASH], _policy, out, env=env, samples=2))
+    summary = asyncio.run(evaluate.evaluate([FIX, TRAP, CRASH], _policy, out, env=env, samples=2, settings=SETTINGS))
     overall = summary["overall"]
     assert (overall["episodes"], overall["graded"], overall["lost"]) == (6, 4, 2)
-    assert overall["success_rate"] == 0.5
+    assert overall["fixed_rate"] == 0.5
     assert overall["tool_call_accuracy"] == 1.0
     assert overall["mean_final_job_wall_s"] > 0  # over the correct episodes only
     assert summary["execution"].startswith("replay:")
@@ -81,14 +105,18 @@ def test_summary_and_resume(env, tmp_path):
         assert json.load(f) == summary
 
     # A rerun keeps the graded episodes and retries only the lost ones.
-    again = asyncio.run(evaluate.evaluate([FIX, TRAP, CRASH], _policy, out, env=env, samples=2))
+    again = asyncio.run(evaluate.evaluate([FIX, TRAP, CRASH], _policy, out, env=env, samples=2, settings=SETTINGS))
     assert again["overall"]["episodes"] == 6 and again["overall"]["graded"] == 4
     assert os.path.getsize(out) > 0
+
+    # The same file under another model would count the first model's episodes as this one's.
+    with pytest.raises(ValueError, match="model differ"):
+        asyncio.run(evaluate.evaluate([FIX], _policy, out, env=env, settings={"model": "sft"}))
 
 
 def test_rows_must_have_distinct_job_ids(env, tmp_path):
     with pytest.raises(ValueError, match="spark_job_id"):
-        asyncio.run(evaluate.evaluate([FIX, FIX], _policy, str(tmp_path / "eval.jsonl"), env=env))
+        asyncio.run(evaluate.evaluate([FIX, FIX], _policy, str(tmp_path / "eval.jsonl"), env=env, settings=SETTINGS))
 
 
 if __name__ == "__main__":
