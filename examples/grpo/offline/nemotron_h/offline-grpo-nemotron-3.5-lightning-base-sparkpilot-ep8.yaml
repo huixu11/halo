@@ -1,0 +1,77 @@
+# Offline GRPO — NVIDIA Nemotron 3.5 Lightning Base on SparkPilot (fixing failing Spark jobs with tools), EP=8, one
+# 8-GPU node, after the SFT that teaches it the tool calls
+# (examples/sft/nemotron_h/nemotron-3.5-lightning-base-sparkpilot-ep8-full.yaml). Halo refuses online and async GRPO
+# on Nemotron-H, so the SparkPilot environment trains offline here. Dataset rows are SparkPilot decision points: the
+# conversation so far, the policy's sampled next turns and each turn's episode reward. Collect them from the SFT
+# export, served with --chat-template jinja-templates/nemotron/nemotron-3.5-lightning.jinja:
+#   python -m halo.environments.tasks.sparkpilot_service.offline --base-url http://<server>:8000/v1 \
+#       --model <served name> --out sparkpilot_sft_offline_grpo.jsonl
+# See agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md and
+# agent-docs/training-methods/grpo/offline.md.
+# Launch: torchrun --nproc_per_node=8 scripts/training/grpo/offline.py <this config>
+
+# --- Model ---
+model_name_or_path: checkpoints/nemotron-3.5-lightning-base-sparkpilot-sft
+moe_balancing: none                   # the release's bias still routes; none leaves it where it ships
+
+# --- Parallelism (EP=8: one dispatch group, DP=8) ---
+expert_parallel_size: 8               # 128 routed experts -> 16/rank
+
+# --- Dataset ---
+# The file the collector above wrote. Each row carries its tool schemas in `tools`.
+dataset:
+- path/to/sparkpilot_sft_offline_grpo.jsonl
+test_size: 0.05
+tools_field: tools
+
+# --- Offline GRPO Hyperparameters ---
+loss_type: dapo                       # token mean over every row of the optimizer step, each weighted 1/group_size
+initial_min_log_prob: -0.5            # schedules to -3.0
+use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC (the trainer force-promotes false)
+learning_rate: 5.0e-06
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Sequence Lengths ---
+# Prompts hold the tool schemas and the turns so far: under 4k tokens at the collector's default 4 branched turns.
+max_prompt_length: 6144
+max_completion_length: 4096               # one assistant turn; the collector's --max-tokens
+
+# --- Output ---
+output_dir: checkpoints/offline-grpo-nemotron-3.5-lightning-base-sparkpilot-ep8
+save_steps: 1000                      # each save ~59 GiB
+eval_strategy: steps
+eval_steps: 50
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: wandb
+
+# --- Generation Callback ---
+num_eval_examples: 10
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- PEFT (optional) ---
+use_peft: false
+
+# --- Tokens ---
+# The tokenizer pads with its eos, <|im_end|>; <unk> is the pad id the release's config records, so an export keeps it.
+pad_token: <unk>
+chat_template: jinja-templates/nemotron/nemotron-3.5-lightning.jinja   # the template the SFT trained under

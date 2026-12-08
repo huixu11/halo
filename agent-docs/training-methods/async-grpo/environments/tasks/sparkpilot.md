@@ -14,6 +14,49 @@ Set `environment_type: sparkpilot` in the training config, use `sparkpilot_servi
 
 The environment grades each completed episode on its last rerun, through the client's `outcome()`: 0 unless that rerun succeeded with the job's correct result, otherwise 0.5 plus up to 0.5 for its time relative to the best time any correct code and config reaches (`sparkpilot_score`). A tool call that raises `SparkInfraError`, a failure of the Spark service rather than the model's, grades the episode invalid, so it leaves the GRPO baseline.
 
+## Models without online RL (Nemotron-H)
+
+Halo refuses online and async GRPO on Nemotron-H ([RL weight sync](../../../../models/nemotron-h.md#rl-weight-sync)), so SparkPilot trains there through [offline GRPO](../../../grpo/offline.md). `sparkpilot_service/offline.py` collects the rows from a served export of the model:
+
+```bash
+python -m halo.environments.tasks.sparkpilot_service.offline --base-url http://<server>:8000/v1 \
+    --model <served name> --out sparkpilot_offline_grpo.jsonl
+```
+
+Offline GRPO trains every completion token, so a whole episode cannot be one completion: the model would learn to write the Spark tool outputs. Each row is one decision point instead:
+
+- `prompt` holds the conversation up to turn t, as the environment showed it to the engine;
+- `completions` holds `--group-size` sampled next turns (a tool call or the final answer), one assistant message each;
+- `rewards` holds the reward of each candidate's episode, continued after it by the same policy and graded by the environment;
+- `tools` holds the tool schemas, read with `tools_field: tools`.
+
+Turn t branches off a trunk made of the first candidate of every earlier turn, for at most `--branch-turns` turns. Each branch replays the trunk into a fresh episode, and the deterministic replay backend reaches the same state. Turns the engine cut are dropped, as are episodes graded invalid; a group needs two candidates left. The collector appends to `--out`, lists each finished dataset row in `<out>.done`, and skips those rows when run again. At the default four branched turns, prompts stay under 4k tokens.
+
+`--sft-out` also writes SFT rows from the episodes scoring at least `--sft-min-reward` (default 0.5, a correct last rerun). Each row holds one trainable assistant turn after the conversation before it, as the engine saw it, with the tool schemas in `tools`. Train it with `train_on_last_assistant_only: true`: tool results render as user turns, and earlier turns render without their reasoning. A row repeated across branches is written once.
+
+### Nemotron 3.5 Lightning Base
+
+The Base release ships no chat template and has not learned tool calls, so it trains in three steps:
+
+1. Serve the instruct release, `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`, which has the same vocabulary and eos, and collect with `--sft-out`.
+2. SFT the Base release on those rows with `examples/sft/nemotron_h/nemotron-3.5-lightning-base-sparkpilot-ep8-full.yaml`. The recipe sets `chat_template: jinja-templates/nemotron/nemotron-3.5-lightning.jinja`, a copy of the instruct release's template.
+3. Serve the SFT export with `--chat-template` on the same file, collect again without `--sft-out`, and train those rows with `examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-base-sparkpilot-ep8.yaml`.
+
+Step 3 samples from the model it trains, so its groups compare that model's own turns. The rows of step 1 come from another model, so they are not used for GRPO.
+
+## Evaluation
+
+`sparkpilot_service/evaluate.py` runs whole episodes of a served policy on a dataset split (the eval split by default) and grades them as training does:
+
+```bash
+python -m halo.environments.tasks.sparkpilot_service.evaluate --base-url http://<server>:8000/v1 \
+    --model <served name> --out sparkpilot_eval.jsonl --samples 4
+```
+
+Each episode is one line of `--out`: its score and reward, whether the last rerun was correct, its status and job time beside the best time, the final config and rewrite, and the counts of turns, tool calls (all, and those that ran without an error), reruns and Spark seconds. A rerun of the command keeps the graded episodes and retries the ones a policy error lost. `<out>.summary.json` holds the success rate, mean score, tool-call accuracy (the calls that ran without an error over all calls) and the means of the counts, overall, per job and per starting fault. Job times are averaged over correct episodes only. Its `execution` field states what a rerun was: under the default `replay` backend a run recorded on real Spark, under `live` (`--env-kwargs '{"backend": "live"}'`) a real Spark run.
+
+## Another client
+
 To use another client, register the environment under another name from a training wrapper, so its client factory is available on every Ray node:
 
 ```python
