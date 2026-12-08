@@ -39,11 +39,12 @@ def _tool_calls(messages: list[dict[str, Any]]) -> list[tuple[dict[str, Any], in
 
 
 def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
-    """What one episode line of a trajectories file shows. It closes the loop when it holds a Spark run (a ``rerun``
-    call whose result is no tool error), an assistant turn after that run's result and the outcome the environment
-    judged it on, and the environment did not mark it invalid; an episode its driver lost (a generation error) or
-    recorded without its trajectory never does. It is fixed when it closes the loop, completed, and its last rerun
-    produced the job's correct result."""
+    """What one episode line of a trajectories file shows. It is judged when the environment kept its outcome or
+    marked it invalid, unless its driver lost it (a generation error), which the eval leaves unscored. It closes the
+    loop when it holds a Spark run (a ``rerun`` call whose result is no tool error), an assistant turn after that run's
+    result that holds text or a tool call, and the outcome the environment kept, and the environment did not mark it
+    invalid; an episode its driver lost or recorded without its trajectory never does. It is fixed when it closes the
+    loop, completed, and its last rerun produced the job's correct result."""
     messages = record.get("messages") or []
     calls = _tool_calls(messages)
     names = [(call.get("function") or {}).get("name") for call, _ in calls]
@@ -55,16 +56,25 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
         and index is not None
         and not str(messages[index].get("content") or "").startswith(TOOL_ERROR_PREFIX)
     ]
-    last_turn = max(
-        (index for index, message in enumerate(messages) if message.get("role") == "assistant"), default=-1
+    # An empty turn, which the environment nudges, answers nothing.
+    last_reply = max(
+        (
+            index
+            for index, message in enumerate(messages)
+            if message.get("role") == "assistant"
+            and (str(message.get("content") or "").strip() or message.get("tool_calls"))
+        ),
+        default=-1,
     )
-    answered = bool(spark_runs) and last_turn > min(spark_runs)
+    answered = bool(spark_runs) and last_reply > min(spark_runs)
     info = record.get("info") or {}
     outcome = info.get(SPARK_OUTCOME_KEY)
-    # The reason the eval records on an invalid sample, with its fallback.
-    invalid = str(info.get(EPISODE_INVALID_REASON_KEY, "episode invalid")) if info.get(EPISODE_INVALID_KEY) else None
+    invalid = (
+        str(info.get(EPISODE_INVALID_REASON_KEY, "no reason recorded")) if info.get(EPISODE_INVALID_KEY) else None
+    )
+    generation_error = record.get(GENERATION_ERROR_KEY)
     judged = None
-    if outcome is not None or invalid is not None:
+    if generation_error is None and (outcome is not None or invalid is not None):
         judged = {
             "completed": bool(info.get(COMPLETED_KEY)),
             "invalid": invalid,
@@ -72,7 +82,6 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
             "final_status": (outcome or {}).get("final_status"),
             "final_correct": (outcome or {}).get("final_correct"),
         }
-    generation_error = record.get(GENERATION_ERROR_KEY)
     closes_loop = generation_error is None and answered and outcome is not None and invalid is None
     return {
         "index": record.get("index"),

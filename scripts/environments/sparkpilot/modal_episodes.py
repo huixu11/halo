@@ -11,9 +11,11 @@ from the repository root:
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--num_examples <n>] \\
         [--backend live|replay] --output_dir <dir>
 
-claims run.json in the output directory once the episodes command parses, before the server starts or an episode
-runs, writes trajectories.jsonl, report.json and the finished run.json there, and exits non-zero when the check wrote
-no report, the server died before the episodes ended, or no episode closed the loop."""
+claims run.json in the output directory once its own checks pass and, under --policy served, the episodes command
+parses, before the server starts or an episode runs; a --num_examples the scripted rows cannot fill, or a --gpu or
+--hf_secret name Modal refuses, fails only after the claim. It writes trajectories.jsonl, report.json and the finished
+run.json there, and exits non-zero when the check wrote no report, the server died before the episodes ended, or no
+episode closed the loop."""
 
 from __future__ import annotations
 
@@ -51,6 +53,7 @@ from scripts.environments.sparkpilot.episode_run import (
     build_scripted_command,
     build_serve_command,
     reject_rewiring_episode_flags,
+    reject_rewiring_serve_flags,
     select_rows,
 )
 from scripts.environments.sparkpilot.repository import (
@@ -85,6 +88,8 @@ SERVER_STARTUP_TIMEOUT_S = 30 * 60
 SCRIPTED_TIMEOUT_S = 60 * 60
 # Beyond the episodes' own time limit: unpacking the commit, the acceptance check and returning the results.
 CONTAINER_OVERHEAD_S = 120
+# The shortest life that outlasts what the episodes' container spends around them.
+MIN_SERVER_MINUTES = CONTAINER_OVERHEAD_S // 60 + 1
 # Unpacking the commit and importing eval_env.py to parse the episodes command.
 PARSE_TIMEOUT_S = 10 * 60
 LOG_TAIL_LINES = 80
@@ -98,8 +103,8 @@ ROWS_FILE = "rows.jsonl"
 TRAJECTORIES_FILE = "trajectories.jsonl"
 REPORT_FILE = "report.json"
 RUN_FILE = "run.json"
-# Runs the parse_args of the script after it on the arguments after that, its module loaded under a name other than
-# __main__ so nothing else runs; a parse that exits, -h included, exits non-zero.
+# Runs the parse_args of the script after it on the arguments after that, its module loaded under a run name of its
+# own so the script's entry guard runs nothing else; a parse that exits, -h included, exits non-zero.
 _PARSE_ONLY = (
     "import runpy, sys\n"
     "sys.argv = sys.argv[1:]\n"
@@ -197,11 +202,17 @@ def _keep_tail(stream: Iterable[str], tail: collections.deque[str], api_key: str
 
 
 def _wait_until_healthy(
-    server: modal.Sandbox, created: float, readers: list[threading.Thread], tail: collections.deque[str]
+    server: modal.Sandbox,
+    created: float,
+    server_minutes: int,
+    readers: list[threading.Thread],
+    tail: collections.deque[str],
 ) -> str:
-    """The server's URL once it answers there on /health. Raises with the tail of its output when it exits first or is
-    still not healthy SERVER_STARTUP_TIMEOUT_S after ``created``, the monotonic time it was created at."""
-    deadline = created + SERVER_STARTUP_TIMEOUT_S
+    """The server's URL once it answers there on /health. Raises with the tail of its output when it exits first, or
+    is still not healthy SERVER_STARTUP_TIMEOUT_S after ``created``, the monotonic time it was created at, or at the end
+    of its life, ``server_minutes`` after that, whichever comes first."""
+    life_end = created + server_minutes * 60
+    deadline = min(created + SERVER_STARTUP_TIMEOUT_S, life_end)
     url = server.tunnels(timeout=int(deadline - time.monotonic()))[PORT].url
     while server.poll() is None and time.monotonic() < deadline:
         try:
@@ -209,6 +220,12 @@ def _wait_until_healthy(
                 return url
         except (OSError, http.client.HTTPException):
             time.sleep(5)
+    # Modal stops the server when its life ends, so an exit by then is no crash of its own.
+    if time.monotonic() >= life_end:
+        raise RuntimeError(
+            f"the vLLM server was not healthy by the end of its --server_minutes {server_minutes}, when Modal stops "
+            f"it: raise --server_minutes:\n" + "\n".join(tail)
+        )
     if server.poll() is None:
         raise RuntimeError(f"the vLLM server was not healthy after {SERVER_STARTUP_TIMEOUT_S} s:\n" + "\n".join(tail))
     for reader in readers:
@@ -226,9 +243,9 @@ def _play_served(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Serves ``options.model`` on a GPU Sandbox, with ``template`` as its chat template when given and ``serve_args``
     after the launcher's flags, and plays ``rows`` against it with the episodes command ``build_command`` builds for
-    the server's URL. Returns what ``run_episodes`` returns and the fields this policy adds to the run record, the
-    server's exit code when it exited before the episodes ended among them; the Sandbox is terminated however the run
-    ends."""
+    the server's URL. Returns what ``run_episodes`` returns and the fields this policy adds to the run record, among
+    them the server's exit code when it had exited by the time the episodes returned, None when it had not or the
+    Sandbox could not tell; the Sandbox is terminated however the run ends."""
     gpu = DEFAULT_GPU if options.gpu is None else options.gpu
     max_model_len = DEFAULT_MAX_MODEL_LEN if options.max_model_len is None else options.max_model_len
     server_minutes = DEFAULT_SERVER_MINUTES if options.server_minutes is None else options.server_minutes
@@ -254,6 +271,9 @@ def _play_served(
             chat_template=chat_template,
             extra_args=serve_args,
         )
+        # Read before the call that creates the server: Modal counts its life from a moment after, so the launcher's
+        # count of that life ends no later than Modal's.
+        created = time.monotonic()
         server = modal.Sandbox.create(
             *serve_command,
             app=app,
@@ -267,7 +287,6 @@ def _play_served(
             # Start-up and episodes together: Modal stops the GPU then, even when this process has died.
             timeout=server_minutes * 60,
         )
-        created = time.monotonic()
         try:
             tail: collections.deque[str] = collections.deque(maxlen=LOG_TAIL_LINES)
             # `modal run` prints the server's output itself: a GPU Sandbox runs on Modal's V1 Sandbox backend, whose
@@ -279,7 +298,7 @@ def _play_served(
             ]
             for reader in readers:
                 reader.start()
-            url = _wait_until_healthy(server, created, readers, tail)
+            url = _wait_until_healthy(server, created, server_minutes, readers, tail)
             startup_seconds = time.monotonic() - created
             # The episodes get what is left of the server's life, less what their container spends around them.
             episodes_timeout = server_minutes * 60 - startup_seconds - CONTAINER_OVERHEAD_S
@@ -293,9 +312,12 @@ def _play_served(
             started = time.monotonic()
             result = run_episodes.remote(snapshot, command, rows_file, api_key, episodes_timeout)
             episodes_seconds = time.monotonic() - started
-            server_exit_code = server.poll()
         finally:
-            # Already gone, or Modal stops it at its timeout: an error here must not lose the results.
+            # Already gone, or stopped by Modal at its timeout: an error from the Sandbox here must not lose the
+            # results, and leaves the server's exit code unknown.
+            server_exit_code = None
+            with contextlib.suppress(Exception):
+                server_exit_code = server.poll()
             with contextlib.suppress(Exception):
                 server.terminate()
     played = {
@@ -376,13 +398,15 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
             served.add_argument(
                 "--server_minutes",
                 type=int,
-                help=f"Minutes the GPU server lives, start-up and episodes together, before Modal stops it, at most "
-                f"{MAX_SERVER_MINUTES}; the episodes get what start-up leaves (default: {DEFAULT_SERVER_MINUTES}).",
+                help=f"Minutes the GPU server lives, start-up and episodes together, before Modal stops it, from "
+                f"{MIN_SERVER_MINUTES} to {MAX_SERVER_MINUTES}; the episodes get what start-up leaves (default: "
+                f"{DEFAULT_SERVER_MINUTES}).",
             ),
             served.add_argument(
                 "--serve_args",
                 help="More vllm serve flags as one string, after the launcher's own, so one given here overrides "
-                "the launcher's. One word starting with - is written --serve_args=<word>.",
+                "the launcher's; a flag the run is wired by is refused. One word starting with - is written "
+                "--serve_args=<word>.",
             ),
             served.add_argument(
                 "--episodes_args",
@@ -433,9 +457,15 @@ def main(*arguments: str) -> None:
                 f"--max_model_len {options.max_model_len}: a turn may generate {TURN_MAX_TOKENS} tokens, so the "
                 f"served context must hold more"
             )
-        if served and options.server_minutes is not None and not 1 <= options.server_minutes <= MAX_SERVER_MINUTES:
+        if (
+            served
+            and options.server_minutes is not None
+            and not MIN_SERVER_MINUTES <= options.server_minutes <= MAX_SERVER_MINUTES
+        ):
             raise ValueError(
-                f"--server_minutes {options.server_minutes}: the server lives from 1 to {MAX_SERVER_MINUTES} minutes"
+                f"--server_minutes {options.server_minutes}: the server lives from {MIN_SERVER_MINUTES} to "
+                f"{MAX_SERVER_MINUTES} minutes; a shorter life leaves the episodes none of it past the "
+                f"{CONTAINER_OVERHEAD_S} s their container spends around them"
             )
         commit = resolve_commit(options.commit)
         reject_missing_scripts(commit, [EPISODES_SCRIPT if served else SCRIPTED_SCRIPT, ACCEPTANCE_SCRIPT])
@@ -446,6 +476,7 @@ def main(*arguments: str) -> None:
         if served:
             serve_args = shlex.split(options.serve_args or "")
             episodes_args = shlex.split(options.episodes_args or "")
+            reject_rewiring_serve_flags(serve_args)
             reject_rewiring_episode_flags(episodes_args)
             eval_rows = read_committed_file(commit, EVAL_ROWS.as_posix()).decode("utf-8")
             per_job = DEFAULT_ROWS_PER_JOB if options.rows_per_job is None else options.rows_per_job
@@ -511,13 +542,16 @@ def main(*arguments: str) -> None:
     }
     run_path.write_text(f"{json.dumps(record, indent=2)}\n", encoding="utf-8")
     print(f"results and run record in {options.output_dir}", flush=True)
-    if report is None:
-        raise SystemExit(f"the acceptance check wrote no report: {result['acceptance_error']}")
+    failures = []
     if played.get("server_exit_code") is not None:
-        raise SystemExit(
+        failures.append(
             f"the vLLM server exited with {played['server_exit_code']} before the episodes ended, so each episode "
             f"after that is a generation error; its output above shows why, and one Modal stopped at "
             f"--server_minutes needs more"
         )
+    if report is None:
+        failures.append(f"the acceptance check wrote no report: {result['acceptance_error']}")
+    if failures:
+        raise SystemExit("\n".join(failures))
     if result["verdict"] != 0:
         raise SystemExit(result["verdict"])

@@ -1,7 +1,7 @@
 """The repository a SparkPilot end-to-end run ships to Modal: the commit a ref names, refused when it lacks a script
 the run executes or differs from the working tree's launcher, one of its files, its files as a gzipped tar of their
 blobs unpacked over the copy a Halo image holds, the environment a command of it runs in, and the output directory the
-run's results land in, refused inside the repository or over an earlier result."""
+run's results land in, refused inside the repository, on a file or over an earlier result."""
 
 from __future__ import annotations
 
@@ -49,10 +49,17 @@ def reject_missing_scripts(commit: str, scripts: Iterable[str], repo: Path = REP
 
 def reject_changed_files(commit: str, directory: PurePosixPath, repo: Path = REPO_ROOT) -> None:
     """Raises ValueError when the working tree's ``directory``, by its path from the repository root, differs from
-    ``commit``'s: a file the commit tracks there changed, added or removed, or an untracked ``.py`` file, which Modal
-    ships with the package."""
-    changed = _git(repo, "diff", "--name-only", "-z", commit, "--", directory.as_posix()).decode().split("\0")
-    untracked = _git(repo, "ls-files", "--others", "-z", "--", directory.as_posix()).decode().split("\0")
+    ``commit``'s as git reports the difference: a file the commit tracks there changed, added or removed, or an
+    untracked ``.py`` file, ignored or not, which Modal ships with the package. A file marked ``--assume-unchanged`` or
+    ``--skip-worktree`` is not seen. Raises ValueError with git's own error when git cannot compare them."""
+    try:
+        changed = _git(repo, "diff", "--name-only", "-z", commit, "--", directory.as_posix()).decode().split("\0")
+        untracked = _git(repo, "ls-files", "--others", "-z", "--", directory.as_posix()).decode().split("\0")
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode(errors="replace").strip()
+        raise ValueError(
+            f"git cannot compare the working tree's {directory}/ with commit {commit}: {detail}"
+        ) from None
     if differing := sorted({path for path in changed if path} | {path for path in untracked if path.endswith(".py")}):
         raise ValueError(
             f"the working tree's {directory}/ differs from commit {commit} at {', '.join(differing)}: the launcher "
@@ -142,8 +149,10 @@ def build_workspace_env(workspace: Path) -> dict[str, str]:
 
 def reject_output_dir(output_dir: Path, outputs: Iterable[Path]) -> None:
     """Raises ValueError when ``output_dir`` lies inside the repository, where a result could be committed with the
-    code, or already holds one of ``outputs``, the files a run writes there."""
+    code, names a file, or already holds one of ``outputs``, the files a run writes there."""
     if output_dir.resolve().is_relative_to(REPO_ROOT):
         raise ValueError(f"--output_dir {output_dir} lies inside the repository {REPO_ROOT}: name one outside it")
+    if output_dir.exists() and not output_dir.is_dir():
+        raise ValueError(f"--output_dir {output_dir} names a file: name a directory")
     if taken := [path.name for path in outputs if path.exists()]:
         raise ValueError(f"--output_dir {output_dir} already holds {', '.join(taken)}: name a new directory")

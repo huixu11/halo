@@ -1,7 +1,7 @@
 """One end-to-end run of SparkPilot episodes, apart from Modal: the vLLM server's argument list, the command each
-policy's episodes run under, refused flags laid over the served one that rewire it, the acceptance check that reads
-the episodes back, the eval rows a served policy plays, and the backends and PySpark release the Spark service runs
-on."""
+policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the run,
+the acceptance check that reads the episodes back, the eval rows a served policy plays, and the backends and PySpark
+release the Spark service runs on."""
 
 from __future__ import annotations
 
@@ -32,6 +32,11 @@ TUNABLE_EPISODE_FLAGS = ("--max_tokens", "--max_workers")
 # eval_env.py flags the command leaves out that would replace part of it: the trajectories output in place of
 # --save_trajectories, and the server's key in place of $VLLM_API_KEY.
 _REPLACING_EPISODE_FLAGS = ("--trajectory_dir", "--api_key")
+# The flags the server's command passes that a run may set again to tune the server.
+TUNABLE_SERVE_FLAGS = ("--max-num-seqs",)
+# vllm serve flags the command leaves out that would replace part of it: the server's key in place of $VLLM_API_KEY,
+# and the address it listens on, which the tunnel reaches.
+_REPLACING_SERVE_FLAGS = ("--api-key", "--host")
 
 
 def build_serve_command(
@@ -120,19 +125,53 @@ def build_episodes_command(
     ]
 
 
+def _reject_rewiring(
+    option: str, extra_args: Sequence[str], wired: set[str], tunes: str, *, fold_underscores: bool = False
+) -> None:
+    """Raises ValueError when ``extra_args``, the flags ``option`` lays over a command, name one of ``wired``, whole,
+    as ``--flag=value`` or by a prefix a parser would expand to it, each ``_`` read as ``-`` when
+    ``fold_underscores``. The refusal points at ``tunes``, what such flags may tune."""
+    named = [part.partition("=")[0] for part in extra_args if part.startswith("--")]
+    rewiring = [
+        name
+        for name in named
+        if any(flag.startswith(name.replace("_", "-") if fold_underscores else name) for flag in wired)
+    ]
+    if rewiring:
+        raise ValueError(
+            f"{option} {', '.join(rewiring)}: the run is wired by {', '.join(sorted(wired))}, which the launcher "
+            f"sets; pass only flags that tune {tunes}"
+        )
+
+
 def reject_rewiring_episode_flags(extra_args: Sequence[str]) -> None:
     """Raises ValueError when ``extra_args``, flags laid over the served policy's episodes command, name a flag the
     run is wired by, whole, as ``--flag=value`` or by a prefix argparse would expand to it: every flag the command
     passes but TUNABLE_EPISODE_FLAGS, and the ones that would replace part of it."""
     passed = build_episodes_command(PurePosixPath(), "", "", PurePosixPath(), env_kwargs={})
     wired = {part for part in passed if part.startswith("--")} - set(TUNABLE_EPISODE_FLAGS)
-    wired |= set(_REPLACING_EPISODE_FLAGS)
-    named = [part.partition("=")[0] for part in extra_args if part.startswith("--")]
-    if rewiring := [name for name in named if any(flag.startswith(name) for flag in wired)]:
-        raise ValueError(
-            f"--episodes_args {', '.join(rewiring)}: the run is wired by {', '.join(sorted(wired))}, which the "
-            f"launcher sets; pass only flags that tune the episodes, such as --temperature or --max_tokens"
-        )
+    _reject_rewiring(
+        "--episodes_args",
+        extra_args,
+        wired | set(_REPLACING_EPISODE_FLAGS),
+        "the episodes, such as --temperature or --max_tokens",
+    )
+
+
+def reject_rewiring_serve_flags(extra_args: Sequence[str]) -> None:
+    """Raises ValueError when ``extra_args``, flags laid over the server's command, name a flag the run is wired by,
+    whole, as ``--flag=value``, by a prefix that would expand to it or with ``_`` for ``-``, which vLLM's parser reads
+    alike: every flag the command passes, a chat template's included, but TUNABLE_SERVE_FLAGS, and the ones that would
+    replace part of it."""
+    passed = build_serve_command("", "", 0, max_model_len=0, chat_template="")
+    wired = {part for part in passed if part.startswith("--")} - set(TUNABLE_SERVE_FLAGS)
+    _reject_rewiring(
+        "--serve_args",
+        extra_args,
+        wired | set(_REPLACING_SERVE_FLAGS),
+        "the server, such as --gpu-memory-utilization or --max-num-seqs",
+        fold_underscores=True,
+    )
 
 
 def build_scripted_command(

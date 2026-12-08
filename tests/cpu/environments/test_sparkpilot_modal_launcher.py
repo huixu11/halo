@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 """The SparkPilot Modal launcher: importing it loads only the standard library and its own package, of which it alone
-imports Modal. Loaded in process under a stand-in for Modal, against a repository of one commit, it refuses a bad run
-before it claims its output directory, claims it before the server starts or an episode runs, stops the server however
-the run ends, gives the episodes what start-up leaves of the server's life, and keeps the results before it fails on a
-dead server, a missing report or the check's verdict. No test imports Modal itself."""
+imports Modal, and no `halo run` tool lists it. Loaded in process under a stand-in for Modal, against a repository of
+one commit, it refuses a bad run before it claims its output directory, claims it before the server starts or an
+episode runs, stops the server however the run ends, gives the episodes what start-up leaves of the server's life, and
+keeps the results before it fails on a dead server, a missing report or the check's verdict. No test imports Modal
+itself."""
 
 import ast
 import contextlib
@@ -23,6 +24,7 @@ import pytest
 from scripts.environments.sparkpilot import repository
 from scripts.environments.sparkpilot.episode_run import (
     ACCEPTANCE_SCRIPT,
+    BACKENDS,
     EPISODES_SCRIPT,
     EVAL_ROWS,
     SCRIPTED_SCRIPT,
@@ -108,6 +110,14 @@ def test_of_its_package_the_launcher_alone_imports_modal():
     assert importers == [f"{LAUNCHER.rpartition('.')[2]}.py"]
 
 
+def test_the_launcher_holds_no_text_that_lists_it_as_a_halo_run_tool():
+    source = REPO_ROOT.joinpath(*PACKAGE.split("."), f"{LAUNCHER.rpartition('.')[2]}.py").read_text(encoding="utf-8")
+    assert "__main__" not in source, (
+        "the halo CLI lists a script under scripts/ whose text holds __main__ as a `halo run` tool, and the launcher "
+        "runs only under `modal run`: keep that text out of it, comments included"
+    )
+
+
 def _git(repo, *arguments: str) -> str:
     identity = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
     completed = subprocess.run(["git", "-C", str(repo), *identity, *arguments], check=True, capture_output=True)
@@ -157,17 +167,18 @@ class _Clock:
 
 
 class _Server:
-    """A stand-in for the GPU Sandbox: its output, a tunnel to its port, and its exit code once ``returncode`` is
-    set."""
+    """A stand-in for the GPU Sandbox: its output, a tunnel to its port, its exit code once ``returncode`` is set, from
+    ``stop_at`` on, when Modal stops it, or once it is terminated, and the error each call raises once it is ``gone``."""
 
     def __init__(self, clock, port):
         self.clock, self.port = clock, port
         self.stdout, self.stderr = [], []
         self.returncode = None
+        self.stop_at = None
+        self.gone = None
         self.tunnel_seconds = 0.0
         self.tunnel_timeouts = []
         self.terminated = 0
-        self.terminate_error = None
 
     def tunnels(self, timeout):
         self.tunnel_timeouts.append(timeout)
@@ -175,12 +186,18 @@ class _Server:
         return {self.port: types.SimpleNamespace(url="https://server.modal.host")}
 
     def poll(self):
+        if self.gone is not None:
+            raise self.gone
+        if self.stop_at is not None and self.clock.now >= self.stop_at:
+            return -9
         return self.returncode
 
     def terminate(self):
         self.terminated += 1
-        if self.terminate_error is not None:
-            raise self.terminate_error
+        if self.gone is not None:
+            raise self.gone
+        if self.returncode is None:
+            self.returncode = -15
 
 
 class _World:
@@ -204,6 +221,8 @@ class _World:
         }
         self.episodes_error = None
         self.server_exit_during_episodes = None
+        self.server_gone_after_episodes = None
+        self.create_seconds = 0.0
         self.calls = []
 
     def _note(self, name, *arguments):
@@ -218,6 +237,7 @@ class _World:
 
     def create_sandbox(self, *command, **options):
         self._note("sandbox", command, options)
+        self.clock.now += self.create_seconds
         return self.server
 
     def find_refusal(self, snapshot, command):
@@ -229,6 +249,7 @@ class _World:
         if self.episodes_error is not None:
             raise self.episodes_error
         self.server.returncode = self.server_exit_during_episodes
+        self.server.gone = self.server_gone_after_episodes
         return copy.deepcopy(self.result)
 
     def run(self, *arguments, output_dir=None):
@@ -310,6 +331,14 @@ def test_the_server_reads_the_hf_secret_named_and_lives_up_to_the_longest_time_a
     assert world.record()["hf_secret"] == "hf-token"
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_the_backend_reaches_the_served_episodes_command_the_run_records(world, backend):
+    world.run(*SERVED, "--backend", backend)
+    for command in (world.call("parse")[0], world.call("episodes")[0]):
+        assert json.loads(command[command.index("--env_kwargs") + 1]) == {"backend": backend}
+    assert world.record()["backend"] == backend
+
+
 def test_a_chat_template_ships_to_the_server_as_the_commit_stores_it(world):
     shipped = {}
 
@@ -343,7 +372,8 @@ def test_the_episodes_get_what_start_up_leaves_of_the_servers_life_and_none_is_r
     assert world.call("episodes")[-1] == 5
     assert world.record()["server_startup_seconds"] == 55
 
-    world.calls, world.failed_health_checks, world.server.terminated = [], 12, 0
+    world.calls, world.failed_health_checks = [], 12
+    world.server.terminated, world.server.returncode = 0, None
     with pytest.raises(RuntimeError, match="leaves the episodes no time of --server_minutes 3: raise"):
         world.run(*SERVED, "--server_minutes", "3", output_dir=world.output_dir / "second")
     assert [name for name, _, _ in world.calls] == ["parse", "sandbox"]
@@ -375,6 +405,22 @@ def test_the_servers_start_up_time_counts_from_its_creation_and_a_response_that_
     assert world.server.terminated == 1
 
 
+@pytest.mark.parametrize("stopped_after", [None, 181])
+def test_a_server_not_healthy_when_its_life_ends_is_raised_naming_server_minutes(world, stopped_after):
+    """Its life, here shorter than the start-up time allowed, counts from before the call that creates it, which
+    takes 7 s. Modal counts it from within that call, so it stops the server no sooner than the launcher's count ends:
+    an exit then, as at 181 s, is no crash of the server's own."""
+    start = world.clock.now
+    world.create_seconds = 7
+    world.server.stop_at = None if stopped_after is None else start + stopped_after
+    world.failed_health_checks = 10**6
+    with pytest.raises(RuntimeError, match="not healthy by the end of its --server_minutes 3, when Modal stops it"):
+        world.run(*SERVED, "--server_minutes", "3")
+    assert world.server.tunnel_timeouts == [3 * 60 - 7]
+    assert 0 <= world.clock.now - start - 3 * 60 < 5
+    assert world.server.terminated == 1
+
+
 def test_episodes_that_fail_still_stop_the_server(world):
     world.episodes_error = RuntimeError("eval_env.py exited with 1")
     with pytest.raises(RuntimeError, match="exited with 1"):
@@ -383,11 +429,13 @@ def test_episodes_that_fail_still_stop_the_server(world):
     assert world.record()["finished"] is False
 
 
-def test_the_results_are_kept_when_stopping_the_server_fails(world):
-    world.server.terminate_error = RuntimeError("the sandbox is already gone")
+def test_the_results_are_kept_when_the_sandbox_is_gone_after_the_episodes(world):
+    """Asking it for its exit code and stopping it both raise: neither loses the results, and the code is unknown."""
+    world.server_gone_after_episodes = RuntimeError("the sandbox is already gone")
     world.run(*SERVED)
     assert world.server.terminated == 1
-    assert world.record()["finished"] is True
+    record = world.record()
+    assert (record["finished"], record["server_exit_code"]) == (True, None)
     assert (world.output_dir / "trajectories.jsonl").exists() and (world.output_dir / "report.json").exists()
 
 
@@ -417,6 +465,16 @@ def test_a_check_that_wrote_no_report_fails_the_run_and_keeps_the_trajectories(w
     assert not (world.output_dir / "report.json").exists()
     record = world.record()
     assert (record["finished"], record["acceptance_error"]) == (True, "acceptance.py exited with 1:\nValueError")
+
+
+def test_a_run_whose_server_died_and_whose_check_wrote_no_report_fails_naming_both(world):
+    world.server_exit_during_episodes = 137
+    world.result |= {"report": None, "acceptance_error": "acceptance.py exited with 1:\nValueError", "verdict": 1}
+    with pytest.raises(SystemExit) as exited:
+        world.run(*SERVED)
+    assert "the vLLM server exited with 137 before the episodes ended" in exited.value.code
+    assert "the acceptance check wrote no report: acceptance.py exited with 1:\nValueError" in exited.value.code
+    assert world.record()["finished"] is True
 
 
 def test_an_episodes_command_its_scripts_parser_refuses_claims_nothing_so_the_fixed_one_reruns_there(world, capsys):
@@ -465,6 +523,10 @@ def _hold_a_run(world):
     (world.output_dir / "run.json").write_text("another run\n", encoding="utf-8")
 
 
+def _make_the_output_dir_a_file(world):
+    world.output_dir.write_text("", encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("arguments", "prepare", "refusal"),
     [
@@ -472,12 +534,14 @@ def _hold_a_run(world):
         (("--policy", "scripted", "--model", "m"), None, "--model: not a flag of --policy scripted"),
         (("--policy", "served"), None, "--policy served needs --model"),
         ((*SERVED, "--max_model_len", "4096"), None, "--max_model_len 4096: a turn may generate 4096 tokens"),
-        ((*SERVED, "--server_minutes", "0"), None, "--server_minutes 0: the server lives from 1 to 240 minutes"),
-        ((*SERVED, "--server_minutes", "241"), None, "--server_minutes 241: the server lives from 1 to 240"),
+        ((*SERVED, "--server_minutes", "2"), None, "--server_minutes 2: the server lives from 3 to 240 minutes"),
+        ((*SERVED, "--server_minutes", "241"), None, "--server_minutes 241: the server lives from 3 to 240"),
         (("--policy", "scripted", "--commit", "no-such-ref"), None, "--commit no-such-ref names no commit"),
         (SERVED, _drop_the_check, f"holds no {ACCEPTANCE_SCRIPT}: pass a --commit holding every script"),
         (SERVED, _change_the_launchers_directory, "differs from commit"),
         (SERVED, _hold_a_run, "already holds run.json: name a new directory"),
+        (SERVED, _make_the_output_dir_a_file, "names a file: name a directory"),
+        ((*SERVED, "--serve_args", "--port 9000"), None, "--serve_args --port: the run is wired"),
         ((*SERVED, "--episodes_args", "--save elsewhere.jsonl"), None, "--episodes_args --save: the run is wired"),
         ((*SERVED, "--chat_template", "missing.jinja"), None, "holds no file missing.jinja"),
         ((*SERVED, "--rows_per_job", "2"), None, "start from a config failure for a, b; pass a smaller"),
@@ -517,12 +581,13 @@ def test_the_run_record_is_claimed_exclusively_so_a_run_that_got_there_first_kee
 class _Container:
     """The commands the episodes container runs, answered in place of running them: Java's version, the episodes,
     which write their trajectories unless they run past their time or fail, and the check, which writes its report
-    unless told not to."""
+    and exits with its ``verdict`` unless told not to report."""
 
     def __init__(self, run_dir):
         self.run_dir = run_dir
         self.episodes_outcome = 0
         self.reports = True
+        self.verdict = 0
         self.commands = []
 
     def run(self, command, **options):
@@ -533,7 +598,7 @@ class _Container:
             if not self.reports:
                 return subprocess.CompletedProcess(command, 1, "", "Traceback (most recent call last):\nValueError\n")
             (self.run_dir / "report.json").write_text(json.dumps(REPORT), encoding="utf-8")
-            return subprocess.CompletedProcess(command, 0, "", "")
+            return subprocess.CompletedProcess(command, self.verdict, "", "")
         if self.episodes_outcome == "timeout":
             raise subprocess.TimeoutExpired(command, options["timeout"])
         (self.run_dir / "trajectories.jsonl").write_text(TRAJECTORIES, encoding="utf-8")
@@ -578,6 +643,15 @@ def test_the_episodes_container_returns_the_trajectories_when_the_check_wrote_no
     assert f"{ACCEPTANCE_SCRIPT} --trajectories" in result["acceptance_error"]
     assert result["acceptance_error"].endswith("exited with 1:\nTraceback (most recent call last):\nValueError")
     assert not (container.run_dir / launcher.ROWS_FILE).exists()
+
+
+def test_the_episodes_container_returns_the_report_and_the_checks_code_when_no_episode_closed_the_loop(
+    launcher, container
+):
+    container.verdict = 1
+    result = launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
+    assert (result["trajectories"], result["report"], result["acceptance_error"]) == (TRAJECTORIES, REPORT, None)
+    assert result["verdict"] == 1
 
 
 def test_episodes_that_run_past_their_time_raise_naming_the_flags_that_give_them_more(launcher, container):
