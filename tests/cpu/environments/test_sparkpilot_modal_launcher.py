@@ -133,12 +133,22 @@ def _rows_file(rows):
     return "".join(f"{json.dumps(row)}\n" for row in rows)
 
 
+def _keep_modal_options(**options):
+    """A stand-in for ``app.function``: its decorator leaves the function as written, with ``options`` on it."""
+
+    def decorate(function):
+        function.modal_options = options
+        return function
+
+    return decorate
+
+
 @pytest.fixture
 def launcher(monkeypatch):
     """The launcher, loaded in process under a stand-in for Modal whose decorators leave each function as written."""
     modal = mock.MagicMock()
-    for decorator in (modal.App.return_value.function, modal.App.return_value.local_entrypoint):
-        decorator.return_value = lambda function: function
+    modal.App.return_value.function.side_effect = _keep_modal_options
+    modal.App.return_value.local_entrypoint.return_value = lambda function: function
     monkeypatch.setitem(sys.modules, "modal", modal)
     # Set here, so the setdefault the launcher runs at import leaves this process's environment as it was.
     monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
@@ -451,10 +461,27 @@ def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_comman
     command, rows, api_key, timeout_s = world.call("episodes")
     trajectories = world.launcher.RUN_DIR / world.launcher.TRAJECTORIES_FILE
     assert command == build_scripted_command(trajectories, env_kwargs={"backend": "replay"}, **given)
-    assert (rows, api_key, timeout_s) == (None, None, world.launcher.SCRIPTED_TIMEOUT_S)
+    assert (rows, api_key, timeout_s) == (None, None, world.launcher.DEFAULT_SCRIPTED_MINUTES * 60)
     record = world.record()
     assert (record["finished"], record["server_image"]) == (True, None)
+    assert record["scripted_minutes"] == world.launcher.DEFAULT_SCRIPTED_MINUTES
     assert record["spark_job_ids"] == [episode["id"] for episode in REPORT["episodes"]]
+
+
+def test_the_scripted_episodes_run_up_to_the_minutes_given_which_the_run_record_keeps(world):
+    longest = world.launcher.MAX_SERVER_MINUTES
+    world.run("--policy", "scripted", "--scripted_minutes", str(longest))
+    command, _, _, timeout_s = world.call("episodes")
+    trajectories = world.launcher.RUN_DIR / world.launcher.TRAJECTORIES_FILE
+    assert command == build_scripted_command(trajectories, env_kwargs={"backend": "live"})
+    assert timeout_s == longest * 60
+    assert world.record()["scripted_minutes"] == longest
+
+
+def test_the_episodes_container_outlives_the_longest_episodes_by_its_overhead(launcher):
+    """Modal's limit on the container leaves the check its time after episodes given the longest time allowed."""
+    longest = launcher.MAX_SERVER_MINUTES * 60
+    assert launcher.run_episodes.modal_options["timeout"] >= longest + launcher.CONTAINER_OVERHEAD_S
 
 
 def _change_the_launchers_directory(world):
@@ -482,6 +509,7 @@ def _hold_a_run(world):
         ((*SERVED, "--num_examples", "2"), None, "--num_examples: not a flag of --policy served"),
         ((*SERVED, "--scripted_policy", "rules"), None, "--scripted_policy: not a flag of --policy served"),
         ((*SERVED, "--start", "any"), None, "--start: not a flag of --policy served"),
+        ((*SERVED, "--scripted_minutes", "90"), None, "--scripted_minutes: not a flag of --policy served"),
         (("--policy", "scripted", "--scripted_policy", "model"), None, "--scripted_policy: invalid choice: 'model'"),
         (("--policy", "scripted", "--start", "config"), None, "--start: invalid choice: 'config'"),
         (("--policy", "scripted", "--model", "m"), None, "--model: not a flag of --policy scripted"),
@@ -489,6 +517,17 @@ def _hold_a_run(world):
         ((*SERVED, "--max_model_len", "4096"), None, "--max_model_len 4096: a turn may generate 4096 tokens"),
         ((*SERVED, "--server_minutes", "0"), None, "--server_minutes 0: the server lives from 1 to 240 minutes"),
         ((*SERVED, "--server_minutes", "241"), None, "--server_minutes 241: the server lives from 1 to 240"),
+        (
+            ("--policy", "scripted", "--scripted_minutes", "0"),
+            None,
+            "--scripted_minutes 0: the scripted episodes run from 1 to 240 minutes",
+        ),
+        (
+            ("--policy", "scripted", "--scripted_minutes", "241"),
+            None,
+            "--scripted_minutes 241: the scripted episodes run from 1 to 240 minutes",
+        ),
+        (("--policy", "scripted", "--num_examples", "-1"), None, "--num_examples -1: pass how many eval rows to play"),
         (("--policy", "scripted", "--commit", "no-such-ref"), None, "--commit no-such-ref names no commit"),
         (SERVED, _drop_the_check, f"holds no {ACCEPTANCE_SCRIPT}: pass a --commit holding every script"),
         (SERVED, _change_the_launchers_directory, "differs from commit"),
@@ -597,8 +636,11 @@ def test_the_episodes_container_returns_the_trajectories_when_the_check_wrote_no
 
 def test_episodes_that_run_past_their_time_raise_naming_the_flags_that_give_them_more(launcher, container):
     container.episodes_outcome = "timeout"
-    with pytest.raises(RuntimeError, match="ran past its 30 s and was stopped. It writes its trajectories only once"):
+    stopped = "ran past its 30 s and was stopped. It writes its trajectories only once"
+    with pytest.raises(RuntimeError, match=stopped) as raised:
         launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
+    assert "raise --server_minutes or lower --rows_per_job (--policy served)" in str(raised.value)
+    assert "raise --scripted_minutes or lower --num_examples (--policy scripted)" in str(raised.value)
     assert [command[1] for command, _ in container.commands] == ["-version", EPISODES_SCRIPT]
 
 

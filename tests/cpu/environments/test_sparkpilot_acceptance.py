@@ -7,6 +7,7 @@ model writes one, decides the loop as the check states; the command's exit code 
 import asyncio
 import copy
 import json
+import re
 import sys
 import types
 from pathlib import PurePosixPath
@@ -185,8 +186,16 @@ def test_the_scripted_examples_are_the_ones_the_served_episodes_command_builds_f
     assert build_examples(rows) == generic_env_eval.build_column_examples(eval_env.parse_args())
 
 
-def test_the_rerun_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script():
-    done = [{"role": "user", "content": "task"}]
+@pytest.mark.parametrize(
+    "task",
+    [
+        [{"role": "user", "content": "task"}],
+        [{"role": "system", "content": "You fix Spark jobs."}, {"role": "user", "content": "task"}],
+    ],
+    ids=["task", "system message then task"],
+)
+def test_the_rerun_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script(task):
+    done = list(task)
     for turn, (text, calls) in enumerate(SCRIPTED_TURNS):
         completion = asyncio.run(scripted_completion(resolve_rerun_turn, messages=done)).model_dump()
         (choice,) = completion["choices"]
@@ -448,21 +457,27 @@ def test_the_scripted_rows_are_the_first_the_start_admits_in_file_order_and_0_ta
 
 
 @pytest.mark.parametrize("start", ["fault", "any"])
-def test_a_negative_count_or_one_past_the_rows_the_start_admits_is_refused(start):
+def test_every_row_the_start_admits_is_played_and_one_more_or_a_negative_count_is_refused(start):
     rows = _eval_rows()
+    admitted = [row for row in rows if start == "any" or row["fault"] != "none"]
+    assert select_scripted_rows(rows, start, len(admitted)) == admitted
+    refusal = (
+        f"--num_examples {len(admitted) + 1}: --start {start} admits {len(admitted)} of the {len(rows)} rows; pass "
+        f"--num_examples {len(admitted)} or fewer, or 0 to play every one"
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        select_scripted_rows(rows, start, len(admitted) + 1)
     with pytest.raises(ValueError, match="--num_examples -1: pass how many rows to play"):
         select_scripted_rows(rows, start, -1)
-    admitted = len(select_scripted_rows(rows, start, 0))
-    refusal = f"--num_examples {admitted + 1}: the rows hold {admitted} that --start {start} admits"
-    with pytest.raises(ValueError, match=refusal):
-        select_scripted_rows(rows, start, admitted + 1)
 
 
 def test_rows_none_of_which_the_start_admits_are_refused_whatever_the_count():
     configs = [row for row in _eval_rows() if row["fault"] == "none"]
+    refusal = f"--start fault admits none of the {len(configs)} rows: pass another --start, or a --dataset"
     for count in (0, 1):
-        with pytest.raises(ValueError, match="the rows hold 0 that --start fault admits"):
+        with pytest.raises(ValueError, match=re.escape(refusal)) as refused:
             select_scripted_rows(configs, "fault", count)
+        assert "--num_examples" not in str(refused.value)
 
 
 if __name__ == "__main__":

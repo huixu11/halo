@@ -71,11 +71,11 @@ REPAIR_RULES = (
         _build_largest_repair("spark.executor.memory", "an executor ran out of heap memory"),
     ),
 )
-# Taken once no rule names a cause and an unchanged rerun failed again.
+# Taken once no rule has a change left to make and an unchanged rerun failed again.
 LAST_RESORT = ConfigRepair(
     "spark.sql.autoBroadcastJoinThreshold",
     "-1",
-    "no error named the cause and an unchanged rerun failed again, so broadcast joins were turned off",
+    "no rule had a change left to make and an unchanged rerun failed again, so broadcast joins were turned off",
 )
 
 
@@ -106,9 +106,16 @@ def _policy_calls(messages: list[dict[str, Any]]) -> list[_PolicyCall]:
 
 
 def _current_config(calls: list[_PolicyCall]) -> dict[str, str]:
-    """The config the first call, get_summary, listed, with the policy's set_config calls laid over it."""
-    config = dict(_CONFIG_LINE.findall(calls[0].result))
-    return config | {call.arguments["key"]: call.arguments["value"] for call in calls if call.name == "set_config"}
+    """The config the first call, get_summary, listed, with the policy's set_config calls laid over it. Raises
+    RuntimeError when that list holds no value for a key the rules read."""
+    listed = dict(_CONFIG_LINE.findall(calls[0].result))
+    if missing := sorted(({rule.repair.key for rule in REPAIR_RULES} | {LAST_RESORT.key}) - listed.keys()):
+        raise RuntimeError(
+            f"get_summary's result lists no value for {', '.join(missing)}, which the repair rules read: the result "
+            f"was cut before its config block ended, or no longer prints its '  <key> = <value>' lines; raise the "
+            f"environment's max_observation_chars, or update _CONFIG_LINE to the lines it prints"
+        )
+    return listed | {call.arguments["key"]: call.arguments["value"] for call in calls if call.name == "set_config"}
 
 
 def _plain_reruns(calls: list[_PolicyCall]) -> int:
@@ -132,7 +139,10 @@ def _fixed_answer(calls: list[_PolicyCall]) -> str:
     rules on the calls before the change finds again."""
     repairs = [_next_repair(calls[:index]) for index, call in enumerate(calls) if call.name == "set_config"]
     if not repairs:
-        return "The first run failed on a transient fault, not on its config, and a rerun of the same job succeeded."
+        return (
+            "No rule had a change to make for the first run's report, and a rerun with no change succeeded, which "
+            "points to a transient fault."
+        )
     changes = "; ".join(f"{repair.key} = {repair.value}, because {repair.cause}" for repair in repairs)
     return f"The last rerun succeeded after these config changes: {changes}."
 
@@ -148,16 +158,14 @@ def _build_tool_call(index: int, name: str, arguments: dict[str, Any] | None = N
 
 def resolve_repair_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """The rules' next assistant turn after a chat-completions request's ``messages``: its text and its tool calls, one
-    call, or none on the final answer. Raises RuntimeError when the last call came back as a tool error."""
+    call, or none on the final answer, which follows any call that came back as a tool error. Raises RuntimeError when
+    get_summary's result lists no value for a key the rules read."""
     calls = _policy_calls(messages)
     if not calls:
         return "", [_build_tool_call(0, "get_summary")]
     last = calls[-1]
     if last.result.startswith(TOOL_ERROR_PREFIX):
-        raise RuntimeError(
-            f"the repair rules' {last.name} call came back as a tool error, {last.result!r}: the rules and the Spark "
-            f"tools disagree, so fix REPAIR_RULES or the environment options the episode runs under"
-        )
+        return f'The job is not fixed: the {last.name} call was refused with "{last.result}".', []
     if last.name == "set_config":
         return "", [_build_tool_call(len(calls), "rerun")]
     if last.name == "rerun" and _report_line(last.result, "SUCCEEDED"):
@@ -166,4 +174,4 @@ def resolve_repair_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[
         return "", [_build_tool_call(len(calls), "set_config", {"key": repair.key, "value": repair.value})]
     if not _plain_reruns(calls):
         return "", [_build_tool_call(len(calls), "rerun")]
-    return "The job is not fixed: the last rerun still fails and no rule names its cause.", []
+    return "The job is not fixed: the last rerun still fails and the rules have no change left to try.", []

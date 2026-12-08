@@ -8,6 +8,7 @@ import gzip
 import json
 import sys
 from pathlib import PurePosixPath
+from typing import get_args
 
 import pytest
 
@@ -21,11 +22,11 @@ from scripts.environments.sparkpilot.episode_run import (
     EPISODES_SCRIPT,
     EVAL_ROWS,
     PYSPARK_VERSION,
-    SCRIPTED_POLICIES,
     SCRIPTED_SCRIPT,
-    SCRIPTED_STARTS,
     TUNABLE_EPISODE_FLAGS,
     TURN_MAX_TOKENS,
+    ScriptedPolicy,
+    ScriptedStart,
     build_acceptance_command,
     build_episodes_command,
     build_scripted_command,
@@ -173,8 +174,16 @@ def test_the_scripted_command_parses_under_its_parser_and_keeps_its_defaults_whe
 
 
 def test_the_scripted_policies_and_starts_are_the_ones_the_scripted_command_plays():
-    assert sorted(SCRIPTED_POLICIES) == sorted(scripted_episodes.POLICY_TURNS)
-    assert sorted(SCRIPTED_STARTS) == sorted(scripted_episodes.START_FILTERS)
+    assert sorted(get_args(ScriptedPolicy)) == sorted(scripted_episodes.POLICY_TURNS)
+    assert sorted(get_args(ScriptedStart)) == sorted(scripted_episodes.START_FILTERS)
+
+
+@pytest.mark.parametrize(("flag", "value"), [("--policy", "model"), ("--start", "config")])
+def test_the_scripted_command_refuses_a_policy_or_start_it_does_not_play(flag, value, capsys):
+    with pytest.raises(SystemExit) as exited:
+        scripted_episodes.parse_args([flag, value, "--save_trajectories", "x"])
+    assert exited.value.code == 2
+    assert f"argument {flag}: invalid choice: '{value}'" in capsys.readouterr().err
 
 
 def test_the_acceptance_command_parses_under_its_parser():

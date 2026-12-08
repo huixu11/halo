@@ -9,7 +9,7 @@ from the repository root:
         [--server_minutes <n>] [--serve_args "<vllm serve flags>"] [--episodes_args "<eval_env.py flags>"] \\
         [--backend live|replay] --output_dir <dir>
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--scripted_policy rerun|rules] \\
-        [--start fault|any] [--num_examples <n>] [--backend live|replay] --output_dir <dir>
+        [--start fault|any] [--num_examples <n>] [--scripted_minutes <n>] [--backend live|replay] --output_dir <dir>
 
 claims run.json in the output directory once the episodes command parses, before the server starts or an episode
 runs, writes trajectories.jsonl, report.json and the finished run.json there, and exits non-zero when the check wrote
@@ -34,7 +34,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, get_args
 
 import modal
 
@@ -44,10 +44,10 @@ from scripts.environments.sparkpilot.episode_run import (
     EPISODES_SCRIPT,
     EVAL_ROWS,
     PYSPARK_VERSION,
-    SCRIPTED_POLICIES,
     SCRIPTED_SCRIPT,
-    SCRIPTED_STARTS,
     TURN_MAX_TOKENS,
+    ScriptedPolicy,
+    ScriptedStart,
     build_acceptance_command,
     build_episodes_command,
     build_scripted_command,
@@ -78,13 +78,13 @@ DEFAULT_GPU = "H100"
 DEFAULT_MAX_MODEL_LEN = 32768
 DEFAULT_ROWS_PER_JOB = 1
 DEFAULT_SERVER_MINUTES = 45
-# The longest a server may live, which also bounds the episodes container's time.
+# The longest a server may live and the scripted episodes may run, which bounds the episodes container's time.
 MAX_SERVER_MINUTES = 240
 PORT = 8000
 # A cold start pulls the vLLM image and the weights before vLLM loads the model and captures its graphs.
 SERVER_STARTUP_TIMEOUT_S = 30 * 60
-# The scripted policy's episodes, which no server's life bounds.
-SCRIPTED_TIMEOUT_S = 60 * 60
+# Minutes the scripted policy's episodes may run, which no server's life bounds.
+DEFAULT_SCRIPTED_MINUTES = 60
 # Beyond the episodes' own time limit: unpacking the commit, the acceptance check and returning the results.
 CONTAINER_OVERHEAD_S = 120
 # Unpacking the commit and importing eval_env.py to parse the episodes command.
@@ -147,7 +147,7 @@ def find_episodes_refusal(snapshot: bytes, command: list[str]) -> str | None:
     return "\n".join((parsed.stderr + parsed.stdout).splitlines()[-LOG_TAIL_LINES:])
 
 
-@app.function(image=episodes_image, cpu=4.0, memory=12 * 1024, timeout=MAX_SERVER_MINUTES * 60)
+@app.function(image=episodes_image, cpu=4.0, memory=12 * 1024, timeout=MAX_SERVER_MINUTES * 60 + CONTAINER_OVERHEAD_S)
 def run_episodes(
     snapshot: bytes, command: list[str], rows: bytes | None, api_key: str | None, timeout_s: float
 ) -> dict[str, Any]:
@@ -170,7 +170,7 @@ def run_episodes(
         raise RuntimeError(
             f"{shlex.join(command)} ran past its {timeout_s:.0f} s and was stopped. It writes its trajectories only "
             f"once every episode finished, so the run keeps none: raise --server_minutes or lower --rows_per_job "
-            f"(--policy served), or lower --num_examples (--policy scripted)"
+            f"(--policy served), or raise --scripted_minutes or lower --num_examples (--policy scripted)"
         ) from None
     if episodes.returncode != 0:
         raise RuntimeError(f"{shlex.join(command)} exited with {episodes.returncode}; its output is above")
@@ -313,12 +313,16 @@ def _play_served(
     return result, played
 
 
-def _play_scripted(snapshot: bytes, command: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Plays the scripted policy's episodes ``command``. Returns what ``run_episodes`` returns and the fields this
-    policy adds to the run record: the rows played are the report's, since the scripted command selects them."""
-    result = run_episodes.remote(snapshot, command, None, None, SCRIPTED_TIMEOUT_S)
+def _play_scripted(
+    snapshot: bytes, command: list[str], scripted_minutes: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Plays the scripted policy's episodes ``command`` for at most ``scripted_minutes`` minutes. Returns what
+    ``run_episodes`` returns and the fields this policy adds to the run record: the rows played are the report's,
+    since the scripted command selects them."""
+    result = run_episodes.remote(snapshot, command, None, None, scripted_minutes * 60)
     report = result["report"]
     played = {
+        "scripted_minutes": scripted_minutes,
         "episodes_command": command,
         "spark_job_ids": None if report is None else [episode["id"] for episode in report["episodes"]],
     }
@@ -402,13 +406,13 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
         "scripted": [
             scripted.add_argument(
                 "--scripted_policy",
-                choices=SCRIPTED_POLICIES,
+                choices=get_args(ScriptedPolicy),
                 help="The scripted command's --policy: rerun reruns the job unchanged, rules repairs its config by "
                 "fixed rules (default: the scripted command's own).",
             ),
             scripted.add_argument(
                 "--start",
-                choices=SCRIPTED_STARTS,
+                choices=get_args(ScriptedStart),
                 help="The scripted command's --start: fault plays the eval rows that start from an injected fault, any "
                 "every eval row (default: the scripted command's own).",
             ),
@@ -417,6 +421,12 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
                 type=int,
                 help="Eval rows played, the first that --start admits; 0 plays every one (default: the scripted "
                 "command's own).",
+            ),
+            scripted.add_argument(
+                "--scripted_minutes",
+                type=int,
+                help=f"Minutes the scripted episodes may run before they are stopped, at most {MAX_SERVER_MINUTES} "
+                f"(default: {DEFAULT_SCRIPTED_MINUTES}).",
             ),
         ],
     }
@@ -450,6 +460,19 @@ def main(*arguments: str) -> None:
         if served and options.server_minutes is not None and not 1 <= options.server_minutes <= MAX_SERVER_MINUTES:
             raise ValueError(
                 f"--server_minutes {options.server_minutes}: the server lives from 1 to {MAX_SERVER_MINUTES} minutes"
+            )
+        if not served and options.num_examples is not None and options.num_examples < 0:
+            raise ValueError(
+                f"--num_examples {options.num_examples}: pass how many eval rows to play, or 0 to play every one"
+            )
+        if (
+            not served
+            and options.scripted_minutes is not None
+            and not 1 <= options.scripted_minutes <= MAX_SERVER_MINUTES
+        ):
+            raise ValueError(
+                f"--scripted_minutes {options.scripted_minutes}: the scripted episodes run from 1 to "
+                f"{MAX_SERVER_MINUTES} minutes"
             )
         commit = resolve_commit(options.commit)
         reject_missing_scripts(commit, [EPISODES_SCRIPT if served else SCRIPTED_SCRIPT, ACCEPTANCE_SCRIPT])
@@ -491,7 +514,8 @@ def main(*arguments: str) -> None:
             start=options.start,
             num_examples=options.num_examples,
         )
-        play = functools.partial(_play_scripted, snapshot, command)
+        scripted_minutes = DEFAULT_SCRIPTED_MINUTES if options.scripted_minutes is None else options.scripted_minutes
+        play = functools.partial(_play_scripted, snapshot, command, scripted_minutes)
     record = {
         "commit": commit,
         "policy": options.policy,

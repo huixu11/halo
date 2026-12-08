@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 _SPARK_SERVICE_PACKAGE = "halo.environments.tasks.sparkpilot_service"
 # The eval rows the Spark service package ships, by their path from the repository root.
@@ -26,16 +26,17 @@ TURN_MAX_TOKENS = 4096
 EPISODE_WORKERS = 4
 EPISODES_SCRIPT = "scripts/environments/inference/eval_env.py"
 SCRIPTED_SCRIPT = "scripts/environments/sparkpilot/scripted_episodes.py"
-# The scripted command's policies: rerun reruns the job unchanged, rules repairs its config by fixed rules.
-SCRIPTED_POLICIES = ("rerun", "rules")
-# The rows the scripted command plays from: those that start from an injected fault, or any row.
-SCRIPTED_STARTS = ("fault", "any")
 ACCEPTANCE_SCRIPT = "scripts/environments/sparkpilot/acceptance.py"
 # The flags the served policy's episodes command passes that a run may set again to tune its episodes.
 TUNABLE_EPISODE_FLAGS = ("--max_tokens", "--max_workers")
 # eval_env.py flags the command leaves out that would replace part of it: the trajectories output in place of
 # --save_trajectories, and the server's key in place of $VLLM_API_KEY.
 _REPLACING_EPISODE_FLAGS = ("--trajectory_dir", "--api_key")
+
+# The scripted command's policies: rerun reruns the job unchanged, rules repairs its config by fixed rules.
+ScriptedPolicy = Literal["rerun", "rules"]
+# The rows the scripted command plays from: those that start from an injected fault, or any row.
+ScriptedStart = Literal["fault", "any"]
 
 
 def build_serve_command(
@@ -143,8 +144,8 @@ def build_scripted_command(
     trajectories: PurePosixPath,
     *,
     env_kwargs: Mapping[str, Any],
-    policy: str | None = None,
-    start: str | None = None,
+    policy: ScriptedPolicy | None = None,
+    start: ScriptedStart | None = None,
     num_examples: int | None = None,
 ) -> list[str]:
     """The scripted ``policy``'s episodes on the first ``num_examples`` eval rows that ``start`` admits, recorded in
