@@ -14,16 +14,21 @@ from collections.abc import Sequence
 from statistics import mean
 from typing import Any
 
-from openai import APIStatusError, APITimeoutError
-
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY
 from halo.environments.episodes.messages import Trajectory
-from halo.environments.rollouts.episode_loop import describe_exception, is_context_overflow
+from halo.environments.rollouts.episode_loop import describe_exception
 from halo.environments.tasks.sparkpilot import SparkInfraError, SparkPilotEnvironment, sparkpilot_score
 from halo.environments.tools.accounting import SUCCESSFUL_TOOL_CALLS_KEY, TOTAL_TOOL_CALLS_KEY
 
 from .client import EVAL_PATH, build_environment
-from .offline import Policy, openai_policy, require_distinct_job_ids, verify_run_settings, watch_tool_parser
+from .offline import (
+    Policy,
+    is_request_fault,
+    openai_policy,
+    require_distinct_job_ids,
+    verify_run_settings,
+    watch_tool_parser,
+)
 
 EXECUTION = {
     "replay": "replay: each rerun returned a run recorded on real Spark; no Spark ran during the evaluation",
@@ -46,13 +51,6 @@ _OUTCOME_FIELDS = (
     "fixable",
     "escalated",
 )
-
-
-def _is_request_fault(exc: BaseException) -> bool:
-    """A request the episode's own length broke: a timeout, or a prompt past the served context."""
-    return isinstance(exc, APITimeoutError) or (
-        isinstance(exc, APIStatusError) and is_context_overflow(exc.status_code, exc.message)
-    )
 
 
 def _graded(env: SparkPilotEnvironment, trajectory: Trajectory, record: dict[str, Any]) -> dict[str, Any]:
@@ -97,7 +95,7 @@ async def run_episode(
             try:
                 (turn,) = await policy(step.observation, tools, 1)
             except Exception as e:  # the policy server failed: record the episode, keep evaluating
-                if not _is_request_fault(e):
+                if not is_request_fault(e):
                     record["error"] = describe_exception(e)
                     return record
                 record["request_fault"] = describe_exception(e)

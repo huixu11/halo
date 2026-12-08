@@ -13,10 +13,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import APIStatusError, APITimeoutError, AsyncOpenAI
 
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY
 from halo.environments.episodes.messages import EnvStep, Trajectory
+from halo.environments.rollouts.episode_loop import is_context_overflow
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY, SparkPilotEnvironment, sparkpilot_score
 from halo.inference.response import ENGINE_CUT_FINISH_REASONS
 
@@ -103,6 +104,13 @@ def _turn_from_choice(choice: Any) -> Turn:
         tool_calls=tool_calls,
         reasoning=reasoning or None,
         finish_reason=choice.finish_reason or "stop",
+    )
+
+
+def is_request_fault(exc: BaseException) -> bool:
+    """A request the episode's own length broke: a timeout, or a prompt past the served context."""
+    return isinstance(exc, APITimeoutError) or (
+        isinstance(exc, APIStatusError) and is_context_overflow(exc.status_code, exc.message)
     )
 
 
@@ -227,7 +235,8 @@ async def _branch(
 ) -> tuple[dict[str, Any], float] | None:
     """The candidate's message as the environment recorded it, and the reward of the episode continued after it;
     ``None`` when the replay did not reach the candidate's turn, for an untrainable turn and for an episode graded
-    invalid. Appends the episode's grade and SFT rows to ``episodes``."""
+    invalid. A continuation a request fault (``is_request_fault``) broke ends unfinished. Appends the episode's grade
+    and SFT rows to ``episodes``."""
     episode_id, step = await _replay(env, row, [*trunk, candidate])
     try:
         messages = step.trajectory.messages
@@ -237,7 +246,12 @@ async def _branch(
             return None
         message = messages[turn_index].to_dict(include_thinking=True)
         while not step.done:
-            (turn,) = await policy(step.observation, tools, 1)
+            try:
+                (turn,) = await policy(step.observation, tools, 1)
+            except Exception as e:
+                if not is_request_fault(e):
+                    raise
+                break  # an episode its own length broke ends unfinished, as the evaluation grades it
             (step,) = await env.step_async([episode_id], [turn.content], [turn.step_context()])
         if step.info.get(EPISODE_INVALID_KEY):
             return None
@@ -259,7 +273,7 @@ async def collect_task(
 ) -> list[dict[str, Any]]:
     """The offline GRPO rows of one dataset row: one per branched turn, at most ``branch_turns``. Every scored
     branch's grade and SFT rows are appended to ``episodes``. The trunk grows by the first candidate whose branch
-    scored, and stops when none did."""
+    scored, and stops when none did or a request fault broke the sampling of the group."""
     tools = env.get_tools_schema()
     trunk: list[Turn] = []
     rows = []
@@ -269,7 +283,13 @@ async def collect_task(
         if step.done:
             break
         prompt = step.observation
-        candidates = [c for c in await policy(prompt, tools, group_size) if not c.cut]
+        try:
+            sampled = await policy(prompt, tools, group_size)
+        except Exception as e:
+            if not is_request_fault(e):
+                raise
+            break
+        candidates = [c for c in sampled if not c.cut]
         if not candidates:
             break
         branches = await asyncio.gather(

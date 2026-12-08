@@ -7,7 +7,9 @@ import itertools
 import json
 from functools import partial
 
+import httpx
 import pytest
+from openai import BadRequestError
 
 from halo.data.chat_render import render_chat_template
 from halo.data.conversation import chat_template_kwargs
@@ -109,6 +111,43 @@ def test_invalid_branches_are_dropped(env):
     env.client.outcome = outcome
     # The trap branch grades invalid and the cut turn is dropped: one candidate left, so no group.
     assert asyncio.run(offline.collect_task(env, ROW, _policy, group_size=3, branch_turns=1)) == []
+
+
+def _overflow():
+    response = httpx.Response(400, request=httpx.Request("POST", "http://server/v1/chat/completions"))
+    return BadRequestError(
+        "This model's maximum context length is 32768 tokens. However, your prompt contains at least 32769 input "
+        "tokens.",
+        response=response,
+        body=None,
+    )
+
+
+def test_context_overflow_ends_the_branch_unfinished_not_the_run(env):
+    """The fix's continuation overflows: its branch scores as unfinished (below the trap's completed episode), and
+    the overflow sampling the next group ends the task with the rows it has."""
+
+    async def policy(messages, tools, n):
+        if len(messages) == 1:
+            return [FIX, TRAP][:n]
+        if messages[1]["tool_calls"][0]["function"]["name"] == "set_config":
+            raise _overflow()
+        return await _policy(messages, tools, n)
+
+    episodes = []
+    rows = asyncio.run(offline.collect_task(env, ROW, policy, group_size=2, branch_turns=3, episodes=episodes))
+    assert [row["turn"] for row in rows] == [0]
+    fix_reward, trap_reward = rows[0]["rewards"]
+    assert fix_reward < 0.5 and trap_reward < 0.5
+    assert sorted(grade for grade, _ in episodes) == [0.0, 0.0]
+
+
+def test_other_policy_errors_propagate(env):
+    async def policy(messages, tools, n):
+        raise RuntimeError("server down")
+
+    with pytest.raises(RuntimeError, match="server down"):
+        asyncio.run(offline.collect_task(env, ROW, policy, group_size=2, branch_turns=1))
 
 
 def test_sft_rows_keep_well_scored_episodes_once(env):
