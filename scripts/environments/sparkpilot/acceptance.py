@@ -14,8 +14,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from halo.environments.episodes.episode_keys import COMPLETED_KEY
-from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY
+from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY, EPISODE_INVALID_REASON_KEY
+from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, read_trajectories_jsonl
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.log import configure_cli_logging
@@ -39,10 +39,11 @@ def _tool_calls(messages: list[dict[str, Any]]) -> list[tuple[dict[str, Any], in
 
 
 def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
-    """What one episode line of a trajectories file shows. It closes the loop when it holds a tool call, a Spark run
-    (a ``rerun`` call whose result is no tool error), an assistant turn after a call's result and the outcome the
-    environment judged it on; an episode its driver lost (a generation error) never does. It is fixed when it closes
-    the loop and its last rerun produced the job's correct result."""
+    """What one episode line of a trajectories file shows. It closes the loop when it holds a Spark run (a ``rerun``
+    call whose result is no tool error), an assistant turn after that run's result and the outcome the environment
+    judged it on, and the environment did not mark it invalid; an episode its driver lost (a generation error) or
+    recorded without its trajectory never does. It is fixed when it closes the loop, completed, and its last rerun
+    produced the job's correct result."""
     messages = record.get("messages") or []
     calls = _tool_calls(messages)
     names = [(call.get("function") or {}).get("name") for call, _ in calls]
@@ -57,58 +58,61 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
     last_turn = max(
         (index for index, message in enumerate(messages) if message.get("role") == "assistant"), default=-1
     )
-    answered = bool(results) and last_turn > min(results)
+    answered = bool(spark_runs) and last_turn > min(spark_runs)
     info = record.get("info") or {}
     outcome = info.get(SPARK_OUTCOME_KEY)
+    # The reason the eval records on an invalid sample, with its fallback.
+    invalid = str(info.get(EPISODE_INVALID_REASON_KEY, "episode invalid")) if info.get(EPISODE_INVALID_KEY) else None
     judged = None
-    if outcome is not None:
+    if outcome is not None or invalid is not None:
         judged = {
             "completed": bool(info.get(COMPLETED_KEY)),
+            "invalid": invalid,
             "reward": record.get("reward"),
-            "final_status": outcome.get("final_status"),
-            "final_correct": outcome.get("final_correct"),
+            "final_status": (outcome or {}).get("final_status"),
+            "final_correct": (outcome or {}).get("final_correct"),
         }
     generation_error = record.get(GENERATION_ERROR_KEY)
-    closes_loop = generation_error is None and bool(calls) and bool(spark_runs) and answered and judged is not None
+    closes_loop = generation_error is None and answered and outcome is not None and invalid is None
     return {
         "index": record.get("index"),
         "id": record.get("id"),
         "group": record.get("group"),
         "sample_index": record.get("sample_index"),
+        "recorded": "messages" in record,
         "generation_error": generation_error,
         "tool_calls": {"count": len(calls), "names": names},
-        "spark_runs": {"count": len(spark_runs), "outcome_reruns": None if outcome is None else outcome.get("reruns")},
-        "observations": {"count": len(results), "answered": answered},
+        "spark_runs": {
+            "count": len(spark_runs),
+            "answered": answered,
+            "outcome_reruns": None if outcome is None else outcome.get("reruns"),
+        },
+        "observations": {"count": len(results)},
         "judged": judged,
         "closes_loop": closes_loop,
-        "fixed": closes_loop and bool(outcome.get("final_correct")),
+        "fixed": closes_loop and judged["completed"] and bool(judged["final_correct"]),
     }
 
 
-def build_report(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """The report on a run's episode lines: how many episodes show each fact, and each episode's facts."""
+def build_report(meta: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+    """The report on a run's meta line and episode lines: the environment options the run played under, how many
+    episodes show each fact, and each episode's facts."""
     episodes = [episode_facts(record) for record in records]
+    judged = [episode["judged"] for episode in episodes if episode["judged"] is not None]
     totals = {
         "episodes": len(episodes),
+        "unrecorded": sum(not episode["recorded"] for episode in episodes),
         "generation_errors": sum(episode["generation_error"] is not None for episode in episodes),
         "with_tool_calls": sum(episode["tool_calls"]["count"] > 0 for episode in episodes),
         "with_spark_runs": sum(episode["spark_runs"]["count"] > 0 for episode in episodes),
-        "with_answered_observations": sum(episode["observations"]["answered"] for episode in episodes),
-        "judged": sum(episode["judged"] is not None for episode in episodes),
+        "with_answered_spark_runs": sum(episode["spark_runs"]["answered"] for episode in episodes),
+        "judged": len(judged),
+        "completed": sum(facts["completed"] for facts in judged),
+        "invalid": sum(facts["invalid"] is not None for facts in judged),
         "closed_loop": sum(episode["closes_loop"] for episode in episodes),
         "fixed": sum(episode["fixed"] for episode in episodes),
     }
-    return {"totals": totals, "episodes": episodes}
-
-
-def read_episode_records(path: Path) -> list[dict[str, Any]]:
-    """The episode lines of the trajectories file at ``path``. Raises ValueError when the file does not open with the
-    meta line every trajectories file starts with."""
-    with path.open(encoding="utf-8") as file:
-        lines = [json.loads(line) for line in file if line.strip()]
-    if not lines or lines[0].get("type") != "meta":
-        raise ValueError(f"{path} does not open with a meta line: pass the file --save_trajectories writes")
-    return [line for line in lines[1:] if line.get("type") == "episode"]
+    return {"env_kwargs": meta.get("env_kwargs"), "totals": totals, "episodes": episodes}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -123,10 +127,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """0 when at least one episode closed the loop, else 1."""
+    """0 when at least one episode closed the loop, else 1. Raises ValueError when the trajectories file does not open
+    with the meta line every trajectories file starts with."""
     configure_cli_logging()
     args = parse_args(argv)
-    report = build_report(read_episode_records(Path(args.trajectories)))
+    meta, records = read_trajectories_jsonl(args.trajectories)
+    if not meta:
+        raise ValueError(
+            f"{args.trajectories} does not open with a meta line: pass the file --save_trajectories writes"
+        )
+    report = build_report(meta, records)
     text = json.dumps(report, indent=2)
     print(text)
     if args.output_path:

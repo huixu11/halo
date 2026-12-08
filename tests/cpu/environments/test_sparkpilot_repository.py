@@ -1,12 +1,16 @@
 #!/usr/bin/env python
 """The repository as the SparkPilot Modal launcher ships it: a ref resolved to its commit or refused, a commit refused
-when it lacks a script the run executes, a file read as the commit stores it, the commit's snapshot holding each file
-as committed whatever the checkout's line-ending conversion, unpacked over a workspace it leaves holding that commit
-alone, the environment a command of it runs in, and the output directory refused inside the repository or over an
-earlier result."""
+when it lacks a script the run executes, the launcher's directory refused where the working tree differs from the
+commit, a file read as the commit stores it, the commit's snapshot holding its files, modes and links as committed
+whatever attributes the repository sets, unpacked over a workspace it leaves holding that commit alone, the
+environment a command of it runs in, and the output directory refused inside the repository or over an earlier result."""
 
+import io
 import re
 import subprocess
+import tarfile
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
 
 import pytest
 
@@ -15,6 +19,7 @@ from scripts.environments.sparkpilot.repository import (
     build_snapshot,
     build_workspace_env,
     read_committed_file,
+    reject_changed_files,
     reject_missing_scripts,
     reject_output_dir,
     resolve_commit,
@@ -23,12 +28,26 @@ from scripts.environments.sparkpilot.repository import (
 
 SCRIPT = b"#!/bin/sh\necho ok\n"
 MODULE = b"VALUE = 1\n"
+# A commit's author and committer times, apart so a snapshot stamped with the author's is told from one stamped right.
+AUTHORED = datetime(2001, 2, 3, 4, 5, 6, tzinfo=UTC)
+COMMITTED = datetime(2002, 3, 4, 5, 6, 7, tzinfo=UTC)
 
 
-def _git(repo, *arguments: str) -> str:
+def _git(repo, *arguments: str, stdin: bytes | None = None) -> str:
     identity = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
-    completed = subprocess.run(["git", "-C", str(repo), *identity, *arguments], check=True, capture_output=True)
+    completed = subprocess.run(
+        ["git", "-C", str(repo), *identity, *arguments], input=stdin, check=True, capture_output=True
+    )
     return completed.stdout.decode().strip()
+
+
+def _members(snapshot: bytes) -> dict[str, tuple[tarfile.TarInfo, bytes | None]]:
+    """Each member of the gzipped tar ``snapshot`` by name, with its bytes when it is a file."""
+    with tarfile.open(fileobj=io.BytesIO(snapshot), mode="r:gz") as archive:
+        return {
+            member.name: (member, archive.extractfile(member).read() if member.isfile() else None)
+            for member in archive.getmembers()
+        }
 
 
 @pytest.fixture
@@ -69,6 +88,109 @@ def test_a_commit_is_refused_naming_each_script_it_lacks_whatever_the_checkout_h
     refusal = f"commit {first} holds no new.sh, pkg: pass a --commit holding every script the run executes"
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         reject_missing_scripts(first, ["run.sh", "new.sh", "pkg/module.py", "pkg"], repo)
+
+
+def _modify(repo):
+    (repo / "pkg" / "module.py").write_bytes(b"VALUE = 2\n")
+
+
+def _delete(repo):
+    (repo / "pkg" / "module.py").unlink()
+
+
+def _stage_a_new_file(repo):
+    (repo / "pkg" / "rows.json").write_bytes(b"[]\n")
+    _git(repo, "add", "pkg/rows.json")
+
+
+def _add_an_untracked_module(repo):
+    (repo / "pkg" / "extra.py").write_bytes(MODULE)
+
+
+@pytest.mark.parametrize(
+    ("change", "path"),
+    [
+        (_modify, "pkg/module.py"),
+        (_delete, "pkg/module.py"),
+        (_stage_a_new_file, "pkg/rows.json"),
+        (_add_an_untracked_module, "pkg/extra.py"),
+    ],
+)
+def test_the_launchers_directory_is_refused_where_the_working_tree_differs_from_the_commit(repo, change, path):
+    head = resolve_commit("HEAD", repo)
+    # Not differences: the checkout's own line endings, an untracked file Modal does not ship, a change elsewhere.
+    (repo / "pkg" / "module.py").write_bytes(MODULE.replace(b"\n", b"\r\n"))
+    (repo / "pkg" / "notes.txt").write_bytes(b"notes\n")
+    (repo / "run.sh").write_bytes(b"changed\n")
+    reject_changed_files(head, PurePosixPath("pkg"), repo)
+    change(repo)
+    refusal = f"the working tree's pkg/ differs from commit {head} at {path}: the launcher runs from the working tree"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
+        reject_changed_files(head, PurePosixPath("pkg"), repo)
+
+
+def test_the_launchers_directory_is_refused_against_a_commit_whose_copy_differs_from_the_checkouts(repo):
+    first = resolve_commit("HEAD", repo)
+    _modify(repo)
+    _git(repo, "commit", "-q", "-am", "two")
+    reject_changed_files(resolve_commit("HEAD", repo), PurePosixPath("pkg"), repo)
+    with pytest.raises(ValueError, match=f"differs from commit {first} at pkg/module.py: "):
+        reject_changed_files(first, PurePosixPath("pkg"), repo)
+
+
+def test_the_snapshot_holds_each_file_as_committed_whatever_attributes_the_repository_sets(repo):
+    """Attributes in the commit's tree and in the repository's info/attributes, over a checkout that turns LF into
+    CRLF: applied, export-ignore would drop a file and eol=crlf rewrite the others."""
+    (repo / ".gitattributes").write_bytes(b"module.py export-ignore\n*.sh text eol=crlf\n")
+    _git(repo, "add", ".gitattributes")
+    _git(repo, "commit", "-q", "-m", "attributes")
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "attributes").write_bytes(b"* text eol=crlf\n")
+    head = resolve_commit("HEAD", repo)
+    paths = _git(repo, "ls-tree", "-r", "--name-only", head).splitlines()
+    assert sorted(paths) == [".gitattributes", "pkg/module.py", "run.sh"]
+    snapshot = {name: content for name, (_, content) in _members(build_snapshot(head, repo)).items()}
+    assert snapshot == {path: read_committed_file(head, path, repo) for path in paths}
+
+
+def test_the_snapshot_keeps_modes_and_links_takes_the_committer_time_and_leaves_out_submodules(repo, monkeypatch):
+    monkeypatch.setenv("GIT_AUTHOR_DATE", AUTHORED.isoformat())
+    monkeypatch.setenv("GIT_COMMITTER_DATE", COMMITTED.isoformat())
+    (repo / "tool.sh").write_bytes(SCRIPT)
+    _git(repo, "add", "tool.sh")
+    _git(repo, "update-index", "--chmod=+x", "tool.sh")
+    target = _git(repo, "hash-object", "-w", "--stdin", stdin=b"pkg/module.py")
+    _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{target},link")
+    _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{resolve_commit('HEAD', repo)},vendor/lib")
+    _git(repo, "commit", "-q", "-m", "modes")
+    snapshot = build_snapshot(resolve_commit("HEAD", repo), repo)
+    members = {name: member for name, (member, _) in _members(snapshot).items()}
+    assert sorted(members) == ["link", "pkg/module.py", "run.sh", "tool.sh"]
+    modes = {name: member.mode for name, member in members.items() if member.isfile()}
+    assert modes == {"pkg/module.py": 0o644, "run.sh": 0o644, "tool.sh": 0o755}
+    assert members["link"].issym() and members["link"].linkname == "pkg/module.py"
+    assert {member.mtime for member in members.values()} == {int(COMMITTED.timestamp())}
+
+
+def _commit_odd_file(repo, sha):
+    """A commit whose tree holds ``odd.txt`` as the blob ``sha``, whatever object git stores under it, if any."""
+    _git(repo, "read-tree", "HEAD")
+    _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{sha},odd.txt")
+    return _git(repo, "commit-tree", _git(repo, "write-tree", "--missing-ok"), "-p", "HEAD", "-m", "odd")
+
+
+def test_a_file_whose_blob_git_answers_with_another_object_or_none_is_refused(repo):
+    missing, tree = "1" * 40, _git(repo, "rev-parse", "HEAD^{tree}")
+    for sha, answer in ((missing, "missing"), (tree, f"tree {_git(repo, 'cat-file', '-s', tree)}")):
+        commit = _commit_odd_file(repo, sha)
+        refusal = f"git cat-file answered '{sha} {answer}' for the blob {sha} at odd.txt of commit {commit}: "
+        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
+            build_snapshot(commit, repo)
+
+
+def test_a_snapshot_of_a_commit_git_cannot_read_is_refused(repo):
+    with pytest.raises(ValueError, match=f"^git cannot read commit {'0' * 40}: fatal: "):
+        build_snapshot("0" * 40, repo)
 
 
 def test_a_file_reads_as_the_commit_stores_it_and_a_path_it_holds_no_file_at_is_refused(repo):

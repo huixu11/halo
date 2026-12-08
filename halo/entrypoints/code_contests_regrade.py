@@ -8,7 +8,7 @@ from functools import cache
 from typing import Any
 
 from halo.environments.registry import build_environment
-from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY
+from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, read_trajectories_jsonl
 from halo.environments.tasks.coding.code_contests import (
     DEFAULT_EVAL_PROTOCOL,
     DEFAULT_REASONING_EFFORT,
@@ -42,20 +42,6 @@ def validate_meta(path: str, meta: dict[str, Any]) -> None:
             f"stamped by scripts/environments/inference/eval_code_contests.py; trajectories from "
             f"eval_env.py carry the generic eval meta (no adapter/language) and cannot be re-graded."
         )
-
-
-def read_trajectories(path: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """``(meta, episodes)``; line 1 is the meta record."""
-    meta: dict[str, Any] = {}
-    episodes: list[dict[str, Any]] = []
-    with open(path) as fh:
-        for i, line in enumerate(fh):
-            record = json.loads(line)
-            if i == 0 and record.get("type") == "meta":
-                meta = record
-            else:
-                episodes.append(record)
-    return meta, episodes
 
 
 @cache
@@ -192,7 +178,7 @@ def display_language(language: str | list[str]) -> str:
 def regrade_file(path: str, workers: int) -> dict[str, Any]:
     """Re-grade one file. An episode recorded with a ``generation_error`` stopped on the driver's fault, carries no
     verdict and leaves ``n``, as it leaves the eval's scores."""
-    meta, recorded = read_trajectories(path)
+    meta, recorded = read_trajectories_jsonl(path)
     validate_meta(path, meta)
     episodes = [episode for episode in recorded if not episode.get(GENERATION_ERROR_KEY)]
     payloads = build_payloads(meta)

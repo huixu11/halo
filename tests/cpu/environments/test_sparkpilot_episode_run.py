@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo: each command
-parses under the parser of the script it runs, the served rows are each job's first config failures, and the values
-the launcher keeps apart from Halo match the ones Halo holds."""
+parses under the parser of the script it runs, a flag laid over the episodes command that would rewire the run is
+refused, the served rows are each job's first config failures, and the values the launcher keeps apart from Halo match
+the ones Halo and the model's release hold."""
 
 import gzip
 import json
@@ -21,11 +22,13 @@ from scripts.environments.sparkpilot.episode_run import (
     EVAL_ROWS,
     PYSPARK_VERSION,
     SCRIPTED_SCRIPT,
+    TUNABLE_EPISODE_FLAGS,
     TURN_MAX_TOKENS,
     build_acceptance_command,
     build_episodes_command,
     build_scripted_command,
     build_serve_command,
+    reject_rewiring_episode_flags,
     select_rows,
 )
 from tests.common.repo import REPO_ROOT
@@ -39,17 +42,12 @@ def _flag(command, name):
     return command[command.index(name) + 1]
 
 
-def test_the_server_serves_the_model_by_name_with_nemotrons_parsers_and_a_template_only_when_given():
+def test_the_server_serves_the_model_by_name_with_a_template_only_when_given():
     command = build_serve_command("org/model", "served", 8000, max_model_len=32768)
     assert command[:3] == ["vllm", "serve", "org/model"]
     assert _flag(command, "--served-model-name") == "served"
     assert _flag(command, "--max-model-len") == "32768"
     assert _flag(command, "--port") == "8000"
-    assert _flag(command, "--dtype") == "bfloat16"
-    assert _flag(command, "--tool-call-parser") == "qwen3_coder"
-    assert _flag(command, "--reasoning-parser") == "nemotron_v3"
-    assert _flag(command, "--mamba-ssm-cache-dtype") == "float32"
-    assert "--enable-auto-tool-choice" in command
     assert "--chat-template" not in command
 
     templated = build_serve_command("org/model", "served", 8000, max_model_len=32768, chat_template="/t/chat.jinja")
@@ -57,10 +55,13 @@ def test_the_server_serves_the_model_by_name_with_nemotrons_parsers_and_a_templa
     assert [part for part in templated if part not in ("--chat-template", "/t/chat.jinja")] == command
 
 
-def test_extra_server_flags_come_last_so_they_override_the_launchers():
-    extra = ["--max-num-seqs", "8", "--gpu-memory-utilization", "0.8"]
-    command = build_serve_command("org/model", "served", 8000, max_model_len=32768, extra_args=extra)
-    assert command[-len(extra) :] == extra
+def test_the_server_holds_the_weights_and_the_ssm_state_in_the_dtypes_the_lightning_release_declares():
+    # The release's config.json as tests/common stores it, read as a file: tests.common.nemotron_h imports the model
+    # stack to read it.
+    config = json.loads((REPO_ROOT / "tests/common/nemotron_h_lightning_config.json").read_text(encoding="utf-8"))
+    command = build_serve_command("org/model", "served", 8000, max_model_len=32768)
+    assert _flag(command, "--dtype") == config["dtype"]
+    assert _flag(command, "--mamba-ssm-cache-dtype") == config["mamba_ssm_cache_dtype"]
 
 
 def test_the_server_holds_as_many_sequences_as_the_episodes_keep_in_flight(monkeypatch):
@@ -102,6 +103,49 @@ def test_the_episodes_command_parses_under_eval_envs_own_parser(monkeypatch):
     assert args.model == "org/model"
     assert args.max_tokens == TURN_MAX_TOKENS
     assert args.save_trajectories == str(TRAJECTORIES)
+
+
+def _parsed(monkeypatch, extra=()):
+    command = build_episodes_command(
+        ROWS, "org/model", "https://server.modal.host", TRAJECTORIES, env_kwargs={"backend": "live"}
+    )
+    monkeypatch.setattr(sys, "argv", [*command[1:], *extra])
+    return vars(eval_env.parse_args())
+
+
+def test_flags_that_tune_the_episodes_pass_and_change_only_what_they_tune(monkeypatch):
+    extra = ["--max_tokens", "2048", "--max_workers=2", "--temp", "0.2", "--top_p", "0.9", "--num_s", "2"]
+    reject_rewiring_episode_flags(extra)
+    launched, tuned = _parsed(monkeypatch), _parsed(monkeypatch, extra)
+    assert {name for name in launched if launched[name] != tuned[name]} == {
+        "max_tokens",
+        "max_workers",
+        "temperature",
+        "top_p",
+        "num_samples",
+    }
+
+
+_PASSED_FLAGS = [
+    part
+    for part in build_episodes_command(ROWS, "m", "https://s", TRAJECTORIES, env_kwargs={})
+    if part.startswith("--") and part not in TUNABLE_EPISODE_FLAGS
+]
+
+
+@pytest.mark.parametrize("flag", [*_PASSED_FLAGS, "--trajectory_dir", "--api_key"])
+def test_a_flag_the_run_is_wired_by_is_refused_with_its_value_apart_or_joined(flag):
+    for extra in ([flag, "x"], [f"{flag}=x"], ["--temperature", "0.2", flag, "x"]):
+        with pytest.raises(ValueError, match=rf"--episodes_args {flag}: the run is wired by .*{flag}"):
+            reject_rewiring_episode_flags(extra)
+
+
+def test_an_abbreviation_eval_envs_parser_expands_to_a_wired_flag_is_refused(monkeypatch):
+    assert _parsed(monkeypatch, ["--save", "elsewhere.jsonl"])["save_trajectories"] == "elsewhere.jsonl"
+    assert _parsed(monkeypatch, ["--ap", "key"])["api_key"] == "key"
+    for abbreviation in ("--save", "--save=elsewhere.jsonl", "--ap", "--mo", "--env_k", "--traj"):
+        with pytest.raises(ValueError, match=f"--episodes_args {abbreviation.partition('=')[0]}: "):
+            reject_rewiring_episode_flags([abbreviation, "x"])
 
 
 @pytest.mark.parametrize("num_examples", [None, 3])
@@ -151,6 +195,13 @@ def test_select_rows_refuses_a_count_some_job_cannot_fill():
         select_rows(rows, 2)
     with pytest.raises(ValueError, match="at least one row of each job"):
         select_rows(rows, 0)
+
+
+@pytest.mark.parametrize("column", ["job", "fault"])
+def test_select_rows_refuses_a_row_that_names_no_job_or_fault(column):
+    rows = [_row("a"), {key: value for key, value in _row("b").items() if key != column}]
+    with pytest.raises(ValueError, match=rf"eval row 'b\|none\|r0' holds no {column}: pass a --commit"):
+        select_rows(rows, 1)
 
 
 def test_one_row_per_job_of_the_eval_rows_is_each_jobs_first_config_failure():

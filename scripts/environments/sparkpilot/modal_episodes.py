@@ -1,23 +1,27 @@
 """SparkPilot end to end on Modal: a policy plays episodes against the Spark service, and the acceptance check reads
 them back. Under ``--policy served`` a GPU Sandbox serves the model with vLLM behind a Modal tunnel and ``eval_env.py``
 plays it; under ``--policy scripted`` ``scripted_episodes.py`` plays without a model. Episodes and check run in a CPU
-container of the Halo image with Java 17 and PySpark added, from a `git archive` of one commit. Usage, from the
-repository root:
+container of the Halo image with Java 17 and PySpark added, from one commit's files as the commit stores them. Usage,
+from the repository root:
 
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy served --model <hub id> \\
-        [--chat_template <path in the commit>] [--rows_per_job <n>] [--server_minutes <n>] \\
-        [--serve_args "<vllm serve flags>"] [--episodes_args "<eval_env.py flags>"] [--backend live|replay] \\
-        --output_dir <dir>
+        [--chat_template <path in the commit>] [--hf_secret <modal secret>] [--rows_per_job <n>] \\
+        [--server_minutes <n>] [--serve_args "<vllm serve flags>"] [--episodes_args "<eval_env.py flags>"] \\
+        [--backend live|replay] --output_dir <dir>
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--num_examples <n>] \\
         [--backend live|replay] --output_dir <dir>
 
-writes trajectories.jsonl, report.json and run.json to the output directory and exits 1 when no episode closed the
-loop."""
+claims run.json in the output directory once the episodes command parses, before the server starts or an episode
+runs, writes trajectories.jsonl, report.json and the finished run.json there, and exits non-zero when the check wrote
+no report, the server died before the episodes ended, or no episode closed the loop."""
 
 from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
+import functools
+import http.client
 import importlib.metadata
 import json
 import os
@@ -28,7 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -46,6 +50,7 @@ from scripts.environments.sparkpilot.episode_run import (
     build_episodes_command,
     build_scripted_command,
     build_serve_command,
+    reject_rewiring_episode_flags,
     select_rows,
 )
 from scripts.environments.sparkpilot.repository import (
@@ -53,6 +58,7 @@ from scripts.environments.sparkpilot.repository import (
     build_snapshot,
     build_workspace_env,
     read_committed_file,
+    reject_changed_files,
     reject_missing_scripts,
     reject_output_dir,
     resolve_commit,
@@ -64,16 +70,23 @@ HALO_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 # The Java release the replay table was recorded on, which a live rerun's PySpark runs on.
 JAVA_PACKAGE = "openjdk-17-jre-headless"
+# This launcher's package, which Modal ships from the working tree.
+PACKAGE = "scripts.environments.sparkpilot"
 DEFAULT_GPU = "H100"
 DEFAULT_MAX_MODEL_LEN = 32768
 DEFAULT_ROWS_PER_JOB = 1
 DEFAULT_SERVER_MINUTES = 45
+# The longest a server may live, which also bounds the episodes container's time.
+MAX_SERVER_MINUTES = 240
 PORT = 8000
 # A cold start pulls the vLLM image and the weights before vLLM loads the model and captures its graphs.
 SERVER_STARTUP_TIMEOUT_S = 30 * 60
-EPISODES_TIMEOUT_S = 60 * 60
+# The scripted policy's episodes, which no server's life bounds.
+SCRIPTED_TIMEOUT_S = 60 * 60
 # Beyond the episodes' own time limit: unpacking the commit, the acceptance check and returning the results.
 CONTAINER_OVERHEAD_S = 120
+# Unpacking the commit and importing eval_env.py to parse the episodes command.
+PARSE_TIMEOUT_S = 10 * 60
 LOG_TAIL_LINES = 80
 HF_CACHE_VOLUME = "sparkpilot-hf-cache"
 HF_CACHE_MOUNT = PurePosixPath("/hf-cache")
@@ -85,6 +98,16 @@ ROWS_FILE = "rows.jsonl"
 TRAJECTORIES_FILE = "trajectories.jsonl"
 REPORT_FILE = "report.json"
 RUN_FILE = "run.json"
+# Runs the parse_args of the script after it on the arguments after that, its module loaded under a name other than
+# __main__ so nothing else runs; a parse that exits, -h included, exits non-zero.
+_PARSE_ONLY = (
+    "import runpy, sys\n"
+    "sys.argv = sys.argv[1:]\n"
+    "try:\n"
+    "    runpy.run_path(sys.argv[0], run_name='parse_only')['parse_args']()\n"
+    "except SystemExit as exit_:\n"
+    "    sys.exit(exit_.code or 2)\n"
+)
 
 # Image Builder 2025.06 keeps Modal's runtime apart from each image's Python packages (human-docs/modal.md).
 os.environ.setdefault("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
@@ -94,7 +117,7 @@ episodes_image = (
     .entrypoint([])
     .apt_install(JAVA_PACKAGE)
     .uv_pip_install(f"pyspark=={PYSPARK_VERSION}")
-    .add_local_python_source("scripts.environments.sparkpilot")
+    .add_local_python_source(PACKAGE)
 )
 # A Sandbox runs the server as `docker run` would, with no Modal Python in the container: the image's PYTHONPATH puts
 # its own sitecustomize ahead of the one a Modal function needs to import its dependencies.
@@ -104,12 +127,33 @@ hf_cache = modal.Volume.from_name(HF_CACHE_VOLUME, create_if_missing=True, versi
 app = modal.App("sparkpilot-episodes", include_source=False)
 
 
-@app.function(image=episodes_image, cpu=4.0, memory=12 * 1024, timeout=EPISODES_TIMEOUT_S + CONTAINER_OVERHEAD_S)
-def run_episodes(snapshot: bytes, command: list[str], rows: bytes | None, api_key: str | None) -> dict[str, Any]:
-    """Runs the episodes ``command`` and then the acceptance check from the commit in the gzipped tar ``snapshot``,
-    unpacked over an emptied workspace, with ``rows`` as the run's rows file when given and ``api_key`` as the
-    server's key. Returns the trajectories, the report, the check's exit code and the Java and PySpark releases the
-    container holds; raises when the episodes command fails or the check writes no report."""
+@app.function(image=episodes_image, cpu=1.0, memory=4 * 1024, timeout=PARSE_TIMEOUT_S)
+def find_episodes_refusal(snapshot: bytes, command: list[str]) -> str | None:
+    """The refusal of the episodes ``command`` by its script's own parser, from the commit in the gzipped tar
+    ``snapshot`` unpacked over an emptied workspace, or None when the command parses."""
+    unpack_snapshot(snapshot, WORKSPACE)
+    python, script, *arguments = command
+    parsed = subprocess.run(
+        [python, "-c", _PARSE_ONLY, script, *arguments],
+        cwd=WORKSPACE,
+        env=build_workspace_env(WORKSPACE),
+        capture_output=True,
+        text=True,
+    )
+    if parsed.returncode == 0:
+        return None
+    return "\n".join((parsed.stderr + parsed.stdout).splitlines()[-LOG_TAIL_LINES:])
+
+
+@app.function(image=episodes_image, cpu=4.0, memory=12 * 1024, timeout=MAX_SERVER_MINUTES * 60)
+def run_episodes(
+    snapshot: bytes, command: list[str], rows: bytes | None, api_key: str | None, timeout_s: float
+) -> dict[str, Any]:
+    """Runs the episodes ``command`` for at most ``timeout_s`` seconds and then the acceptance check from the commit in
+    the gzipped tar ``snapshot``, unpacked over an emptied workspace, with ``rows`` as the run's rows file when given
+    and ``api_key`` as the server's key. Returns the trajectories, the report or, when the check wrote none, the tail of
+    its output, the check's exit code and the Java and PySpark releases the container holds; raises when the episodes
+    command fails or runs past ``timeout_s``."""
     java = subprocess.run(["java", "-version"], capture_output=True, text=True, check=True).stderr.splitlines()[0]
     unpack_snapshot(snapshot, WORKSPACE)
     run_dir = Path(RUN_DIR)
@@ -117,18 +161,28 @@ def run_episodes(snapshot: bytes, command: list[str], rows: bytes | None, api_ke
     if rows is not None:
         (run_dir / ROWS_FILE).write_bytes(rows)
     env = build_workspace_env(WORKSPACE) | ({} if api_key is None else {"VLLM_API_KEY": api_key})
-    # Its output streams to `modal run`, which prints it as the episodes go.
-    episodes = subprocess.run(command, cwd=WORKSPACE, env=env, timeout=EPISODES_TIMEOUT_S)
+    try:
+        # Its output streams to `modal run`, which prints it as the episodes go.
+        episodes = subprocess.run(command, cwd=WORKSPACE, env=env, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            f"{shlex.join(command)} ran past its {timeout_s:.0f} s and was stopped. It writes its trajectories only "
+            f"once every episode finished, so the run keeps none: raise --server_minutes or lower --rows_per_job "
+            f"(--policy served), or lower --num_examples (--policy scripted)"
+        ) from None
     if episodes.returncode != 0:
         raise RuntimeError(f"{shlex.join(command)} exited with {episodes.returncode}; its output is above")
     acceptance_command = build_acceptance_command(RUN_DIR / TRAJECTORIES_FILE, RUN_DIR / REPORT_FILE)
     acceptance = subprocess.run(acceptance_command, cwd=WORKSPACE, env=env, capture_output=True, text=True)
-    if not (run_dir / REPORT_FILE).exists():
+    reported = (run_dir / REPORT_FILE).exists()
+    acceptance_error = None
+    if not reported:
         output = "\n".join((acceptance.stderr + acceptance.stdout).splitlines()[-LOG_TAIL_LINES:])
-        raise RuntimeError(f"{shlex.join(acceptance_command)} exited with {acceptance.returncode}:\n{output}")
+        acceptance_error = f"{shlex.join(acceptance_command)} exited with {acceptance.returncode}:\n{output}"
     return {
         "trajectories": (run_dir / TRAJECTORIES_FILE).read_text(encoding="utf-8"),
-        "report": json.loads((run_dir / REPORT_FILE).read_text(encoding="utf-8")),
+        "report": json.loads((run_dir / REPORT_FILE).read_text(encoding="utf-8")) if reported else None,
+        "acceptance_error": acceptance_error,
         "verdict": acceptance.returncode,
         "java_version": java,
         "pyspark_version": importlib.metadata.version("pyspark"),
@@ -143,16 +197,17 @@ def _keep_tail(stream: Iterable[str], tail: collections.deque[str], api_key: str
 
 
 def _wait_until_healthy(
-    server: modal.Sandbox, url: str, readers: list[threading.Thread], tail: collections.deque[str]
-) -> None:
-    """Returns once the server answers ``url``/health; raises with the tail of its output when it exits first or is
-    still not healthy SERVER_STARTUP_TIMEOUT_S after it was created."""
-    deadline = time.monotonic() + SERVER_STARTUP_TIMEOUT_S
+    server: modal.Sandbox, created: float, readers: list[threading.Thread], tail: collections.deque[str]
+) -> str:
+    """The server's URL once it answers there on /health. Raises with the tail of its output when it exits first or is
+    still not healthy SERVER_STARTUP_TIMEOUT_S after ``created``, the monotonic time it was created at."""
+    deadline = created + SERVER_STARTUP_TIMEOUT_S
+    url = server.tunnels(timeout=int(deadline - time.monotonic()))[PORT].url
     while server.poll() is None and time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(f"{url}/health", timeout=10):
-                return
-        except OSError:
+                return url
+        except (OSError, http.client.HTTPException):
             time.sleep(5)
     if server.poll() is None:
         raise RuntimeError(f"the vLLM server was not healthy after {SERVER_STARTUP_TIMEOUT_S} s:\n" + "\n".join(tail))
@@ -166,16 +221,17 @@ def _play_served(
     snapshot: bytes,
     rows: list[Mapping[str, Any]],
     template: bytes | None,
-    env_kwargs: Mapping[str, Any],
+    serve_args: list[str],
+    build_command: Callable[[str], list[str]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Serves ``options.model`` on a GPU Sandbox, with ``template`` as its chat template when given, and plays
-    ``rows`` against it. Returns what ``run_episodes`` returns and the fields this policy adds to the run record; the
-    Sandbox is terminated however the run ends."""
+    """Serves ``options.model`` on a GPU Sandbox, with ``template`` as its chat template when given and ``serve_args``
+    after the launcher's flags, and plays ``rows`` against it with the episodes command ``build_command`` builds for
+    the server's URL. Returns what ``run_episodes`` returns and the fields this policy adds to the run record, the
+    server's exit code when it exited before the episodes ended among them; the Sandbox is terminated however the run
+    ends."""
     gpu = DEFAULT_GPU if options.gpu is None else options.gpu
     max_model_len = DEFAULT_MAX_MODEL_LEN if options.max_model_len is None else options.max_model_len
     server_minutes = DEFAULT_SERVER_MINUTES if options.server_minutes is None else options.server_minutes
-    # Split before the server starts, so a malformed string costs no GPU time.
-    episodes_args = shlex.split(options.episodes_args or "")
     # A fresh key per run, which only the server and the episodes command ever hold.
     api_key = secrets.token_urlsafe(32)
     print(
@@ -196,7 +252,7 @@ def _play_served(
             PORT,
             max_model_len=max_model_len,
             chat_template=chat_template,
-            extra_args=shlex.split(options.serve_args or ""),
+            extra_args=serve_args,
         )
         server = modal.Sandbox.create(
             *serve_command,
@@ -206,6 +262,7 @@ def _play_served(
             volumes={HF_CACHE_MOUNT.as_posix(): hf_cache},
             # The image turns development mode on, whose routes take no key, and the tunnel is public.
             env={"HF_HOME": HF_CACHE_MOUNT.as_posix(), "VLLM_API_KEY": api_key, "VLLM_SERVER_DEV_MODE": "0"},
+            secrets=[] if options.hf_secret is None else [modal.Secret.from_name(options.hf_secret)],
             encrypted_ports=[PORT],
             # Start-up and episodes together: Modal stops the GPU then, even when this process has died.
             timeout=server_minutes * 60,
@@ -222,32 +279,46 @@ def _play_served(
             ]
             for reader in readers:
                 reader.start()
-            url = server.tunnels(timeout=SERVER_STARTUP_TIMEOUT_S)[PORT].url
-            _wait_until_healthy(server, url, readers, tail)
+            url = _wait_until_healthy(server, created, readers, tail)
             startup_seconds = time.monotonic() - created
-            command = build_episodes_command(
-                RUN_DIR / ROWS_FILE,
-                options.model,
-                url,
-                RUN_DIR / TRAJECTORIES_FILE,
-                env_kwargs=env_kwargs,
-                extra_args=episodes_args,
-            )
+            # The episodes get what is left of the server's life, less what their container spends around them.
+            episodes_timeout = server_minutes * 60 - startup_seconds - CONTAINER_OVERHEAD_S
+            if episodes_timeout <= 0:
+                raise RuntimeError(
+                    f"the vLLM server took {startup_seconds:.0f} s to start, which leaves the episodes no time of "
+                    f"--server_minutes {server_minutes}: raise --server_minutes"
+                )
+            command = build_command(url)
             rows_file = "".join(f"{json.dumps(row)}\n" for row in rows).encode("utf-8")
             started = time.monotonic()
-            result = run_episodes.remote(snapshot, command, rows_file, api_key)
+            result = run_episodes.remote(snapshot, command, rows_file, api_key, episodes_timeout)
             episodes_seconds = time.monotonic() - started
+            server_exit_code = server.poll()
         finally:
-            server.terminate()
+            # Already gone, or Modal stops it at its timeout: an error here must not lose the results.
+            with contextlib.suppress(Exception):
+                server.terminate()
     played = {
         "serve_command": serve_command,
-        "server_image": VLLM_IMAGE,
         "gpu": gpu,
         "server_minutes": server_minutes,
         "server_startup_seconds": round(startup_seconds, 1),
         "episodes_command": command,
         "episodes_seconds": round(episodes_seconds, 1),
+        "server_exit_code": server_exit_code,
         "spark_job_ids": [row["spark_job_id"] for row in rows],
+    }
+    return result, played
+
+
+def _play_scripted(snapshot: bytes, command: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Plays the scripted policy's episodes ``command``. Returns what ``run_episodes`` returns and the fields this
+    policy adds to the run record: the rows played are the report's, since the scripted command selects them."""
+    result = run_episodes.remote(snapshot, command, None, None, SCRIPTED_TIMEOUT_S)
+    report = result["report"]
+    played = {
+        "episodes_command": command,
+        "spark_job_ids": None if report is None else [episode["id"] for episode in report["episodes"]],
     }
     return result, played
 
@@ -280,11 +351,20 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
     scripted = parser.add_argument_group("--policy scripted")
     flags = {
         "served": [
-            served.add_argument("--model", help="The model's Hub id, which is also its served name."),
+            served.add_argument(
+                "--model",
+                help="The Hub id of a Nemotron 3.5 model, which is also its served name: the server runs Nemotron "
+                "3.5's tool-call and reasoning parsers.",
+            ),
             served.add_argument(
                 "--chat_template",
                 help="A chat template the commit holds, by its path from the repository root, for a model that "
                 "ships none.",
+            ),
+            served.add_argument(
+                "--hf_secret",
+                help="A Modal Secret holding HF_TOKEN, for a gated or private model (default: none, which a public "
+                "model needs).",
             ),
             served.add_argument("--gpu", help=f"The server's Modal GPU (default: {DEFAULT_GPU})."),
             served.add_argument(
@@ -296,18 +376,19 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
             served.add_argument(
                 "--server_minutes",
                 type=int,
-                help=f"Minutes the GPU server lives, start-up and episodes together, before Modal stops it "
-                f"(default: {DEFAULT_SERVER_MINUTES}).",
+                help=f"Minutes the GPU server lives, start-up and episodes together, before Modal stops it, at most "
+                f"{MAX_SERVER_MINUTES}; the episodes get what start-up leaves (default: {DEFAULT_SERVER_MINUTES}).",
             ),
             served.add_argument(
                 "--serve_args",
                 help="More vllm serve flags as one string, after the launcher's own, so one given here overrides "
-                "the launcher's.",
+                "the launcher's. One word starting with - is written --serve_args=<word>.",
             ),
             served.add_argument(
                 "--episodes_args",
                 help="More eval_env.py flags as one string, after the launcher's own, so one given here overrides "
-                "the launcher's.",
+                "the launcher's; a flag the run is wired by is refused. One word starting with - is written "
+                "--episodes_args=<word>.",
             ),
             served.add_argument(
                 "--rows_per_job",
@@ -332,7 +413,10 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
 def main(*arguments: str) -> None:
     parser, flags = _build_parser()
     options = parser.parse_args(arguments)
+    served = options.policy == "served"
     rows = template = None
+    serve_args: list[str] = []
+    episodes_args: list[str] = []
     try:
         if foreign := [
             action.option_strings[0]
@@ -342,66 +426,98 @@ def main(*arguments: str) -> None:
             if getattr(options, action.dest) is not None
         ]:
             raise ValueError(f"{', '.join(foreign)}: not a flag of --policy {options.policy}")
+        if served and options.model is None:
+            raise ValueError("--policy served needs --model, the Hub id of the model to serve")
+        if served and options.max_model_len is not None and options.max_model_len <= TURN_MAX_TOKENS:
+            raise ValueError(
+                f"--max_model_len {options.max_model_len}: a turn may generate {TURN_MAX_TOKENS} tokens, so the "
+                f"served context must hold more"
+            )
+        if served and options.server_minutes is not None and not 1 <= options.server_minutes <= MAX_SERVER_MINUTES:
+            raise ValueError(
+                f"--server_minutes {options.server_minutes}: the server lives from 1 to {MAX_SERVER_MINUTES} minutes"
+            )
         commit = resolve_commit(options.commit)
-        episodes_script = EPISODES_SCRIPT if options.policy == "served" else SCRIPTED_SCRIPT
-        reject_missing_scripts(commit, [episodes_script, ACCEPTANCE_SCRIPT])
+        reject_missing_scripts(commit, [EPISODES_SCRIPT if served else SCRIPTED_SCRIPT, ACCEPTANCE_SCRIPT])
+        reject_changed_files(commit, PurePosixPath(*PACKAGE.split(".")))
         reject_output_dir(
             options.output_dir, [options.output_dir / name for name in (TRAJECTORIES_FILE, REPORT_FILE, RUN_FILE)]
         )
-        if options.policy == "served":
-            if options.model is None:
-                raise ValueError("--policy served needs --model, the Hub id of the model to serve")
-            if options.max_model_len is not None and options.max_model_len <= TURN_MAX_TOKENS:
-                raise ValueError(
-                    f"--max_model_len {options.max_model_len}: a turn may generate {TURN_MAX_TOKENS} tokens, so the "
-                    f"served context must hold more"
-                )
-            if options.server_minutes is not None and options.server_minutes < 1:
-                raise ValueError(
-                    f"--server_minutes {options.server_minutes}: the server lives a positive number of minutes"
-                )
+        if served:
+            serve_args = shlex.split(options.serve_args or "")
+            episodes_args = shlex.split(options.episodes_args or "")
+            reject_rewiring_episode_flags(episodes_args)
             eval_rows = read_committed_file(commit, EVAL_ROWS.as_posix()).decode("utf-8")
             per_job = DEFAULT_ROWS_PER_JOB if options.rows_per_job is None else options.rows_per_job
             rows = select_rows([json.loads(line) for line in eval_rows.splitlines() if line.strip()], per_job)
             if options.chat_template is not None:
                 template = read_committed_file(commit, options.chat_template)
+        snapshot = build_snapshot(commit)
     except (ValueError, OSError) as error:
         parser.error(str(error))
-    snapshot = build_snapshot(commit)
     env_kwargs = {"backend": options.backend}
-    options.output_dir.mkdir(parents=True, exist_ok=True)
-    print(f"commit {commit}: {options.policy} episodes", flush=True)
-    if options.policy == "served":
-        result, played = _play_served(options, snapshot, rows, template, env_kwargs)
+    if served:
+        build_command = functools.partial(
+            build_episodes_command,
+            RUN_DIR / ROWS_FILE,
+            options.model,
+            trajectories=RUN_DIR / TRAJECTORIES_FILE,
+            env_kwargs=env_kwargs,
+            extra_args=episodes_args,
+        )
+        # Parsed before the output directory is claimed, at a URL that only has to parse.
+        if refusal := find_episodes_refusal.remote(snapshot, build_command("https://server.invalid")):
+            parser.error(f"{EPISODES_SCRIPT} of commit {commit} refuses the episodes command:\n{refusal}")
+        play = functools.partial(_play_served, options, snapshot, rows, template, serve_args, build_command)
     else:
         command = build_scripted_command(
             RUN_DIR / TRAJECTORIES_FILE, env_kwargs=env_kwargs, num_examples=options.num_examples
         )
-        result = run_episodes.remote(snapshot, command, None, None)
-        played = {
-            "episodes_command": command,
-            "spark_job_ids": [episode["id"] for episode in result["report"]["episodes"]],
-        }
-    run = {
+        play = functools.partial(_play_scripted, snapshot, command)
+    record = {
         "commit": commit,
         "policy": options.policy,
         "model": options.model,
         "chat_template": options.chat_template,
+        "hf_secret": options.hf_secret,
         "backend": options.backend,
         "episodes_image": {"base": HALO_IMAGE, "apt": [JAVA_PACKAGE], "pip": [f"pyspark=={PYSPARK_VERSION}"]},
+        "server_image": VLLM_IMAGE if served else None,
+        "finished": False,
+    }
+    options.output_dir.mkdir(parents=True, exist_ok=True)
+    run_path = options.output_dir / RUN_FILE
+    # Claimed exclusively before the server starts or an episode runs, so a second run into this directory is refused
+    # before it costs GPU time or writes a result.
+    with run_path.open("x", encoding="utf-8") as file:
+        file.write(f"{json.dumps(record, indent=2)}\n")
+    print(f"commit {commit}: {options.policy} episodes, run record in {run_path}", flush=True)
+    result, played = play()
+    report = result["report"]
+    if report is not None:
+        print(json.dumps(report, indent=2), flush=True)
+    # Created exclusively, so a result another run wrote there since the check above is never overwritten.
+    outputs = [(TRAJECTORIES_FILE, result["trajectories"])]
+    outputs += [] if report is None else [(REPORT_FILE, f"{json.dumps(report, indent=2)}\n")]
+    for name, text in outputs:
+        with (options.output_dir / name).open("xb") as file:
+            file.write(text.encode("utf-8"))
+    record |= {
         "java_version": result["java_version"],
         "pyspark_version": result["pyspark_version"],
         **played,
+        "acceptance_error": result["acceptance_error"],
+        "finished": True,
     }
-    # Created exclusively, so a result another run wrote there since the check above is never overwritten.
-    for name, text in (
-        (TRAJECTORIES_FILE, result["trajectories"]),
-        (REPORT_FILE, f"{json.dumps(result['report'], indent=2)}\n"),
-        (RUN_FILE, f"{json.dumps(run, indent=2)}\n"),
-    ):
-        with (options.output_dir / name).open("xb") as file:
-            file.write(text.encode("utf-8"))
-    print(json.dumps(result["report"], indent=2), flush=True)
-    print(f"trajectories, report and run record in {options.output_dir}", flush=True)
+    run_path.write_text(f"{json.dumps(record, indent=2)}\n", encoding="utf-8")
+    print(f"results and run record in {options.output_dir}", flush=True)
+    if report is None:
+        raise SystemExit(f"the acceptance check wrote no report: {result['acceptance_error']}")
+    if played.get("server_exit_code") is not None:
+        raise SystemExit(
+            f"the vLLM server exited with {played['server_exit_code']} before the episodes ended, so each episode "
+            f"after that is a generation error; its output above shows why, and one Modal stopped at "
+            f"--server_minutes needs more"
+        )
     if result["verdict"] != 0:
         raise SystemExit(result["verdict"])

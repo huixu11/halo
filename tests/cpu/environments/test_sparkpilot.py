@@ -359,9 +359,7 @@ def test_sparkpilot_keeps_the_outcome_without_changing_any_grade(
     ("completed", "failure"),
     [(True, SparkToolError("Spark service client is closed")), (False, RuntimeError("the client broke"))],
 )
-def test_sparkpilot_an_outcome_failure_the_grade_does_not_pass_over_still_raises(
-    spark_config_options, completed, failure
-):
+def test_sparkpilot_an_outcome_failure_the_grade_does_not_pass_over_raises(spark_config_options, completed, failure):
     """A finished episode turns only a Spark service error into an invalid grade, and an unfinished one passes over
     only an error the client reports; any other failure surfaces."""
     with pytest.raises(type(failure), match=str(failure)):

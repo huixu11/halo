@@ -1,6 +1,7 @@
 """One end-to-end run of SparkPilot episodes, apart from Modal: the vLLM server's argument list, the command each
-policy's episodes run under and the acceptance check that reads them back, the eval rows a served policy plays, and
-the backends and PySpark release the Spark service runs on."""
+policy's episodes run under, refused flags laid over the served one that rewire it, the acceptance check that reads
+the episodes back, the eval rows a served policy plays, and the backends and PySpark release the Spark service runs
+on."""
 
 from __future__ import annotations
 
@@ -26,6 +27,11 @@ EPISODE_WORKERS = 4
 EPISODES_SCRIPT = "scripts/environments/inference/eval_env.py"
 SCRIPTED_SCRIPT = "scripts/environments/sparkpilot/scripted_episodes.py"
 ACCEPTANCE_SCRIPT = "scripts/environments/sparkpilot/acceptance.py"
+# The flags the served policy's episodes command passes that a run may set again to tune its episodes.
+TUNABLE_EPISODE_FLAGS = ("--max_tokens", "--max_workers")
+# eval_env.py flags the command leaves out that would replace part of it: the trajectories output in place of
+# --save_trajectories, and the server's key in place of $VLLM_API_KEY.
+_REPLACING_EPISODE_FLAGS = ("--trajectory_dir", "--api_key")
 
 
 def build_serve_command(
@@ -114,6 +120,21 @@ def build_episodes_command(
     ]
 
 
+def reject_rewiring_episode_flags(extra_args: Sequence[str]) -> None:
+    """Raises ValueError when ``extra_args``, flags laid over the served policy's episodes command, name a flag the
+    run is wired by, whole, as ``--flag=value`` or by a prefix argparse would expand to it: every flag the command
+    passes but TUNABLE_EPISODE_FLAGS, and the ones that would replace part of it."""
+    passed = build_episodes_command(PurePosixPath(), "", "", PurePosixPath(), env_kwargs={})
+    wired = {part for part in passed if part.startswith("--")} - set(TUNABLE_EPISODE_FLAGS)
+    wired |= set(_REPLACING_EPISODE_FLAGS)
+    named = [part.partition("=")[0] for part in extra_args if part.startswith("--")]
+    if rewiring := [name for name in named if any(flag.startswith(name) for flag in wired)]:
+        raise ValueError(
+            f"--episodes_args {', '.join(rewiring)}: the run is wired by {', '.join(sorted(wired))}, which the "
+            f"launcher sets; pass only flags that tune the episodes, such as --temperature or --max_tokens"
+        )
+
+
 def build_scripted_command(
     trajectories: PurePosixPath, *, env_kwargs: Mapping[str, Any], num_examples: int | None = None
 ) -> list[str]:
@@ -134,12 +155,17 @@ def build_acceptance_command(trajectories: PurePosixPath, report: PurePosixPath)
 def select_rows(rows: Iterable[Mapping[str, Any]], per_job: int) -> list[Mapping[str, Any]]:
     """The first ``per_job`` rows of each job in file order, among those that start from a config failure (``fault``
     none): a plain rerun fixes an injected fault, so only these ask the policy for a fix. Raises ValueError unless
-    ``per_job`` is positive and every job of ``rows`` has that many."""
+    ``per_job`` is positive, every row names its job and fault, and every job of ``rows`` has that many."""
     if per_job < 1:
         raise ValueError(f"--rows_per_job {per_job}: a run plays at least one row of each job")
     taken: dict[str, int] = {}
     selected = []
     for row in rows:
+        if missing := [column for column in ("job", "fault") if column not in row]:
+            raise ValueError(
+                f"eval row {row.get('spark_job_id')!r} holds no {', '.join(missing)}: pass a --commit whose eval rows "
+                f"name each row's job and fault"
+            )
         count = taken.setdefault(row["job"], 0)
         if row["fault"] == "none" and count < per_job:
             taken[row["job"]] = count + 1

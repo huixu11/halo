@@ -21,7 +21,7 @@ _SPARK_JOB_ID_KEY = "spark_job_id"
 _SPARK_SESSION_ID_KEY = "spark_session_id"
 # Set when a tool call hit a SparkInfraError: the episode is graded invalid, not 0.
 _SPARK_INFRA_ERROR_KEY = "spark_infra_error"
-# The client's outcome() of an ended episode; unlike the ``_`` stamps, it stays on the trajectory after grading.
+# The client's outcome() of an ended episode; its name has no leading ``_``, so grading keeps it on the trajectory.
 SPARK_OUTCOME_KEY = "spark_outcome"
 
 
