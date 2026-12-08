@@ -1,6 +1,7 @@
 """SparkPilot tools for an Async GRPO environment."""
 
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from math import isfinite
 from typing import Any, Literal, Protocol, get_args
@@ -22,6 +23,8 @@ _SPARK_SESSION_ID_KEY = "spark_session_id"
 _SPARK_INFRA_ERROR_KEY = "spark_infra_error"
 # Set when escalate succeeded: the turn's step ends the episode as completed.
 _SPARK_ESCALATED_KEY = "spark_escalated"
+# The client's outcome() of an ended episode; its name has no leading ``_``, so grading keeps it on the trajectory.
+SPARK_OUTCOME_KEY = "spark_outcome"
 
 
 @dataclass(frozen=True)
@@ -312,16 +315,28 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
 
     def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
         """Graded on the last rerun (sparkpilot_score); runs before the episode is released, so the client still
-        holds its session."""
-        if not trajectory.info.get(COMPLETED_KEY):
+        holds its session. Every episode keeps the outcome the client gives under SPARK_OUTCOME_KEY, an unfinished
+        one too."""
+        completed = trajectory.info.get(COMPLETED_KEY)
+        infra_error = trajectory.info.get(_SPARK_INFRA_ERROR_KEY)
+        if completed and not infra_error:
+            try:
+                outcome = self._record_outcome(trajectory)
+            except SparkInfraError as e:
+                return self._invalid_grade(trajectory, f"Spark service error: {e}")
+            return EpisodeGrade(sparkpilot_score(outcome))
+        # These grades never read the outcome, so one the client cannot give leaves them as they stand.
+        with suppress(SparkToolError):
+            self._record_outcome(trajectory)
+        if not completed:
             return EpisodeGrade(0.0)
-        if trajectory.info.get(_SPARK_INFRA_ERROR_KEY):
-            return self._invalid_grade(trajectory, f"Spark service error: {trajectory.info[_SPARK_INFRA_ERROR_KEY]}")
-        try:
-            outcome = self.client.outcome(**self._trajectory_ids(trajectory))
-        except SparkInfraError as e:
-            return self._invalid_grade(trajectory, f"Spark service error: {e}")
-        return EpisodeGrade(sparkpilot_score(outcome))
+        return self._invalid_grade(trajectory, f"Spark service error: {infra_error}")
+
+    def _record_outcome(self, trajectory: Trajectory) -> dict[str, Any]:
+        """The client's outcome() of the episode, kept under SPARK_OUTCOME_KEY."""
+        outcome = dict(self.client.outcome(**self._trajectory_ids(trajectory)))
+        trajectory.info[SPARK_OUTCOME_KEY] = outcome
+        return outcome
 
     async def _get_summary(self) -> str:
         return await self._call(self.client.get_summary)
