@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo: each command
-parses under the parser of the script it runs, a flag laid over the episodes command that would rewire the run is
-refused, the served rows are each job's first config failures, and the values the launcher keeps apart from Halo match
-the ones Halo and the model's release hold."""
+parses under the parser of the script it runs, a flag laid over the server's or the episodes' command that would rewire
+the run is refused, the served rows are each job's first config failures, and the values the launcher keeps apart from
+Halo match the ones Halo and the model's release hold."""
 
 import gzip
 import json
@@ -23,12 +23,14 @@ from scripts.environments.sparkpilot.episode_run import (
     PYSPARK_VERSION,
     SCRIPTED_SCRIPT,
     TUNABLE_EPISODE_FLAGS,
+    TUNABLE_SERVE_FLAGS,
     TURN_MAX_TOKENS,
     build_acceptance_command,
     build_episodes_command,
     build_scripted_command,
     build_serve_command,
     reject_rewiring_episode_flags,
+    reject_rewiring_serve_flags,
     select_rows,
 )
 from tests.common.repo import REPO_ROOT
@@ -146,6 +148,29 @@ def test_an_abbreviation_eval_envs_parser_expands_to_a_wired_flag_is_refused(mon
     for abbreviation in ("--save", "--save=elsewhere.jsonl", "--ap", "--mo", "--env_k", "--traj"):
         with pytest.raises(ValueError, match=f"--episodes_args {abbreviation.partition('=')[0]}: "):
             reject_rewiring_episode_flags([abbreviation, "x"])
+
+
+_SERVE_FLAGS = [
+    part
+    for part in build_serve_command("m", "m", 8000, max_model_len=32768, chat_template="/t/chat.jinja")
+    if part.startswith("--") and part not in TUNABLE_SERVE_FLAGS
+]
+
+
+@pytest.mark.parametrize("flag", [*_SERVE_FLAGS, "--api-key", "--host"])
+def test_a_flag_the_server_is_wired_by_is_refused_in_either_spelling_with_its_value_apart_or_joined(flag):
+    for written in (flag, f"--{flag[2:].replace('-', '_')}"):
+        for extra in ([written, "x"], [f"{written}=x"], ["--enforce-eager", written, "x"]):
+            with pytest.raises(ValueError, match=rf"--serve_args {written}: the run is wired by .*{flag}"):
+                reject_rewiring_serve_flags(extra)
+
+
+def test_flags_that_tune_the_server_pass_and_a_prefix_of_a_wired_flag_is_refused():
+    reject_rewiring_serve_flags(["--max-num-seqs", "8", "--max_num_seqs=8", "--gpu-memory-utilization", "0.85"])
+    reject_rewiring_serve_flags(["--enforce-eager", "--trust-remote-code", "--max-num-batched-tokens", "8192"])
+    for prefix in ("--served", "--chat_t", "--api", "--tool", "--po"):
+        with pytest.raises(ValueError, match=f"--serve_args {prefix}: "):
+            reject_rewiring_serve_flags([prefix, "x"])
 
 
 @pytest.mark.parametrize("num_examples", [None, 3])

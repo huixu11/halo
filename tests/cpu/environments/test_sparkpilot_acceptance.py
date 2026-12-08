@@ -195,8 +195,8 @@ def test_the_scripted_policy_answers_the_turn_after_the_requests_assistant_turns
 
 
 def test_a_scripted_success_is_the_evals_reward_threshold_not_the_fix(scripted_file):
-    """SparkPilot reports no solve verdict, so a sample succeeds at the eval's default threshold of 1.0, which a fix
-    short of the job's best time misses."""
+    """SparkPilot reports no solve verdict, so a sample succeeds when its reward, tool-call shaping terms included,
+    reaches the eval's default threshold of 1.0, which this fixed episode's falls short of."""
     _, (record,) = read_trajectories_jsonl(str(scripted_file))
     assert record["info"][COMPLETED_KEY] and record["info"][SPARK_OUTCOME_KEY]["final_correct"]
     assert record["reward"] < 1.0
@@ -204,26 +204,22 @@ def test_a_scripted_success_is_the_evals_reward_threshold_not_the_fix(scripted_f
     assert episode_facts(record)["fixed"]
 
 
-def test_the_scripted_meta_line_holds_what_the_evals_does_but_the_model(scripted_file):
-    meta, _ = read_trajectories_jsonl(str(scripted_file))
+def test_the_scripted_meta_line_names_the_policy_and_records_no_sampling_setting(scripted_file):
+    meta, records = read_trajectories_jsonl(str(scripted_file))
     assert set(meta) == {
         "type",
         "policy",
         "env_type",
         "dataset",
         "max_turns",
-        "rollout",
         "num_samples",
         "system_prompt",
         "tools",
         "env_kwargs",
     }
-    assert (meta["policy"], meta["env_type"], meta["num_samples"], meta["env_kwargs"]) == (
-        "scripted",
-        "sparkpilot",
-        1,
-        REPLAY,
-    )
+    assert (meta["policy"], meta["env_type"], meta["env_kwargs"]) == ("scripted", "sparkpilot", REPLAY)
+    # One row played, so each of its samples is one episode line.
+    assert meta["num_samples"] == len(records) == 1
     assert [tool["function"]["name"] for tool in meta["tools"]].count("rerun") == 1
 
 
@@ -324,6 +320,10 @@ def test_an_episode_the_environment_graded_invalid_does_not_close_the_loop_and_i
         "final_correct": None,
     }
     assert (report["totals"]["judged"], report["totals"]["invalid"], report["totals"]["closed_loop"]) == (2, 2, 0)
+    # Marked invalid with no reason recorded: still counted invalid, with a reason of the check's own.
+    del closed["info"][EPISODE_INVALID_REASON_KEY]
+    facts = episode_facts(closed)
+    assert facts["judged"]["invalid"] == "no reason recorded" and not facts["closes_loop"]
 
 
 def test_an_episode_recorded_without_its_trajectory_never_closes_the_loop_and_is_counted_apart(closed, tmp_path):
@@ -338,14 +338,17 @@ def test_an_episode_recorded_without_its_trajectory_never_closes_the_loop_and_is
     assert report["totals"]["unrecorded"] == 1 and report["totals"]["closed_loop"] == 1
 
 
-def test_a_generation_error_never_closes_the_loop_and_is_counted_apart(closed):
+def test_a_generation_error_is_counted_apart_never_judged_and_never_closes_the_loop(closed):
+    """The eval scores no sample its driver lost, so the outcome the environment kept judges nothing."""
     lost = copy.deepcopy(closed)
     lost[GENERATION_ERROR_KEY] = "APIConnectionError: Connection error."
+    lost["reward"] = lost["success"] = None
     report = build_report({}, [closed, lost])
     assert [episode["closes_loop"] for episode in report["episodes"]] == [True, False]
+    assert report["episodes"][1]["judged"] is None and not report["episodes"][1]["fixed"]
     assert report["totals"]["generation_errors"] == 1
     assert report["totals"]["with_spark_runs"] == 2
-    assert report["totals"]["closed_loop"] == 1
+    assert (report["totals"]["judged"], report["totals"]["completed"], report["totals"]["closed_loop"]) == (1, 1, 1)
 
 
 def test_a_last_rerun_that_failed_closes_the_loop_unfixed(closed):
@@ -405,6 +408,24 @@ def test_a_record_shaped_as_a_served_model_writes_one_closes_the_loop_on_its_one
     ]
     facts = episode_facts(closed)
     assert (facts["spark_runs"]["count"], facts["spark_runs"]["answered"], facts["closes_loop"]) == (2, True, True)
+
+
+def test_only_a_turn_holding_text_or_a_tool_call_answers_a_spark_run(closed):
+    """An empty turn after the rerun's result, here the last before the turn cap, answers nothing; a turn of only a
+    tool call answers it."""
+    empty = copy.deepcopy(closed)
+    empty["messages"][-1:] = [
+        {"role": "assistant", "content": " \n"},
+        {"role": "user", "content": "Your previous turn ended without a tool call or an answer."},
+    ]
+    facts = episode_facts(empty)
+    assert facts["spark_runs"] == {"count": 1, "answered": False, "outcome_reruns": 1}
+    assert not facts["closes_loop"]
+    calling = copy.deepcopy(closed)
+    calling["messages"][-1] = {"role": "assistant", "content": "", "tool_calls": [_call("c9", "get_summary")]}
+    assert episode_facts(calling)["spark_runs"]["answered"]
+    totals = build_report({}, [closed, empty, calling])["totals"]
+    assert (totals["with_spark_runs"], totals["with_answered_spark_runs"], totals["closed_loop"]) == (3, 2, 2)
 
 
 def test_the_command_exits_0_when_an_episode_closes_the_loop_and_1_when_none_does(

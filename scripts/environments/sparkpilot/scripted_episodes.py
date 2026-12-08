@@ -13,7 +13,6 @@ import asyncio
 import json
 import logging
 import types
-from dataclasses import asdict
 from typing import Any
 
 from openai.types.chat import ChatCompletion
@@ -122,22 +121,29 @@ def main(argv: list[str] | None = None) -> None:
         rows = select_fault_rows([json.loads(line) for line in file if line.strip()], args.num_examples)
     env_kwargs = json.loads(args.env_kwargs)
     env = build_environment(_ENV_TYPE, env_kwargs)
-    rollout = RolloutConfig()
+    num_samples = 1
     completions = types.SimpleNamespace(create=scripted_completion)
     client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=completions))
     try:
         results = asyncio.run(
-            collect_results(env, build_examples(rows), client, rollout=rollout, collect_trajectories=True)
+            collect_results(
+                env,
+                build_examples(rows),
+                client,
+                rollout=RolloutConfig(),
+                num_samples=num_samples,
+                collect_trajectories=True,
+            )
         )
     finally:
         env.close()
+    # No sampling setting reaches a scripted turn, so the line records none.
     meta = {
         "policy": "scripted",
         "env_type": _ENV_TYPE,
         "dataset": args.dataset,
         "max_turns": env.max_turns,
-        "rollout": asdict(rollout),
-        "num_samples": 1,
+        "num_samples": num_samples,
         "system_prompt": env.system_prompt,
         "tools": env.get_tools_schema(),
         "env_kwargs": env_kwargs,

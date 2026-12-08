@@ -3,10 +3,13 @@
 when it lacks a script the run executes, the launcher's directory refused where the working tree differs from the
 commit, a file read as the commit stores it, the commit's snapshot holding its files, modes and links as committed
 whatever attributes the repository sets, unpacked over a workspace it leaves holding that commit alone, the
-environment a command of it runs in, and the output directory refused inside the repository or over an earlier result."""
+environment a command of it runs in, and the output directory refused inside the repository, on a file or over an
+earlier result."""
 
 import io
+import os
 import re
+import stat
 import subprocess
 import tarfile
 from datetime import UTC, datetime
@@ -107,6 +110,12 @@ def _add_an_untracked_module(repo):
     (repo / "pkg" / "extra.py").write_bytes(MODULE)
 
 
+def _add_a_module_gitignore_hides(repo):
+    """Modal ships it all the same."""
+    (repo / ".gitignore").write_bytes(b"pkg/hidden.py\n")
+    (repo / "pkg" / "hidden.py").write_bytes(MODULE)
+
+
 @pytest.mark.parametrize(
     ("change", "path"),
     [
@@ -114,6 +123,7 @@ def _add_an_untracked_module(repo):
         (_delete, "pkg/module.py"),
         (_stage_a_new_file, "pkg/rows.json"),
         (_add_an_untracked_module, "pkg/extra.py"),
+        (_add_a_module_gitignore_hides, "pkg/hidden.py"),
     ],
 )
 def test_the_launchers_directory_is_refused_where_the_working_tree_differs_from_the_commit(repo, change, path):
@@ -138,6 +148,13 @@ def test_the_launchers_directory_is_refused_against_a_commit_whose_copy_differs_
         reject_changed_files(first, PurePosixPath("pkg"), repo)
 
 
+def test_a_comparison_git_cannot_make_is_refused_with_gits_own_error(repo):
+    missing = "0" * 40
+    refusal = f"git cannot compare the working tree's pkg/ with commit {missing}: fatal: "
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
+        reject_changed_files(missing, PurePosixPath("pkg"), repo)
+
+
 def test_the_snapshot_holds_each_file_as_committed_whatever_attributes_the_repository_sets(repo):
     """Attributes in the commit's tree and in the repository's info/attributes, over a checkout that turns LF into
     CRLF: applied, export-ignore would drop a file and eol=crlf rewrite the others."""
@@ -153,9 +170,8 @@ def test_the_snapshot_holds_each_file_as_committed_whatever_attributes_the_repos
     assert snapshot == {path: read_committed_file(head, path, repo) for path in paths}
 
 
-def test_the_snapshot_keeps_modes_and_links_takes_the_committer_time_and_leaves_out_submodules(repo, monkeypatch):
-    monkeypatch.setenv("GIT_AUTHOR_DATE", AUTHORED.isoformat())
-    monkeypatch.setenv("GIT_COMMITTER_DATE", COMMITTED.isoformat())
+def _commit_modes(repo):
+    """A commit adding an executable script, a symlink to the module and a submodule."""
     (repo / "tool.sh").write_bytes(SCRIPT)
     _git(repo, "add", "tool.sh")
     _git(repo, "update-index", "--chmod=+x", "tool.sh")
@@ -163,6 +179,12 @@ def test_the_snapshot_keeps_modes_and_links_takes_the_committer_time_and_leaves_
     _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{target},link")
     _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{resolve_commit('HEAD', repo)},vendor/lib")
     _git(repo, "commit", "-q", "-m", "modes")
+
+
+def test_the_snapshot_keeps_modes_and_links_takes_the_committer_time_and_leaves_out_submodules(repo, monkeypatch):
+    monkeypatch.setenv("GIT_AUTHOR_DATE", AUTHORED.isoformat())
+    monkeypatch.setenv("GIT_COMMITTER_DATE", COMMITTED.isoformat())
+    _commit_modes(repo)
     snapshot = build_snapshot(resolve_commit("HEAD", repo), repo)
     members = {name: member for name, (member, _) in _members(snapshot).items()}
     assert sorted(members) == ["link", "pkg/module.py", "run.sh", "tool.sh"]
@@ -217,6 +239,18 @@ def test_the_snapshot_unpacks_the_commit_as_committed_over_a_workspace_it_emptie
     assert (workspace / "pkg" / "module.py").read_bytes() == MODULE
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows holds no executable bit; the image runs this test")
+def test_the_unpacked_snapshot_keeps_the_executable_bit_and_the_symlink(repo, tmp_path):
+    _commit_modes(repo)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    unpack_snapshot(build_snapshot(resolve_commit("HEAD", repo), repo), workspace)
+    modes = {name: stat.S_IMODE((workspace / name).stat().st_mode) for name in ("tool.sh", "run.sh")}
+    assert modes == {"tool.sh": 0o755, "run.sh": 0o644}
+    assert (workspace / "link").is_symlink() and os.readlink(workspace / "link") == "pkg/module.py"
+    assert (workspace / "link").read_bytes() == MODULE
+
+
 def test_a_command_of_the_commit_runs_in_the_containers_environment_without_modals_own(monkeypatch, tmp_path):
     monkeypatch.setenv("MODAL_TASK_ID", "ta-1")
     monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
@@ -234,6 +268,9 @@ def test_the_output_directory_lies_outside_the_repository_and_holds_none_of_the_
             reject_output_dir(inside, [inside / "report.json"])
     reject_output_dir(tmp_path / "new", [tmp_path / "new" / "report.json"])
     reject_output_dir(REPO_ROOT.parent / f"{REPO_ROOT.name}-runs", [])
+    (tmp_path / "taken").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="names a file: name a directory"):
+        reject_output_dir(tmp_path / "taken", [tmp_path / "taken" / "report.json"])
     outputs = [tmp_path / "trajectories.jsonl", tmp_path / "report.json", tmp_path / "run.json"]
     reject_output_dir(tmp_path, outputs)
     outputs[1].write_text("", encoding="utf-8")
