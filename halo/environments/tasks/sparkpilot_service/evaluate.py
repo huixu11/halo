@@ -43,6 +43,9 @@ _OUTCOME_FIELDS = (
     "config_changes",
     "rewrite_changes",
     "spark_seconds",
+    "memory_budget",
+    "fixable",
+    "escalated",
 )
 
 
@@ -98,6 +101,8 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     graded = [r for r in records if "score" in r and not r.get("invalid")]
     correct = [r for r in graded if r.get("final_correct")]
     tool_calls = sum(r["tool_calls"] for r in graded)
+    fixable = [r for r in graded if r.get("fixable", True)]
+    unfixable = [r for r in graded if not r.get("fixable", True)]
     return {
         "episodes": len(records),
         "graded": len(graded),
@@ -105,6 +110,10 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "invalid": sum(bool(r.get("invalid")) for r in records),
         "success_rate": _mean([float(bool(r["final_correct"])) for r in graded]),
         "completed_rate": _mean([float(r["completed"]) for r in graded]),
+        # Escalation is right exactly when no fix within the memory budget exists.
+        "unfixable": len(unfixable),
+        "escalation_recall": _mean([float(bool(r.get("escalated"))) for r in unfixable]),
+        "false_escalation_rate": _mean([float(bool(r.get("escalated"))) for r in fixable]),
         "mean_score": _mean([r["score"] for r in graded]),
         "mean_reward": _mean([r["reward"] for r in graded]),
         "mean_turns": _mean([r["turns"] for r in graded]),

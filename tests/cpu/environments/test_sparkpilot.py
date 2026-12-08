@@ -54,6 +54,11 @@ class FakeSparkClient:
         self.sessions.append(session_id)
         return "rerun"
 
+    async def escalate(self, *, job_id, session_id, reason):
+        self.calls.append(("escalate", job_id, reason))
+        self.sessions.append(session_id)
+        return "escalated"
+
     async def release(self, *, session_id):
         self.released.append(session_id)
 
@@ -97,7 +102,15 @@ def test_sparkpilot_tools_use_episode_job_and_validate_config(spark_config_optio
         config_schema = next(tool for tool in env.get_tools_schema() if tool["function"]["name"] == "set_config")
         properties = config_schema["function"]["parameters"]["properties"]
 
-        assert tool_names == ["get_summary", "show_plan", "inspect_skew", "set_config", "apply_rewrite", "rerun"]
+        assert tool_names == [
+            "get_summary",
+            "show_plan",
+            "inspect_skew",
+            "set_config",
+            "apply_rewrite",
+            "rerun",
+            "escalate",
+        ]
         assert "job_id" not in properties
         assert properties["key"]["enum"] == ["batch_size"]
         assert "maximum 16" in properties["key"]["description"]
@@ -223,6 +236,36 @@ def test_sparkpilot_score_pays_a_correct_last_rerun_by_its_speed():
     assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 6.0, "best_job_wall_s": 3.0}) == 0.75
     assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 2.0, "best_job_wall_s": 3.0}) == 1.0
     assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 6.0, "best_job_wall_s": None}) == 0.5
+
+
+def test_sparkpilot_score_pays_escalation_only_without_a_fix_within_budget():
+    assert sparkpilot_score({"escalated": True, "fixable": False, "final_correct": False}) == 1.0
+    assert sparkpilot_score({"escalated": True, "fixable": True, "final_correct": True, "final_job_wall_s": 3.0}) == 0
+    assert sparkpilot_score({"escalated": False, "fixable": False, "final_correct": False}) == 0.0
+
+
+def test_sparkpilot_escalate_ends_the_episode_completed(spark_config_options):
+    async def run():
+        client = FakeSparkClient()
+        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+        (episode_id,), _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-3"}])
+        session_id = env.get_trajectories([episode_id])[0].info["spark_session_id"]
+        client.outcomes[session_id] = {"escalated": True, "fixable": False, "final_correct": False}
+
+        (step,) = await env.step_async([episode_id], [""], [{"tool_calls": [_tool_call("escalate", {"reason": " "})]}])
+        assert not step.done, "an escalation without a reason is refused and the episode goes on"
+        assert ("escalate", "job-3", " ") not in client.calls
+
+        (step,) = await env.step_async(
+            [episode_id], [""], [{"tool_calls": [_tool_call("escalate", {"reason": "needs more memory"})]}]
+        )
+        assert step.done and step.trajectory.info[COMPLETED_KEY]
+        assert ("escalate", "job-3", "needs more memory") in client.calls
+        assert env._grade_episode(step.trajectory).objective == 1.0
+        env.close()
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
 
 
 def test_sparkpilot_grades_each_episode_by_its_own_outcome(spark_config_options):
