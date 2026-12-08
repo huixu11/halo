@@ -112,12 +112,14 @@ def _commit_every(interval_s: float, stop: threading.Event) -> None:
     volumes={RUNS_MOUNT.as_posix(): runs},
     timeout=MAX_MINUTES * 60,
 )
-def run_client(snapshot: bytes, command: list[str], api_key: str, timeout_s: float) -> int:
-    """Runs the client ``command`` (collection or evaluation) for at most ``timeout_s`` seconds from the commit in the
-    gzipped tar ``snapshot``, with ``api_key`` as the server's key, publishing its files on the runs volume every
-    COMMIT_INTERVAL_S seconds and at the end. Returns its exit code, -1 when it ran out of time."""
+def run_client(snapshot: bytes, run: str, command: list[str], api_key: str, timeout_s: float) -> int:
+    """Runs the client ``command`` (collection, evaluation or conversion) for at most ``timeout_s`` seconds from the
+    commit in the gzipped tar ``snapshot``, with ``api_key`` as the server's key and ``/<run>/`` created first,
+    publishing its files on the runs volume every COMMIT_INTERVAL_S seconds and at the end. Returns its exit code, -1
+    when it ran out of time."""
     unpack_snapshot(snapshot, WORKSPACE)
     runs.reload()
+    Path(run_dir(run)).mkdir(parents=True, exist_ok=True)
     stop = threading.Event()
     committer = threading.Thread(target=_commit_every, args=(COMMIT_INTERVAL_S, stop), daemon=True)
     committer.start()
@@ -241,7 +243,7 @@ def _serve_and_run(options: argparse.Namespace, snapshot: bytes, template: bytes
         else:
             command = build_evaluate_command(options.model, url, run, client_args)
         print(shlex.join(command), flush=True)
-        return run_client.remote(snapshot, command, api_key, client_timeout)
+        return run_client.remote(snapshot, options.run, command, api_key, client_timeout)
     finally:
         with contextlib.suppress(Exception):
             server.terminate()
@@ -312,7 +314,7 @@ def main(*arguments: str) -> None:
         code = _serve_and_run(options, snapshot, template)
     elif options.stage == "open-swe":
         command = build_open_swe_command(run_dir(options.run), shlex.split(options.client_args or ""))
-        code = run_client.remote(snapshot, command, "", OPEN_SWE_TIMEOUT_S)
+        code = run_client.remote(snapshot, options.run, command, "", OPEN_SWE_TIMEOUT_S)
     else:
         train = TRAIN_FUNCTIONS[TRAIN_GPU_ARCH[options.train_gpu]].with_options(
             gpu=f"{options.train_gpu}:{TRAIN_GPUS}"
