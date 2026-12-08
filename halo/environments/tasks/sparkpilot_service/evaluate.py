@@ -1,5 +1,5 @@
 """Evaluate a served policy on SparkPilot: run whole episodes on a dataset split, grade them as training does, and
-summarize correctness, score, Spark job time and tool use, overall, per job and per starting fault.
+summarize correctness, score, Spark job time and tool use (calls, and the share that ran without an error), overall, per job and per starting fault.
 
     python -m halo.environments.tasks.sparkpilot_service.evaluate --base-url http://localhost:8000/v1 \\
         --model <served name> --out sparkpilot_eval.jsonl
@@ -21,7 +21,7 @@ from typing import Any
 
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY
 from halo.environments.tasks.sparkpilot import SparkInfraError, SparkPilotEnvironment, sparkpilot_score
-from halo.environments.tools.accounting import TOTAL_TOOL_CALLS_KEY
+from halo.environments.tools.accounting import SUCCESSFUL_TOOL_CALLS_KEY, TOTAL_TOOL_CALLS_KEY
 
 from .client import EVAL_PATH, build_environment
 from .offline import Policy, openai_policy, require_distinct_job_ids
@@ -75,6 +75,7 @@ async def run_episode(
         invalid=bool(trajectory.info.get(EPISODE_INVALID_KEY)),
         turns=trajectory.num_turns,
         tool_calls=trajectory.info.get(TOTAL_TOOL_CALLS_KEY, 0),
+        successful_tool_calls=trajectory.info.get(SUCCESSFUL_TOOL_CALLS_KEY, 0),
         reward=trajectory.total_reward,
     )
     try:
@@ -96,6 +97,7 @@ def _mean(values: list[float]) -> float | None:
 def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     graded = [r for r in records if "score" in r and not r.get("invalid")]
     correct = [r for r in graded if r.get("final_correct")]
+    tool_calls = sum(r["tool_calls"] for r in graded)
     return {
         "episodes": len(records),
         "graded": len(graded),
@@ -107,6 +109,10 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "mean_reward": _mean([r["reward"] for r in graded]),
         "mean_turns": _mean([r["turns"] for r in graded]),
         "mean_tool_calls": _mean([r["tool_calls"] for r in graded]),
+        # Pooled over the calls, not averaged per episode: an episode with no call carries no accuracy.
+        "tool_call_accuracy": round(sum(r["successful_tool_calls"] for r in graded) / tool_calls, 4)
+        if tool_calls
+        else None,
         "mean_reruns": _mean([r["reruns"] for r in graded]),
         "mean_spark_seconds": _mean([r["spark_seconds"] for r in graded]),
         # Over the correct episodes only: a failed run's time says nothing about speed.
