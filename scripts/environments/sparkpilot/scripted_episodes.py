@@ -15,7 +15,6 @@ import json
 import logging
 import types
 from collections.abc import Callable
-from dataclasses import asdict
 from typing import Any, get_args
 
 from openai.types.chat import ChatCompletion
@@ -164,23 +163,30 @@ def main(argv: list[str] | None = None) -> None:
     rows = select_scripted_rows(rows, args.start, args.num_examples)
     env_kwargs = json.loads(args.env_kwargs)
     env = build_environment(_ENV_TYPE, env_kwargs)
-    rollout = RolloutConfig()
+    num_samples = 1
     completions = types.SimpleNamespace(create=functools.partial(scripted_completion, POLICY_TURNS[args.policy]))
     client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=completions))
     try:
         results = asyncio.run(
-            collect_results(env, build_examples(rows), client, rollout=rollout, collect_trajectories=True)
+            collect_results(
+                env,
+                build_examples(rows),
+                client,
+                rollout=RolloutConfig(),
+                num_samples=num_samples,
+                collect_trajectories=True,
+            )
         )
     finally:
         env.close()
+    # No sampling setting reaches a scripted turn, so the line records none.
     meta = {
         "policy": "scripted",
         "scripted_policy": args.policy,
         "env_type": _ENV_TYPE,
         "dataset": args.dataset,
         "max_turns": env.max_turns,
-        "rollout": asdict(rollout),
-        "num_samples": 1,
+        "num_samples": num_samples,
         "system_prompt": env.system_prompt,
         "tools": env.get_tools_schema(),
         "env_kwargs": env_kwargs,
