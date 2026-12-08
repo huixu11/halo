@@ -206,6 +206,35 @@ def test_the_rerun_policy_answers_the_turn_after_the_requests_assistant_turns_an
         asyncio.run(scripted_completion(resolve_rerun_turn, messages=done))
 
 
+def _play_rerun_policy(refused, refusal):
+    """The rerun policy's episode, its messages the task first, with each call answered by a result of its own but a
+    call of ``refused``, answered by ``refusal``."""
+    messages = [{"role": "user", "content": "task"}]
+    while True:
+        (choice,) = asyncio.run(scripted_completion(resolve_rerun_turn, messages=messages)).model_dump()["choices"]
+        text, calls = choice["message"]["content"], choice["message"]["tool_calls"] or []
+        messages.append({"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})})
+        if not calls:
+            return messages
+        for call in calls:
+            name = call["function"]["name"]
+            result = refusal if name == refused else f"{name} result"
+            messages.append({"role": "tool", "content": result, "tool_call_id": call["id"], "name": name})
+
+
+@pytest.mark.parametrize("refused", ["get_summary", "rerun"])
+def test_the_rerun_policy_answers_a_refused_rerun_with_the_refusal_and_plays_its_script_past_any_other(refused):
+    refusal = f"{TOOL_ERROR_PREFIX}the Spark service refused this {refused} call"
+    messages = _play_rerun_policy(refused, refusal)
+    expected = list(SCRIPTED_TURNS)
+    if refused == "rerun":
+        expected[-1] = (f'The job was not rerun: the rerun call was refused with "{refusal}".', [])
+    turns = [
+        (message["content"], message.get("tool_calls", [])) for message in messages if message["role"] == "assistant"
+    ]
+    assert turns == expected
+
+
 def test_a_scripted_success_is_the_evals_reward_threshold_not_the_fix(scripted_file):
     """SparkPilot reports no solve verdict, so a sample succeeds when its reward, tool-call shaping terms included,
     reaches the eval's default threshold of 1.0, which this fixed episode's falls short of."""

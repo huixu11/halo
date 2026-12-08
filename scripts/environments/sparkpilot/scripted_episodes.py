@@ -23,6 +23,7 @@ from halo.environments.registry import build_environment
 from halo.environments.rollout_config import RolloutConfig
 from halo.environments.rollouts.eval_runner import collect_results, write_trajectories_jsonl
 from halo.environments.tasks.sparkpilot_service.client import EVAL_PATH
+from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.log import configure_cli_logging
 from scripts.environments.sparkpilot.episode_run import ScriptedPolicy, ScriptedStart
 from scripts.environments.sparkpilot.repair_rules import resolve_repair_turn
@@ -30,14 +31,15 @@ from scripts.environments.sparkpilot.repair_rules import resolve_repair_turn
 logger = logging.getLogger(__name__)
 
 _ENV_TYPE = "sparkpilot"
+# The rerun policy's rerun call, whose result its answer reads.
+_RERUN_CALL = {"id": "call-rerun", "type": "function", "function": {"name": "rerun", "arguments": "{}"}}
 # Each turn of the rerun policy as a served model's reply carries it: the text the model wrote and the tool calls
 # parsed from it.
 SCRIPTED_TURNS = (
     ("", [{"id": "call-summary", "type": "function", "function": {"name": "get_summary", "arguments": "{}"}}]),
-    ("", [{"id": "call-rerun", "type": "function", "function": {"name": "rerun", "arguments": "{}"}}]),
+    ("", [_RERUN_CALL]),
     ("The job was rerun once with no change to its config or its code.", []),
 )
-# The rows each --start admits.
 START_FILTERS: dict[ScriptedStart, Callable[[dict[str, Any]], bool]] = {
     "fault": lambda row: row["fault"] != "none",
     "any": lambda row: True,
@@ -48,15 +50,18 @@ TurnResolver = Callable[[list[dict[str, Any]]], tuple[str, list[dict[str, Any]]]
 
 
 def resolve_rerun_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """The rerun policy's turn after the assistant turns ``messages`` holds: its text and its tool calls. Raises
-    IndexError once the script holds no turn left."""
+    """The rerun policy's turn after the assistant turns ``messages`` holds: its text and its tool calls, or, once its
+    rerun came back as a tool error, the answer that quotes the refusal. Raises IndexError once the script holds no
+    turn left."""
     turn = sum(message.get("role") == "assistant" for message in messages)
     if turn >= len(SCRIPTED_TURNS):
         raise IndexError(f"the rerun policy plays {len(SCRIPTED_TURNS)} turns; the episode asked for turn {turn + 1}")
+    result = next((message["content"] for message in messages if message.get("tool_call_id") == _RERUN_CALL["id"]), "")
+    if result.startswith(TOOL_ERROR_PREFIX):
+        return f'The job was not rerun: the rerun call was refused with "{result}".', []
     return SCRIPTED_TURNS[turn]
 
 
-# Each policy's turn resolver.
 POLICY_TURNS: dict[ScriptedPolicy, TurnResolver] = {"rerun": resolve_rerun_turn, "rules": resolve_repair_turn}
 
 
@@ -133,8 +138,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--start",
         choices=get_args(ScriptedStart),
         default="fault",
-        help="The rows to play from: fault, those that start from an injected fault, which a plain rerun fixes; any, "
-        "every row (default: %(default)s).",
+        help="The rows to play from: fault, those that start from an injected fault; any, every row (default: "
+        "%(default)s).",
     )
     parser.add_argument(
         "--num_examples",

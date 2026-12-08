@@ -7,13 +7,23 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import pairwise
+from string import Formatter
 from typing import Any, NamedTuple
 
+from halo.environments.episodes.messages import TRUNCATION_MARKER
 from halo.environments.tasks.sparkpilot_service.client import CONFIG_OPTIONS
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 
 # A config line of get_summary's result, "  <key> = <value>", which a note on a pending change may follow.
 _CONFIG_LINE = re.compile(r"^  (spark\.\S+) = (\S+)", re.MULTILINE)
+# The end of a tool result the environment cut to its max_observation_chars: TRUNCATION_MARKER, any count filled in.
+_CUT_RESULT = re.compile(
+    "".join(
+        re.escape(text) + (r"\d+" if field is not None else "")
+        for text, field, _, _ in Formatter().parse(TRUNCATION_MARKER)
+    )
+    + r"\Z"
+)
 
 
 @dataclass(frozen=True)
@@ -71,11 +81,12 @@ REPAIR_RULES = (
         _build_largest_repair("spark.executor.memory", "an executor ran out of heap memory"),
     ),
 )
-# Taken once no rule has a change left to make and an unchanged rerun failed again.
+# Taken when no rule has a change to make for the last failure and the episode's one unchanged rerun is spent.
 LAST_RESORT = ConfigRepair(
     "spark.sql.autoBroadcastJoinThreshold",
     "-1",
-    "no rule had a change left to make and an unchanged rerun failed again, so broadcast joins were turned off",
+    "the last failure left no rule a change to make and the episode's one unchanged rerun was spent, so broadcast "
+    "joins were turned off",
 )
 
 
@@ -107,13 +118,13 @@ def _policy_calls(messages: list[dict[str, Any]]) -> list[_PolicyCall]:
 
 def _current_config(calls: list[_PolicyCall]) -> dict[str, str]:
     """The config the first call, get_summary, listed, with the policy's set_config calls laid over it. Raises
-    RuntimeError when that list holds no value for a key the rules read."""
+    RuntimeError when that list holds no value for a key the rules read: get_summary no longer prints that key's
+    ``  <key> = <value>`` line."""
     listed = dict(_CONFIG_LINE.findall(calls[0].result))
     if missing := sorted(({rule.repair.key for rule in REPAIR_RULES} | {LAST_RESORT.key}) - listed.keys()):
         raise RuntimeError(
-            f"get_summary's result lists no value for {', '.join(missing)}, which the repair rules read: the result "
-            f"was cut before its config block ended, or no longer prints its '  <key> = <value>' lines; raise the "
-            f"environment's max_observation_chars, or update _CONFIG_LINE to the lines it prints"
+            f"get_summary's result lists no value for {', '.join(missing)}, which the repair rules read: it no longer "
+            f"prints a '  <key> = <value>' line for each; update _CONFIG_LINE to the lines it prints"
         )
     return listed | {call.arguments["key"]: call.arguments["value"] for call in calls if call.name == "set_config"}
 
@@ -125,7 +136,8 @@ def _plain_reruns(calls: list[_PolicyCall]) -> int:
 
 def _next_repair(calls: list[_PolicyCall]) -> ConfigRepair | None:
     """The repair after ``calls``, whose last reported a run that did not succeed: the one find_repair takes from that
-    report, else the last resort once an unchanged rerun failed and while the config does not hold it, else None."""
+    report, else the last resort once the episode's one unchanged rerun is spent and while the config does not hold
+    it, else None."""
     config = _current_config(calls)
     if (repair := find_repair(calls[-1].result, config)) is not None:
         return repair
@@ -159,8 +171,15 @@ def _build_tool_call(index: int, name: str, arguments: dict[str, Any] | None = N
 def resolve_repair_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """The rules' next assistant turn after a chat-completions request's ``messages``: its text and its tool calls, one
     call, or none on the final answer, which follows any call that came back as a tool error. Raises RuntimeError when
-    get_summary's result lists no value for a key the rules read."""
+    a tool result the messages hold was cut to the environment's max_observation_chars, or when get_summary's result
+    lists no value for a key the rules read."""
     calls = _policy_calls(messages)
+    if (cut := next((call for call in calls if _CUT_RESULT.search(call.result)), None)) is not None:
+        raise RuntimeError(
+            f"the {cut.name} call's result was cut to the environment's max_observation_chars, so it may lack a line "
+            f"the repair rules read; raise max_observation_chars in the environment's options above the longest "
+            f"result its tools return"
+        )
     if not calls:
         return "", [_build_tool_call(0, "get_summary")]
     last = calls[-1]

@@ -1,7 +1,7 @@
 """One end-to-end run of SparkPilot episodes, apart from Modal: the vLLM server's argument list, the command each
 policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the run,
-the acceptance check that reads the episodes back, the eval rows a served policy plays, and the backends and PySpark
-release the Spark service runs on."""
+the acceptance check that reads the episodes back, the eval rows a served policy plays, the scripted policies and the
+rows they may start from, and the backends and PySpark release the Spark service runs on."""
 
 from __future__ import annotations
 

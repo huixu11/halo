@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """SparkPilot's rule baseline: each rule sets a value set_config takes, ``find_repair`` takes the first rule whose
-signal its line of the report carries and whose value the config lacks, and each turn and answer follows from the
-request's messages alone. Played through the environment on the replay backend, the rules fix every training row by
-config changes alone, first the change its failure calls for, and answer that the job is not fixed when a rerun is
-refused; an unchanged rerun fixes no config failure whose starting cell records no successful run."""
+signal its line of the report carries and whose value the config lacks, each turn and answer follows from the request's
+messages alone, and a cut tool result raises. On the replay backend the rules fix every training row with no code
+rewrite, first by the change its failure calls for or, when no rule names it, an unchanged rerun, and answer that the
+job is not fixed when a rerun is refused; an unchanged rerun fixes no config failure whose cell records no success."""
 
 import json
 import re
@@ -11,6 +11,7 @@ import re
 import pytest
 
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, REWARD_COMPONENTS_KEY
+from halo.environments.episodes.messages import truncate_text
 from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, read_trajectories_jsonl
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY, SparkPilotEnvironment, sparkpilot_score
 from halo.environments.tasks.sparkpilot_service.client import CONFIG_OPTIONS, REPLAY_PATHS, TRAIN_PATH, ReplayTable
@@ -146,11 +147,12 @@ def _calls(messages):
     ]
 
 
-def _play_rules(summary, runs, refusals=None):
+def _play_rules(summary, runs, refusals=None, max_observation_chars=0):
     """The rules' episode against a Spark service whose get_summary returns ``summary``, whose set_config takes every
     value and whose reruns report the lines of ``runs`` in turn, but which answers each call of a tool ``refusals``
-    names with the tool error it maps that tool to: its messages, the task first. Fails when the rules still call a
-    tool at the environment's turn limit."""
+    names with the tool error it maps that tool to, each result cut to ``max_observation_chars`` as the environment
+    cuts it unless that is 0: its messages, the task first. Fails when the rules still call a tool at the environment's
+    turn limit."""
     messages = [{"role": "user", "content": "The Spark job failed. Fix it."}]
     runs, refusals = list(runs), refusals or {}
     for _ in range(SparkPilotEnvironment.DEFAULT_MAX_TURNS):
@@ -170,6 +172,8 @@ def _play_rules(summary, runs, refusals=None):
             result = _rerun_result(*runs.pop(0))
         else:
             raise AssertionError(f"the rules called {name}")
+        if max_observation_chars:
+            result = truncate_text(result, max_observation_chars)
         messages.append({"role": "tool", "content": result, "name": name, "tool_call_id": call["id"]})
     pytest.fail(
         f"the rules still call a tool after {SparkPilotEnvironment.DEFAULT_MAX_TURNS} turns: {_calls(messages)}"
@@ -215,8 +219,8 @@ def test_an_unchanged_rerun_that_fails_again_takes_the_last_resort_which_the_ans
     messages = _play_rules(_summary(HELD_MEMORY, FAILED, *lines), [(FAILED, *lines), (SUCCEEDED,)])
     assert _calls(messages) == [GET_SUMMARY, RERUN, _set_call(LAST_RESORT), RERUN]
     assert messages[-1]["content"] == (
-        f"The last rerun succeeded after these config changes: {THRESHOLD} = -1, because no rule had a change left to "
-        f"make and an unchanged rerun failed again, so broadcast joins were turned off."
+        f"The last rerun succeeded after these config changes: {THRESHOLD} = -1, because the last failure left no rule "
+        f"a change to make and the episode's one unchanged rerun was spent, so broadcast joins were turned off."
     )
 
 
@@ -224,6 +228,13 @@ def test_a_repaired_run_that_fails_on_no_named_cause_is_rerun_unchanged_before_t
     messages = _play_rules(_summary(OPEN, FAILED, LOST, HEAP), [(FAILED, LOST), (FAILED, LOST), (SUCCEEDED,)])
     memory, last_resort = _set_call(_rule_repair(MEMORY)), _set_call(LAST_RESORT)
     assert _calls(messages) == [GET_SUMMARY, memory, RERUN, RERUN, last_resort, RERUN]
+
+
+def test_the_unchanged_rerun_is_spent_once_per_episode_so_a_failure_after_a_change_takes_the_last_resort_at_once():
+    """The unchanged rerun comes first here, and a rule's change after it leaves the episode none to spend again."""
+    messages = _play_rules(_summary(OPEN, FAILED, LOST), [(FAILED, LOST, HEAP), (FAILED, LOST), (SUCCEEDED,)])
+    memory, last_resort = _set_call(_rule_repair(MEMORY)), _set_call(LAST_RESORT)
+    assert _calls(messages) == [GET_SUMMARY, RERUN, memory, RERUN, last_resort, RERUN]
 
 
 @pytest.mark.parametrize("lines", [(LOST,), (HEAP,)], ids=["no signal", "a signal whose value the config holds"])
@@ -254,7 +265,27 @@ def test_a_summary_that_lists_no_value_for_a_key_the_rules_read_raises_naming_it
     refusal = rf"lists no value for {re.escape(key)}, which the repair rules read"
     with pytest.raises(RuntimeError, match=refusal) as raised:
         _play_rules(_summary(listed, FAILED, LOST), [(SUCCEEDED,)])
-    assert "max_observation_chars" in str(raised.value)
+    assert "update _CONFIG_LINE" in str(raised.value)
+
+
+def _cut_refusal(name):
+    return re.escape(f"the {name} call's result was cut to the environment's max_observation_chars")
+
+
+def test_a_summary_cut_after_its_config_block_raises_naming_the_call_and_max_observation_chars():
+    """Every config line is whole, but the cut drops the lines of the last run that the rules read."""
+    summary = _summary(OPEN, FAILED, LOST, HEAP)
+    with pytest.raises(RuntimeError, match=_cut_refusal("get_summary")) as raised:
+        _play_rules(summary, [(SUCCEEDED,)], max_observation_chars=summary.index("Last run ("))
+    assert "raise max_observation_chars" in str(raised.value)
+
+
+def test_a_rerun_report_cut_to_max_observation_chars_raises_naming_the_call():
+    summary = _summary(OPEN, FAILED, LOST, HEAP)
+    trace = ["  at org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:2898)"] * 8
+    with pytest.raises(RuntimeError, match=_cut_refusal("rerun")) as raised:
+        _play_rules(summary, [(FAILED, LOST, *trace)], max_observation_chars=len(summary))
+    assert "raise max_observation_chars" in str(raised.value)
 
 
 @pytest.fixture(scope="module")
@@ -298,9 +329,10 @@ def rules_episodes(tmp_path_factory):
     return _record_episodes(TRAIN_PATH, "rules", tmp_path_factory.mktemp("rules") / "trajectories.jsonl")
 
 
-def _assert_fixed_by_config(record, failure):
-    """The rules' episode ended on their answer with its job fixed by config changes alone, the first of them the one
-    ``failure`` calls for, and was graded on that fix."""
+def _assert_fixed_without_a_rewrite(record, failure):
+    """The rules' episode ended on their answer with its job fixed, and was graded on that fix, by calls that never
+    rewrite its code, the first after the summary the change ``failure`` calls for or, when no rule names ``failure``,
+    an unchanged rerun."""
     assert record[GENERATION_ERROR_KEY] is None
     info = record["info"]
     outcome = info[SPARK_OUTCOME_KEY]
@@ -319,7 +351,7 @@ def test_the_rules_fix_every_training_row(train_rows, failures, rules_episodes, 
     assert set(FIRST_CHANGE) < set(failures.values())
     for row_id, record in rules_episodes.items():
         with subtests.test(row_id):
-            _assert_fixed_by_config(record, failures[row_id])
+            _assert_fixed_without_a_rewrite(record, failures[row_id])
 
 
 def test_a_rerun_past_the_rerun_budget_ends_the_episode_on_the_answer_that_quotes_its_refusal(
@@ -342,6 +374,28 @@ def test_a_rerun_past_the_rerun_budget_ends_the_episode_on_the_answer_that_quote
             assert answer == f'The job is not fixed: the rerun call was refused with "{refusal}".'
 
 
+def test_a_summary_cut_to_max_observation_chars_ends_the_episode_as_a_generation_error_naming_it(
+    train_rows, tmp_path, subtests
+):
+    """On the first training row of each job, at a cap past the summary's config block and short of its end."""
+    cap = 1000
+    first_of_job = {}
+    for row in train_rows:
+        first_of_job.setdefault(row["job"], row)
+    rows = list(first_of_job.values())
+    dataset = _write_rows(tmp_path / "rows.jsonl", rows)
+    episodes = _record_episodes(dataset, "rules", tmp_path / "cut.jsonl", REPLAY | {"max_observation_chars": cap})
+    assert list(episodes) == [row["spark_job_id"] for row in rows]
+    for row_id, record in episodes.items():
+        with subtests.test(row_id):
+            assert _calls(record["messages"]) == [GET_SUMMARY]
+            (summary,) = [message["content"] for message in record["messages"] if message["role"] == "tool"]
+            assert len(summary) > cap and all(f"\n  {key} = " in summary for key in (MEMORY, RESULT_SIZE, THRESHOLD))
+            assert record[GENERATION_ERROR_KEY].startswith("RuntimeError: the get_summary call's result was cut")
+            assert "max_observation_chars" in record[GENERATION_ERROR_KEY]
+            assert record["reward"] is None
+
+
 def _starting_cell(table, row):
     """The recorded runs of the code and config ``row``'s first run ran, which a rerun with no change replays."""
     record = table.by_record[row["spark_job_id"]]
@@ -353,8 +407,8 @@ def test_an_unchanged_rerun_fixes_no_config_failure_whose_starting_cell_records_
 ):
     configs = [row for row in train_rows if row["fault"] == "none"]
     rows = [row for row in configs if all(run["status"] != "success" for run in _starting_cell(table, row))]
-    # The rows a recorded success could fix are left out, and they are few.
-    assert len(configs) / 2 < len(rows) < len(configs)
+    # The rows a recorded success could fix are left out, and they are few: under one in a hundred.
+    assert len(configs) * 0.99 < len(rows) < len(configs)
     episodes = _record_episodes(_write_rows(tmp_path / "rows.jsonl", rows), "rerun", tmp_path / "rerun.jsonl")
     assert list(episodes) == [row["spark_job_id"] for row in rows]
     for row_id, record in episodes.items():
