@@ -16,6 +16,8 @@ from halo.environments.tasks.sparkpilot_service.offline import Turn
 CELL = "collect_big|00ce3bef61"
 FIX = {"prompt": "fix", "spark_job_id": f"{CELL}|r0", "job": "collect_big", "fault": "none"}
 TRAP = {**FIX, "prompt": "trap", "spark_job_id": f"{CELL}|r1"}
+# Asks for a config key off the allowlist first, then fixes the job as FIX does.
+SLIP = {**FIX, "prompt": "slip"}
 CRASH = {**FIX, "prompt": "crash", "spark_job_id": f"{CELL}|r2"}
 
 
@@ -24,18 +26,21 @@ def _call(name, **arguments):
 
 
 async def _policy(messages, tools, n):
-    """By the prompt: raise maxResultSize, or switch to the wrong-result rewrite, or fail like a dead server; then
-    rerun once and answer."""
+    """By the prompt: raise maxResultSize, or switch to the wrong-result rewrite, or fail like a dead server, or
+    first try a key off the allowlist; then rerun once and answer."""
     plan = messages[0]["content"]
+    last = messages[-1]
     if plan == "crash":
         raise ConnectionError("policy server down")
-    if messages[-1].get("name") == "rerun":
+    if last.get("name") == "rerun":
         return [Turn("Done.")] * n
-    if messages[-1]["role"] == "tool":
+    if plan == "slip" and last["role"] != "tool":
+        return [Turn("", (_call("set_config", key="spark.not.allowlisted", value="1g"),))] * n
+    if last["role"] == "tool" and not last["content"].startswith("Error"):
         return [Turn("", (_call("rerun"),))] * n
-    if plan == "fix":
-        return [Turn("", (_call("set_config", key="spark.driver.maxResultSize", value="1g"),))] * n
-    return [Turn("", (_call("apply_rewrite", rewrite="sample_rows"),))] * n
+    if plan == "trap":
+        return [Turn("", (_call("apply_rewrite", rewrite="sample_rows"),))] * n
+    return [Turn("", (_call("set_config", key="spark.driver.maxResultSize", value="1g"),))] * n
 
 
 @pytest.fixture
@@ -53,6 +58,11 @@ def test_episode_record_is_graded_like_training(env):
     assert record["reruns"] == 1 and record["config_changes"] == 1 and record["tool_calls"] == 2
     assert record["final_config"]["spark.driver.maxResultSize"] == "1g"
 
+    assert record["successful_tool_calls"] == 2
+
+    slip = asyncio.run(evaluate.run_episode(env, SLIP, _policy))
+    assert slip["final_correct"] and (slip["tool_calls"], slip["successful_tool_calls"]) == (3, 2)
+
     trap = asyncio.run(evaluate.run_episode(env, TRAP, _policy))
     assert trap["final_status"] == "success" and not trap["final_correct"] and trap["score"] == 0.0
 
@@ -63,6 +73,7 @@ def test_summary_and_resume(env, tmp_path):
     overall = summary["overall"]
     assert (overall["episodes"], overall["graded"], overall["lost"]) == (6, 4, 2)
     assert overall["success_rate"] == 0.5
+    assert overall["tool_call_accuracy"] == 1.0
     assert overall["mean_final_job_wall_s"] > 0  # over the correct episodes only
     assert summary["execution"].startswith("replay:")
     assert set(summary["by_job"]) == {"collect_big"} and set(summary["by_fault"]) == {"none"}

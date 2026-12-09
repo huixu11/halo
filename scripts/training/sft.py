@@ -1,4 +1,8 @@
-#!/usr/bin/env python
+modal volume put --profile huixucom sparkpilot-sft \
+  "${TMPDIR:-/tmp}/sparkpilot-replay-a7cd0f6a.tar.gz" \
+  /inputs/sparkpilot-replay.tar.gz
+
+modal volume ls --profile huixucom sparkpilot-sft /inputs#!/usr/bin/env python
 """Distributed SFT (text or VLM): the model class follows the checkpoint, the data path the run."""
 
 import logging
