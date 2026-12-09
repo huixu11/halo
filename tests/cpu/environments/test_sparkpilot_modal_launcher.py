@@ -12,6 +12,7 @@ import copy
 import functools
 import http.client
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -242,16 +243,22 @@ class _NotFoundError(Exception):
     """Stands in for the error Modal's client raises on a Volume or a path that does not exist."""
 
 
+class _InvalidError(Exception):
+    """Stands in for the error Modal's client raises on a name or a path it cannot take."""
+
+
 class _Volume:
     """A stand-in for a Modal Volume by name, its files the paths ``world.volumes`` holds under that name, from the
-    Volume's root as Modal's listings give them. Listing a file gives that file alone, and listing a directory its
-    entries; a mount of it names the Volume and whether it is read-only."""
+    Volume's root as Modal's listings give them. Listing a file gives that file alone, listing a directory its entries,
+    and a path ending in * is refused as a glob; a mount of the Volume names it and whether it is read-only."""
 
     def __init__(self, world, name):
         self.world, self.name = world, name
 
     def listdir(self, path):
         self.world.listed.append((self.name, path))
+        if path.endswith("*"):
+            raise _InvalidError(f"{path}: listdir takes no glob pattern")
         if self.name not in self.world.volumes:
             raise _NotFoundError(f"Volume '{self.name}' not found")
         files, listed = self.world.volumes[self.name], path.strip("/")
@@ -265,6 +272,17 @@ class _Volume:
 
     def with_mount_options(self, *, read_only):
         return ("mount of", self.name, "read-only" if read_only else "writable")
+
+
+def _volume_named(world, name):
+    """Modal's Volume lookup, which refuses a name Modal cannot hold before it looks for the Volume, in two sentences
+    that each end with a period, as Modal's message does."""
+    if not re.fullmatch(r"[\w.-]{1,64}", name, re.ASCII):
+        raise _InvalidError(
+            f"Invalid Volume name: '{name}'.\n\nNames may contain only alphanumeric characters, dashes, periods, and "
+            f"underscores."
+        )
+    return _Volume(world, name)
 
 
 class _World:
@@ -354,8 +372,9 @@ def world(launcher, monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "run_episodes", types.SimpleNamespace(remote=world.run_episodes))
     launcher.modal.Sandbox.create.side_effect = world.create_sandbox
     launcher.modal.Secret.from_name.side_effect = lambda name: ("secret", name)
-    launcher.modal.Volume.from_name.side_effect = lambda name: _Volume(world, name)
+    launcher.modal.Volume.from_name.side_effect = functools.partial(_volume_named, world)
     launcher.modal.exception.NotFoundError = _NotFoundError
+    launcher.modal.exception.InvalidError = _InvalidError
     return world
 
 
@@ -427,8 +446,12 @@ def test_a_chat_template_ships_to_the_server_as_the_commit_stores_it(world):
     assert world.record()["chat_template"] == TEMPLATE
 
 
-def test_a_checkpoint_in_a_volume_is_served_from_its_read_only_mount_under_the_volumes_name_and_path(world, capsys):
-    world.run(*VOLUME_SERVED)
+@pytest.mark.parametrize("model", [CHECKPOINT, CHECKPOINT.lstrip("/")], ids=["leading /", "no leading /"])
+def test_a_checkpoint_in_a_volume_is_served_from_its_read_only_mount_under_the_volumes_name_and_path(
+    world, capsys, model
+):
+    """Its path is from the Volume's root, the leading / optional."""
+    world.run("--policy", "served", "--model", model, "--model_volume", VOLUME)
     served_name = "sparkpilot-sft/checkpoints/run/checkpoint-5"
     assert world.listed == [(VOLUME, CHECKPOINT)]
     serve_command, options = world.call("sandbox")
@@ -443,7 +466,7 @@ def test_a_checkpoint_in_a_volume_is_served_from_its_read_only_mount_under_the_v
     assert f"{served_name} on one H100" in capsys.readouterr().out
     record = world.record()
     assert list(record)[:4] == ["commit", "policy", "model", "model_volume"]
-    assert (record["model"], record["model_volume"], record["finished"]) == (CHECKPOINT, VOLUME, True)
+    assert (record["model"], record["model_volume"], record["finished"]) == (model, VOLUME, True)
 
 
 def test_a_hub_model_is_served_by_its_id_beside_the_hf_cache_alone_and_records_no_volume(world):
@@ -572,12 +595,16 @@ def test_the_run_exits_with_the_checks_code_after_its_results_are_kept(world):
 
 @pytest.mark.parametrize(
     ("arguments", "spark_job_ids"),
-    [(SERVED, [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]), (("--policy", "scripted"), None)],
-    ids=["served", "scripted"],
+    [
+        (SERVED, [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]),
+        (("--policy", "scripted", "--rows_per_job", "1"), [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]),
+        (("--policy", "scripted"), None),
+    ],
+    ids=["served", "scripted rows per job", "scripted"],
 )
 def test_a_check_that_wrote_no_report_fails_the_run_and_keeps_the_trajectories(world, arguments, spark_job_ids):
-    """A scripted run's rows come from its report, since the scripted command selects them, so a run whose check wrote
-    none records no rows."""
+    """A scripted run's rows come from its report when the scripted command selects them, so such a run whose check
+    wrote none records no rows."""
     world.result |= {"report": None, "acceptance_error": "acceptance.py exited with 1:\nValueError", "verdict": 1}
     with pytest.raises(SystemExit, match="wrote no report: acceptance.py exited with 1:\nValueError"):
         world.run(*arguments)
@@ -643,6 +670,34 @@ def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_comman
     assert record["spark_job_ids"] == [episode["id"] for episode in REPORT["episodes"]]
 
 
+@pytest.mark.parametrize(
+    ("flags", "policy"), [((), None), (("--scripted_policy", "rules"), "rules")], ids=["default policy", "rules"]
+)
+def test_a_scripted_run_by_rows_per_job_plays_the_rows_a_served_run_would_from_the_commit(world, flags, policy):
+    """Each job's first config failures in the commit's eval rows, not the working tree's, shipped as the run's rows
+    file and each played, whatever it starts from."""
+    _commit(world.repo, {EVAL_ROWS.as_posix(): _rows_file([*ROWS, {**ROWS[0], "spark_job_id": "a|none|r1"}])}, "rows")
+    (world.repo / EVAL_ROWS).write_text(_rows_file(ROWS[2:]), encoding="utf-8")
+    world.run("--policy", "scripted", "--rows_per_job", "1", *flags, "--backend", "replay")
+    ((name, claimed, _),) = world.calls
+    command, rows, api_key, timeout_s = world.call("episodes")
+    run_dir = world.launcher.RUN_DIR
+    assert command == build_scripted_command(
+        run_dir / world.launcher.TRAJECTORIES_FILE,
+        env_kwargs={"backend": "replay"},
+        policy=policy,
+        start="any",
+        num_examples=0,
+        dataset=run_dir / world.launcher.ROWS_FILE,
+    )
+    assert rows.decode("utf-8") == _rows_file([ROWS[0], ROWS[2]])
+    assert (api_key, timeout_s) == (None, world.launcher.DEFAULT_SCRIPTED_MINUTES * 60)
+    assert (name, json.loads(claimed)["episodes_command"]) == ("episodes", command)
+    record = world.record()
+    assert (record["episodes_command"], record["finished"]) == (command, True)
+    assert record["spark_job_ids"] == [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]
+
+
 @pytest.mark.parametrize("longest", [False, True], ids=["1", "MAX_SCRIPTED_MINUTES"])
 def test_the_scripted_episodes_run_up_to_the_minutes_given_from_1_to_the_longest_allowed_which_the_run_record_keeps(
     world, longest
@@ -700,6 +755,10 @@ def _drop_the_checkpoints_config(world):
     world.volumes[VOLUME].remove(f"{CHECKPOINT.lstrip('/')}/config.json")
 
 
+def _hold_a_directory_whose_one_file_bears_its_name(world):
+    world.volumes[VOLUME].add("checkpoints/run/checkpoint-6/checkpoint-6")
+
+
 @pytest.mark.parametrize(
     ("arguments", "prepare", "refusal"),
     [
@@ -735,12 +794,61 @@ def _drop_the_checkpoints_config(world):
         ((*SERVED, "--chat_template", "missing.jinja"), None, "holds no file missing.jinja"),
         ((*SERVED, "--rows_per_job", "2"), None, "start from a config failure for a, b; pass a smaller"),
         (SERVED, _drop_a_rows_fault, "eval row 'a|none|r0' holds no fault"),
+        (
+            ("--policy", "scripted", "--rows_per_job", "2"),
+            None,
+            "start from a config failure for a, b; pass a smaller",
+        ),
+        (("--policy", "scripted", "--rows_per_job", "0"), None, "--rows_per_job 0: a run plays at least one row"),
+        (
+            ("--policy", "scripted", "--rows_per_job", "1", "--start", "any"),
+            None,
+            "--rows_per_job selects the rows a scripted run plays, as it does a served run's, in place of --start and "
+            "--num_examples: pass it or them",
+        ),
+        (
+            ("--policy", "scripted", "--num_examples", "0", "--rows_per_job", "1"),
+            None,
+            "--rows_per_job selects the rows a scripted run plays",
+        ),
         (("--policy", "scripted", "--model_volume", VOLUME), None, "--model_volume: not a flag of --policy scripted"),
         (
-            ("--policy", "served", "--model", "checkpoints/run", "--model_volume", VOLUME),
+            ("--policy", "served", "--model", CHECKPOINT),
             None,
-            "--model checkpoints/run: under --model_volume it is the checkpoint directory's absolute path in the "
-            "Volume, such as /checkpoints/<run>/checkpoint-<step>",
+            f"--model {CHECKPOINT} is no Hub id, which is <name> or <org>/<name>: for a checkpoint in a Modal Volume "
+            f"pass --model_volume naming the Volume",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/run/checkpoint-5"),
+            None,
+            "--model checkpoints/run/checkpoint-5 is no Hub id, which is <name> or <org>/<name>",
+        ),
+        (
+            ("--policy", "served", "--model", "C:/Program Files/Git/checkpoints/run/checkpoint-5"),
+            None,
+            "--model C:/Program Files/Git/checkpoints/run/checkpoint-5 is no Hub id",
+        ),
+        (
+            (*VOLUME_SERVED[:-1], "sparkpilot-hf-cache"),
+            None,
+            "--model_volume sparkpilot-hf-cache is the Volume the server keeps its Hub downloads in, mounted writable "
+            "at /hf-cache: keep checkpoints in a Volume of their own",
+        ),
+        (
+            ("--policy", "served", "--model", "C:/Program Files/Git/checkpoints/run", "--model_volume", VOLUME),
+            None,
+            "this is a Windows path, as Git Bash makes of an argument that starts with /: write it with / between its "
+            "directories and without its leading /",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints//checkpoint-5", "--model_volume", VOLUME),
+            None,
+            "--model checkpoints//checkpoint-5: its path in the Volume holds an empty segment",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/../checkpoint-5", "--model_volume", VOLUME),
+            None,
+            "--model checkpoints/../checkpoint-5: its path in the Volume holds a . or .. segment",
         ),
         (
             VOLUME_SERVED,
@@ -752,7 +860,19 @@ def _drop_the_checkpoints_config(world):
             (*VOLUME_SERVED[:-1], "sparkpilot-missing"),
             None,
             f"--model {CHECKPOINT} in the Modal Volume sparkpilot-missing: Volume 'sparkpilot-missing' not found. "
-            f"Pass --model_volume a Volume that exists and --model the absolute path of a checkpoint directory in it",
+            f"Pass --model_volume a Volume that exists and --model the path of a checkpoint directory in it",
+        ),
+        (
+            (*VOLUME_SERVED[:-1], "sparkpilot sft"),
+            None,
+            f"--model {CHECKPOINT} in the Modal Volume sparkpilot sft: Invalid Volume name: 'sparkpilot sft'.\n\nNames "
+            f"may contain only alphanumeric characters, dashes, periods, and underscores. Pass --model_volume a Volume "
+            f"that exists",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/run/*", "--model_volume", VOLUME),
+            None,
+            f"--model checkpoints/run/* in the Modal Volume {VOLUME}: /checkpoints/run/*: listdir takes no glob",
         ),
         (
             ("--policy", "served", "--model", "/checkpoints/run/checkpoint-6", "--model_volume", VOLUME),
@@ -763,7 +883,18 @@ def _drop_the_checkpoints_config(world):
             ("--policy", "served", "--model", f"{CHECKPOINT}/config.json", "--model_volume", VOLUME),
             None,
             f"--model {CHECKPOINT}/config.json is a file of the Modal Volume {VOLUME}, not a directory: pass the "
-            f"absolute path of the checkpoint directory",
+            f"path of the checkpoint directory",
+        ),
+        (
+            ("--policy", "served", "--model", f"{CHECKPOINT.lstrip('/')}/config.json", "--model_volume", VOLUME),
+            None,
+            f"--model {CHECKPOINT.lstrip('/')}/config.json is a file of the Modal Volume {VOLUME}, not a directory",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/run/checkpoint-6", "--model_volume", VOLUME),
+            _hold_a_directory_whose_one_file_bears_its_name,
+            f"--model checkpoints/run/checkpoint-6 in the Modal Volume {VOLUME} holds no config.json, "
+            f"tokenizer_config.json, *.safetensors weights: pass the directory of a gathered checkpoint",
         ),
     ],
 )
@@ -879,7 +1010,10 @@ def test_episodes_that_run_past_their_time_raise_naming_the_flags_that_give_them
     with pytest.raises(RuntimeError, match=stopped) as raised:
         launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
     assert "raise --server_minutes or lower --rows_per_job (--policy served)" in str(raised.value)
-    scripted = "raise --scripted_minutes or play fewer rows with a positive --num_examples (--policy scripted)"
+    scripted = (
+        "raise --scripted_minutes or play fewer rows with a positive --num_examples or a lower --rows_per_job "
+        "(--policy scripted)"
+    )
     assert scripted in str(raised.value)
     assert [command[1] for command, _ in container.commands] == ["-version", EPISODES_SCRIPT]
 

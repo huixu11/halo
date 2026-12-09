@@ -1,12 +1,13 @@
 """One end-to-end run of SparkPilot episodes, apart from Modal: the model the server loads, from the Hub or a Modal
-Volume, and the checkpoint it refuses, its argument list, the command each policy's episodes run under, refused flags
-laid over the server's or the served episodes' command that rewire the run, the acceptance check that reads the
-episodes back, the files a run leaves, the eval rows a served policy plays, the scripted policies and the rows they
-may start from, and the backends and PySpark release the Spark service runs on."""
+Volume, and the checkpoint it refuses, its argument list and the settings in it that do not name the model, the command
+each policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the
+run, the acceptance check that reads the episodes back, the files a run leaves, the eval rows a run plays per job,
+the scripted policies and the rows they may start from, and the backends and PySpark release the Spark service runs on."""
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any, Literal
@@ -42,6 +43,8 @@ TUNABLE_SERVE_FLAGS = ("--max-num-seqs",)
 # vllm serve flags the command leaves out that would replace part of it: the server's key in place of $VLLM_API_KEY,
 # and the address it listens on, which the tunnel reaches.
 _REPLACING_SERVE_FLAGS = ("--api-key", "--host")
+# The server's flags whose value names the model, which differs by model.
+_MODEL_NAMING_SERVE_FLAGS = ("--served-model-name", "--chat-template")
 
 # The scripted command's policies: rerun reruns the job unchanged, rules repairs its config by fixed rules.
 ScriptedPolicy = Literal["rerun", "rules"]
@@ -49,20 +52,54 @@ ScriptedPolicy = Literal["rerun", "rules"]
 ScriptedStart = Literal["fault", "any"]
 
 
+def _is_windows_path(model: str) -> bool:
+    """Whether ``model`` opens with a drive letter or holds a backslash."""
+    return re.match(r"[A-Za-z]:", model) is not None or "\\" in model
+
+
+def resolve_volume_path(model: str) -> str:
+    """``model``, a checkpoint directory's path from the root of a Modal Volume, without its leading ``/``, which is
+    optional. Raises ValueError when it is a Windows path, or holds an empty, ``.`` or ``..`` segment."""
+    if _is_windows_path(model):
+        raise ValueError(
+            f"--model {model}: under --model_volume it is the checkpoint directory's path from the Volume's root, and "
+            f"this is a Windows path, as Git Bash makes of an argument that starts with /: write it with / between "
+            f"its directories and without its leading /, such as checkpoints/<run>/checkpoint-<step>"
+        )
+    path = model.removeprefix("/")
+    segments = path.split("/")
+    if "" in segments:
+        raise ValueError(
+            f"--model {model}: its path in the Volume holds an empty segment, from a doubled or trailing / or no path "
+            f"at all: name the checkpoint directory, such as checkpoints/<run>/checkpoint-<step>"
+        )
+    if "." in segments or ".." in segments:
+        raise ValueError(
+            f"--model {model}: its path in the Volume holds a . or .. segment, so the served name would not be the "
+            f"directory's path and the server could load from outside the Volume: name the directory by its path "
+            f"from the Volume's root"
+        )
+    return path
+
+
 def resolve_served_model(model: str, volume: str | None, mount: PurePosixPath) -> tuple[str, str]:
     """The path the server loads ``model`` from and the name it serves it under. Without a ``volume`` both are
     ``model``, a Hub id; in the Modal Volume ``volume``, mounted at ``mount``, ``model`` is the checkpoint directory's
-    absolute path, served under the Volume's name followed by that path. Raises ValueError when that path is not
-    absolute or holds an empty, ``.`` or ``..`` segment."""
+    path from the Volume's root, served under the Volume's name followed by that path. Raises ValueError when a
+    ``model`` without a ``volume`` is no Hub id, ``name`` or ``org/name``, each of one or more letters, digits, ``.``,
+    ``_`` and ``-`` and neither ``.`` nor ``..``; and when ``resolve_volume_path`` refuses the path."""
     if volume is None:
+        segments = model.split("/")
+        if len(segments) > 2 or not all(
+            re.fullmatch(r"[A-Za-z0-9._-]+", segment) and segment not in (".", "..") for segment in segments
+        ):
+            raise ValueError(
+                f"--model {model} is no Hub id, which is <name> or <org>/<name>: for a checkpoint in a Modal Volume "
+                f"pass --model_volume naming the Volume and --model its directory's path from the Volume's root, such "
+                f"as checkpoints/<run>/checkpoint-<step>"
+            )
         return model, model
-    segments = model.split("/")[1:]
-    if not model.startswith("/") or any(segment in ("", ".", "..") for segment in segments):
-        raise ValueError(
-            f"--model {model}: under --model_volume it is the checkpoint directory's absolute path in the Volume, "
-            f"such as /checkpoints/<run>/checkpoint-<step>"
-        )
-    path = "/".join(segments)
+    path = resolve_volume_path(model)
     return (mount / path).as_posix(), f"{volume}/{path}"
 
 
@@ -118,6 +155,19 @@ def build_serve_command(
     if chat_template is not None:
         command += ["--chat-template", chat_template]
     return [*command, *extra_args]
+
+
+def resolve_serve_settings(command: Sequence[str]) -> list[str]:
+    """``command``, a command ``build_serve_command`` built, less the arguments that name the model, which differ by
+    model: its path, and ``--served-model-name`` and ``--chat-template`` with their values."""
+    settings = list(command[:2])
+    parts = iter(command[3:])
+    for part in parts:
+        if part in _MODEL_NAMING_SERVE_FLAGS:
+            next(parts, None)
+        else:
+            settings.append(part)
+    return settings
 
 
 def build_episodes_command(
@@ -222,12 +272,18 @@ def build_scripted_command(
     policy: ScriptedPolicy | None = None,
     start: ScriptedStart | None = None,
     num_examples: int | None = None,
+    dataset: PurePosixPath | None = None,
 ) -> list[str]:
-    """The scripted ``policy``'s episodes on the first ``num_examples`` eval rows that ``start`` admits, or every one
-    at ``num_examples`` 0, recorded in ``trajectories``, run from the repository root. An omitted ``policy``,
-    ``start`` or ``num_examples`` keeps the command's default."""
+    """The scripted ``policy``'s episodes on the first ``num_examples`` rows of ``dataset`` that ``start`` admits, or
+    every one at ``num_examples`` 0, recorded in ``trajectories``, run from the repository root. An omitted ``policy``,
+    ``start``, ``num_examples`` or ``dataset`` keeps the command's default, the eval rows for ``dataset``."""
     command = ["python", SCRIPTED_SCRIPT, "--env_kwargs", json.dumps(dict(env_kwargs))]
-    for flag, value in (("--policy", policy), ("--start", start), ("--num_examples", num_examples)):
+    for flag, value in (
+        ("--policy", policy),
+        ("--start", start),
+        ("--num_examples", num_examples),
+        ("--dataset", dataset),
+    ):
         if value is not None:
             command += [flag, str(value)]
     return [*command, "--save_trajectories", str(trajectories)]

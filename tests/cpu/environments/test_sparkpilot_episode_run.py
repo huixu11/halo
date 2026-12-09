@@ -1,13 +1,12 @@
 #!/usr/bin/env python
-"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo: the server
-loads a Hub model by its id or a servable checkpoint from a Modal Volume, each command parses under the parser of the
-script it runs, a flag laid over the server's or the episodes' command that would rewire the run is refused, the served
-rows are each job's first config failures, and the values the launcher keeps apart from Halo match the ones Halo and
-the model's release hold."""
+"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo, checked
+against Halo: each command parses under the parser of the script it runs, a scripted run over the launcher's rows
+plays every one, a flag laid over the server's or the episodes' command that would rewire the run is refused, the
+served rows are each job's first config failures, and the values the launcher keeps apart from Halo match the ones
+Halo and the model's release hold."""
 
 import gzip
 import json
-import re
 import sys
 from pathlib import PurePosixPath
 from typing import get_args
@@ -36,8 +35,6 @@ from scripts.environments.sparkpilot.episode_run import (
     build_serve_command,
     reject_rewiring_episode_flags,
     reject_rewiring_serve_flags,
-    reject_unservable_checkpoint,
-    resolve_served_model,
     select_rows,
 )
 from tests.common.repo import REPO_ROOT
@@ -45,81 +42,10 @@ from tests.common.repo import REPO_ROOT
 ROWS = PurePosixPath("/run/rows.jsonl")
 TRAJECTORIES = PurePosixPath("/run/trajectories.jsonl")
 REPORT = PurePosixPath("/run/report.json")
-MOUNT = PurePosixPath("/model-volume")
-CHECKPOINT = "/checkpoints/run/checkpoint-5"
-# The files of a gathered checkpoint as an SFT run saves it.
-GATHERED = (
-    "config.json",
-    "generation_config.json",
-    "tokenizer_config.json",
-    "tokenizer.json",
-    "model-00001-of-00002.safetensors",
-    "model-00002-of-00002.safetensors",
-    "model.safetensors.index.json",
-)
 
 
 def _flag(command, name):
     return command[command.index(name) + 1]
-
-
-def test_a_hub_model_is_loaded_and_served_by_its_id():
-    model = "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
-    assert resolve_served_model(model, None, MOUNT) == (model, model)
-
-
-def test_a_checkpoint_in_a_volume_loads_from_its_mount_and_is_served_under_the_volumes_name_and_its_path():
-    assert resolve_served_model(CHECKPOINT, "sparkpilot-sft", MOUNT) == (
-        "/model-volume/checkpoints/run/checkpoint-5",
-        "sparkpilot-sft/checkpoints/run/checkpoint-5",
-    )
-
-
-@pytest.mark.parametrize(
-    "model",
-    [
-        "checkpoints/run/checkpoint-5",
-        "/",
-        "/checkpoints//checkpoint-5",
-        "/checkpoints/run/checkpoint-5/",
-        "/checkpoints/./checkpoint-5",
-        "/checkpoints/../checkpoint-5",
-    ],
-)
-def test_a_checkpoint_path_not_absolute_or_holding_an_empty_dot_or_dot_dot_segment_is_refused(model):
-    refusal = (
-        f"--model {model}: under --model_volume it is the checkpoint directory's absolute path in the Volume, such as "
-        f"/checkpoints/<run>/checkpoint-<step>"
-    )
-    with pytest.raises(ValueError, match=re.escape(refusal)):
-        resolve_served_model(model, "sparkpilot-sft", MOUNT)
-
-
-def test_a_checkpoint_holding_its_config_its_tokenizers_and_safetensors_weights_is_servable():
-    """Sharded or in one file, the weights are safetensors."""
-    reject_unservable_checkpoint(CHECKPOINT, "sparkpilot-sft", GATHERED)
-    single_file = ["config.json", "tokenizer_config.json", "model.safetensors"]
-    reject_unservable_checkpoint(CHECKPOINT, "sparkpilot-sft", single_file)
-
-
-@pytest.mark.parametrize(
-    ("dropped", "missing"),
-    [
-        (["config.json"], "config.json"),
-        (["tokenizer_config.json"], "tokenizer_config.json"),
-        (["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"], "*.safetensors weights"),
-        (GATHERED, "config.json, tokenizer_config.json, *.safetensors weights"),
-    ],
-    ids=["config", "tokenizer config", "weights", "everything"],
-)
-def test_a_checkpoint_missing_its_config_its_tokenizers_or_its_weights_is_refused_naming_each(dropped, missing):
-    """The weights' index alone holds no weights."""
-    refusal = (
-        f"--model {CHECKPOINT} in the Modal Volume sparkpilot-sft holds no {missing}: pass the directory of a gathered "
-        f"checkpoint, which holds its config, tokenizer and weights"
-    )
-    with pytest.raises(ValueError, match=re.escape(refusal)):
-        reject_unservable_checkpoint(CHECKPOINT, "sparkpilot-sft", [name for name in GATHERED if name not in dropped])
 
 
 def test_the_server_serves_the_model_by_name_with_a_template_only_when_given():
@@ -259,6 +185,7 @@ def test_flags_that_tune_the_server_pass_and_a_prefix_of_a_wired_flag_is_refused
         {"start": "any"},
         {"num_examples": 3},
         {"policy": "rules", "start": "any", "num_examples": 0},
+        {"start": "any", "num_examples": 0, "dataset": ROWS},
     ],
 )
 def test_the_scripted_command_parses_under_its_parser_and_keeps_its_defaults_where_omitted(given):
@@ -269,8 +196,24 @@ def test_the_scripted_command_parses_under_its_parser_and_keeps_its_defaults_whe
     for name in ("policy", "start", "num_examples"):
         assert (f"--{name}" in command) == (name in given), name
         assert args[name] == given.get(name, defaults[name]), name
+    assert ("--dataset" in command) == ("dataset" in given)
+    assert args["dataset"] == str(given.get("dataset", defaults["dataset"]))
     assert json.loads(args["env_kwargs"]) == {"backend": "replay"}
     assert args["save_trajectories"] == str(TRAJECTORIES)
+
+
+def test_a_scripted_command_over_the_launchers_rows_plays_every_one_whatever_it_starts_from():
+    """The rows a run selects by --rows_per_job each start from a config failure, which the scripted command's
+    default start admits none of."""
+    rows = [json.loads(line) for line in (REPO_ROOT / EVAL_ROWS).read_text(encoding="utf-8").splitlines() if line]
+    selected = select_rows(rows, 1)
+    command = build_scripted_command(TRAJECTORIES, env_kwargs={}, start="any", num_examples=0, dataset=ROWS)
+    args = scripted_episodes.parse_args(command[2:])
+    assert args.dataset == str(ROWS)
+    assert scripted_episodes.select_scripted_rows(selected, args.start, args.num_examples) == selected
+    default_start = scripted_episodes.parse_args(["--save_trajectories", "x"]).start
+    with pytest.raises(ValueError, match="admits none of the"):
+        scripted_episodes.select_scripted_rows(selected, default_start, 0)
 
 
 def test_the_scripted_policies_and_starts_are_the_ones_the_scripted_command_plays():
