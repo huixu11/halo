@@ -10,7 +10,8 @@ import random
 from collections import Counter, defaultdict
 from pathlib import Path
 
-DATA = Path("halo/environments/tasks/sparkpilot_service/data")
+# The Spark service package's data folder, by its path from the repository root.
+DATA = Path(*"halo.environments.tasks.sparkpilot_service".split("."), "data")
 OUT = Path("examples/sft/nemotron_h/sparkpilot-smoke.jsonl")
 REFERENCE = {"agg_skew": "702475215", "broadcast_join": "384364310", "collect_big": "986906072"}
 MEMORY = "spark.executor.memory"

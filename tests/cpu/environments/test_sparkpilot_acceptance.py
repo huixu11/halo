@@ -7,6 +7,7 @@ model writes one, decides the loop as the check states; the command's exit code 
 import asyncio
 import copy
 import json
+import re
 import sys
 import types
 from pathlib import PurePosixPath
@@ -40,8 +41,9 @@ from scripts.environments.sparkpilot.episode_run import build_episodes_command
 from scripts.environments.sparkpilot.scripted_episodes import (
     SCRIPTED_TURNS,
     build_examples,
+    resolve_rerun_turn,
     scripted_completion,
-    select_fault_rows,
+    select_scripted_rows,
 )
 from tests.common.fake_chat_client import chat_reply, scripted_chat
 
@@ -131,7 +133,7 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
     (episode,) = report["episodes"]
     _, (record,) = read_trajectories_jsonl(str(scripted_file))
     components = record["info"][REWARD_COMPONENTS_KEY]
-    assert episode["id"] == select_fault_rows(_eval_rows(), 1)[0]["spark_job_id"]
+    assert episode["id"] == select_scripted_rows(_eval_rows(), "fault", 1)[0]["spark_job_id"]
     assert episode["recorded"] and episode["generation_error"] is None
     assert episode["tool_calls"] == {"count": 2, "names": ["get_summary", "rerun"]}
     assert episode["spark_runs"] == {"count": 1, "answered": True, "outcome_reruns": 1}
@@ -163,7 +165,7 @@ def test_the_scripted_record_is_the_one_the_eval_writes_for_a_served_model_makin
         )
         for text, calls in SCRIPTED_TURNS
     ]
-    examples = build_examples(select_fault_rows(_eval_rows(), 1))
+    examples = build_examples(select_scripted_rows(_eval_rows(), "fault", 1))
     (served,) = _recorded(tmp_path / "served.jsonl", _collect(examples, replies))
     _, (scripted,) = read_trajectories_jsonl(str(scripted_file))
     assert set(scripted) == set(served)
@@ -175,7 +177,7 @@ def test_the_scripted_record_is_the_one_the_eval_writes_for_a_served_model_makin
 
 
 def test_the_scripted_examples_are_the_ones_the_served_episodes_command_builds_from_the_same_rows(monkeypatch):
-    rows = select_fault_rows(_eval_rows(), 2)
+    rows = select_scripted_rows(_eval_rows(), "fault", 2)
     command = build_episodes_command(
         PurePosixPath("rows.jsonl"), "policy", "https://server", PurePosixPath("t.jsonl"), env_kwargs=REPLAY
     )
@@ -184,14 +186,53 @@ def test_the_scripted_examples_are_the_ones_the_served_episodes_command_builds_f
     assert build_examples(rows) == generic_env_eval.build_column_examples(eval_env.parse_args())
 
 
-def test_the_scripted_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script():
-    done = [{"role": "user", "content": "task"}]
+@pytest.mark.parametrize(
+    "task",
+    [
+        [{"role": "user", "content": "task"}],
+        [{"role": "system", "content": "You fix Spark jobs."}, {"role": "user", "content": "task"}],
+    ],
+    ids=["task", "system message then task"],
+)
+def test_the_rerun_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script(task):
+    done = list(task)
     for turn, (text, calls) in enumerate(SCRIPTED_TURNS):
-        message = asyncio.run(scripted_completion(messages=done)).model_dump()["choices"][0]["message"]
-        assert (message["content"], message["tool_calls"] or []) == (text, calls), turn
+        completion = asyncio.run(scripted_completion(resolve_rerun_turn, messages=done)).model_dump()
+        (choice,) = completion["choices"]
+        assert (choice["message"]["content"], choice["message"]["tool_calls"] or []) == (text, calls), turn
+        assert choice["finish_reason"] == ("tool_calls" if calls else "stop"), turn
         done += [{"role": "assistant", "content": text}, {"role": "tool", "content": "result"}]
     with pytest.raises(IndexError, match=f"plays {len(SCRIPTED_TURNS)} turns"):
-        asyncio.run(scripted_completion(messages=done))
+        asyncio.run(scripted_completion(resolve_rerun_turn, messages=done))
+
+
+def _play_rerun_policy(refused, refusal):
+    """The rerun policy's episode, its messages the task first, with each call answered by a result of its own but a
+    call of ``refused``, answered by ``refusal``."""
+    messages = [{"role": "user", "content": "task"}]
+    while True:
+        (choice,) = asyncio.run(scripted_completion(resolve_rerun_turn, messages=messages)).model_dump()["choices"]
+        text, calls = choice["message"]["content"], choice["message"]["tool_calls"] or []
+        messages.append({"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})})
+        if not calls:
+            return messages
+        for call in calls:
+            name = call["function"]["name"]
+            result = refusal if name == refused else f"{name} result"
+            messages.append({"role": "tool", "content": result, "tool_call_id": call["id"], "name": name})
+
+
+@pytest.mark.parametrize("refused", ["get_summary", "rerun"])
+def test_the_rerun_policy_answers_a_refused_rerun_with_the_refusal_and_plays_its_script_past_any_other(refused):
+    refusal = f"{TOOL_ERROR_PREFIX}the Spark service refused this {refused} call"
+    messages = _play_rerun_policy(refused, refusal)
+    expected = list(SCRIPTED_TURNS)
+    if refused == "rerun":
+        expected[-1] = (f'No rerun has succeeded: the rerun call returned "{refusal}".', [])
+    turns = [
+        (message["content"], message.get("tool_calls", [])) for message in messages if message["role"] == "assistant"
+    ]
+    assert turns == expected
 
 
 def test_a_scripted_success_is_the_evals_reward_threshold_not_the_fix(scripted_file):
@@ -209,6 +250,7 @@ def test_the_scripted_meta_line_names_the_policy_and_records_no_sampling_setting
     assert set(meta) == {
         "type",
         "policy",
+        "scripted_policy",
         "env_type",
         "dataset",
         "max_turns",
@@ -217,7 +259,12 @@ def test_the_scripted_meta_line_names_the_policy_and_records_no_sampling_setting
         "tools",
         "env_kwargs",
     }
-    assert (meta["policy"], meta["env_type"], meta["env_kwargs"]) == ("scripted", "sparkpilot", REPLAY)
+    assert (meta["policy"], meta["scripted_policy"], meta["env_type"], meta["env_kwargs"]) == (
+        "scripted",
+        "rerun",
+        "sparkpilot",
+        REPLAY,
+    )
     # One row played, so each of its samples is one episode line.
     assert meta["num_samples"] == len(records) == 1
     assert [tool["function"]["name"] for tool in meta["tools"]].count("rerun") == 1
@@ -453,13 +500,38 @@ def test_a_file_without_the_meta_line_is_refused(closed, tmp_path, monkeypatch):
         acceptance.main(["--trajectories", str(path)])
 
 
-def test_the_scripted_rows_are_the_first_fault_starts_and_too_many_is_refused():
+def test_the_scripted_rows_are_the_first_the_start_admits_in_file_order_and_0_takes_every_one():
     rows = _eval_rows()
-    starts = [row for row in rows if row["fault"] != "none"]
-    assert select_fault_rows(rows, 2) == starts[:2]
-    for count in (0, len(starts) + 1):
-        with pytest.raises(ValueError, match=f"--num_examples {count}"):
-            select_fault_rows(rows, count)
+    faults = [row for row in rows if row["fault"] != "none"]
+    assert 0 < len(faults) < len(rows)
+    assert select_scripted_rows(rows, "fault", 2) == faults[:2]
+    assert select_scripted_rows(rows, "fault", 0) == faults
+    assert select_scripted_rows(rows, "any", 3) == rows[:3]
+    assert select_scripted_rows(rows, "any", 0) == rows
+
+
+@pytest.mark.parametrize("start", ["fault", "any"])
+def test_every_row_the_start_admits_is_played_and_one_more_or_a_negative_count_is_refused(start):
+    rows = _eval_rows()
+    admitted = [row for row in rows if start == "any" or row["fault"] != "none"]
+    assert select_scripted_rows(rows, start, len(admitted)) == admitted
+    refusal = (
+        f"--num_examples {len(admitted) + 1}: --start {start} admits {len(admitted)} of the {len(rows)} rows; pass "
+        f"--num_examples {len(admitted)} or fewer, or 0 to play every one"
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        select_scripted_rows(rows, start, len(admitted) + 1)
+    with pytest.raises(ValueError, match="--num_examples -1: pass how many rows to play"):
+        select_scripted_rows(rows, start, -1)
+
+
+def test_rows_none_of_which_the_start_admits_are_refused_whatever_the_count():
+    configs = [row for row in _eval_rows() if row["fault"] == "none"]
+    refusal = f"--start fault admits none of the {len(configs)} rows: pass another --start, or a --dataset"
+    for count in (0, 1):
+        with pytest.raises(ValueError, match=re.escape(refusal)) as refused:
+            select_scripted_rows(configs, "fault", count)
+        assert "--num_examples" not in str(refused.value)
 
 
 if __name__ == "__main__":

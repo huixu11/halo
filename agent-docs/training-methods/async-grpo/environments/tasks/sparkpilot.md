@@ -55,6 +55,31 @@ python -m halo.environments.tasks.sparkpilot_service.evaluate --base-url http://
 
 Each episode is one line of `--out`: its score and reward, whether the last rerun was correct, its status and job time beside the best time, the final config and rewrite, and the counts of turns, tool calls (all, and those that ran without an error), reruns and Spark seconds. A rerun of the command keeps the graded episodes and retries the ones a policy error lost. `<out>.summary.json` holds the success rate, mean score, tool-call accuracy (the calls that ran without an error over all calls) and the means of the counts, overall, per job and per starting fault. Job times are averaged over correct episodes only. Its `execution` field states what a rerun was: under the default `replay` backend a run recorded on real Spark, under `live` (`--env-kwargs '{"backend": "live"}'`) a real Spark run.
 
+## Rule baseline
+
+`scripts/environments/sparkpilot/repair_rules.py` repairs a failed job with no model, by fixed rules that change its config. It reads only what a model reads: the config `get_summary` lists, then the last run's status and its `Error:` and `Executor log:` lines, in `get_summary`'s result and in each rerun's. It derives each turn from the request's messages alone, makes one tool call a turn and never calls `apply_rewrite`, so the job keeps its original code.
+
+| Signal | Line | Change |
+| --- | --- | --- |
+| `Not enough memory to build and broadcast` | `Error:` | `spark.sql.autoBroadcastJoinThreshold` to `-1`, which turns broadcast joins off |
+| `is bigger than spark.driver.maxResultSize` | `Error:` | `spark.driver.maxResultSize` to the largest value `set_config` takes |
+| `OutOfMemoryError` | `Executor log:` | `spark.executor.memory` to the largest value `set_config` takes |
+
+The first rule in the table whose signal its line carries and whose value the config lacks makes its change, and a rerun follows. When no rule has a change for a failure, the job is rerun unchanged, once per episode. After that rerun, any failure no rule has a change for takes the last resort, which sets `spark.sql.autoBroadcastJoinThreshold` to `-1`, unless the config holds it already.
+
+The rules answer at the first rerun that succeeds, naming each change with its cause, or, when they made none, that a rerun with no change succeeding points to a transient fault. When the last rerun fails and no change is left to try, they answer that the job is not fixed. A call that comes back as a tool error, such as a rerun past the environment's rerun budget, ends the episode on the answer that no rerun has succeeded, which quotes the tool error. A tool result the environment cut to its `max_observation_chars` raises, as does a `get_summary` result that lists no value for a key the rules read, and the episode ends as a generation error.
+
+The rules repair and do not tune: they stop at the first rerun that succeeds, though config changes alone give every job a faster run. Judge a change to a rule on the training rows, `sparkpilot_train.jsonl`, never on the eval rows, which stay held out for the comparison with a model.
+
+`scripted_episodes.py --policy rules` plays the rules through the eval runner and records their episodes for `acceptance.py`; the [end-to-end check](#end-to-end-check) runs it on Modal under `--scripted_policy rules`. On every eval row, on the replay backend:
+
+```bash
+python scripts/environments/sparkpilot/scripted_episodes.py --policy rules --start any --num_examples 0 \
+    --save_trajectories <run>/trajectories.jsonl
+```
+
+`--dataset` plays another split, such as `halo/environments/tasks/sparkpilot_service/data/sparkpilot_train.jsonl`.
+
 ## End-to-end check
 
 The scripts in `scripts/environments/sparkpilot/` check the whole loop on Modal: the model calls a tool, the tool runs a Spark job, the result goes back to the model and the environment judges the episode. Run the launcher from the repository root on a host with git and a Modal client that is logged in; it imports no `halo` module, so the host needs no torch.
@@ -74,7 +99,9 @@ The server stores the Mamba state in float32, the dtype the model's config decla
 
 The server has 30 minutes from its creation to answer, or its whole life when that is shorter. `--server_minutes`, 45 unless given and from 3 to 240, caps that life, start-up and episodes together: Modal stops the GPU then, even when the launcher has died. The episodes get what start-up leaves of it, less two minutes for their container. `eval_env.py` writes trajectories only once every episode has finished, so episodes stopped at that limit leave none; raise `--server_minutes` or lower `--rows_per_job`. The launcher stops the server when the episodes end.
 
-Under `--policy scripted` no model runs. `scripted_episodes.py` reads the summary, reruns the job unchanged and answers, on the first `--num_examples` rows that start from an injected fault, one by default, which a plain rerun fixes. Its replies reach the environment through the eval runner `eval_env.py` drives, which records its episodes. Its episodes get 60 minutes.
+Under `--policy scripted` no model runs. `scripted_episodes.py` plays the policy `--scripted_policy` names, its own `--policy`: `rerun`, the default, reads the summary, reruns the job unchanged and answers, quoting the error when the rerun comes back as a tool error, and `rules` plays the [rule baseline](#rule-baseline). It plays the first `--num_examples` eval rows that `--start` admits, one by default and every one at 0. `fault`, the default, admits the rows that start from an injected fault, each of which an unchanged rerun fixes on the replay backend, and `any` admits every row. Its replies reach the environment through the eval runner `eval_env.py` drives, which records its episodes.
+
+`--scripted_minutes`, 60 unless given and at most 240, caps the episodes' time. Episodes stopped there leave no trajectories, as under `--policy served`; raise it, or play fewer rows with a positive `--num_examples`. On `--backend live` one Spark job runs at a time, and the reruns over every eval row hold 98 minutes of recorded Spark time under the rules and 120 under the rerun policy, so a full live run needs `--scripted_minutes` raised. `--backend replay` plays every row in seconds.
 
 `--backend live`, the default, runs every rerun on Spark: PySpark 4.1.4 on Java 17, the releases the replay table was recorded on, added to a CPU container of the Halo image. `--backend replay` returns the recorded runs.
 
@@ -82,7 +109,7 @@ Under `--policy scripted` no model runs. `scripted_episodes.py` reads the summar
 
 `--output_dir` must lie outside the repository, name no file and hold none of `trajectories.jsonl`, `report.json` and `run.json`. The launcher claims it by creating `run.json` once its own checks pass and, under `--policy served`, the episodes command has parsed, before the server starts or an episode runs. A run refused by then, `eval_env.py`'s parser refusing the episodes command included, writes nothing there, so the corrected command can use the same directory. Some mistakes surface only after the claim: under `--policy scripted`, a `--num_examples` the rows cannot fill is found in the container, and a `--gpu` or `--hf_secret` name Modal refuses fails when the server is created. A run that fails after the claim leaves `run.json` with `finished` false, and the next attempt names another directory.
 
-`run.json` starts with the commit, policy, model, chat template, `hf_secret`, backend and images, and `finished` false. When the episodes return, the launcher prints the report, writes `trajectories.jsonl` and `report.json`, and rewrites `run.json` with `finished` true. The record gains the episodes' command, the Java and PySpark releases the container reported, the rows played and `acceptance_error`, the check's output when it wrote no report. Under `--policy served` it also gains the server's command, GPU, `server_minutes` and `server_exit_code`, null unless the Sandbox reported, when the episodes returned, that the server had exited, and the times of the two stages that share `--server_minutes`: `server_startup_seconds`, from the Sandbox's creation until the server answered, and `episodes_seconds`, the episodes container's whole run, check included. The launcher exits non-zero when the check wrote no report or the server had exited, naming each that happened, and with the check's code otherwise.
+`run.json` starts with the commit, policy, model, chat template, `hf_secret`, backend and images, and `finished` false; under `--policy scripted` it starts with the episodes' command and `scripted_minutes` too. When the episodes return, the launcher prints the report, writes `trajectories.jsonl` and `report.json`, and rewrites `run.json` with `finished` true. The record gains the Java and PySpark releases the container reported, the rows played and `acceptance_error`, the check's output when it wrote no report. Under `--policy served` it also gains the episodes' command, the server's command, GPU, `server_minutes` and `server_exit_code`, null unless the Sandbox reported, when the episodes returned, that the server had exited, and the times of the two stages that share `--server_minutes`: `server_startup_seconds`, from the Sandbox's creation until the server answered, and `episodes_seconds`, the episodes container's whole run, check included. The launcher exits non-zero when the check wrote no report or the server had exited, naming each that happened, and with the check's code otherwise.
 
 Both scripts also run in the image without Modal, on the replay backend as the image ships:
 
