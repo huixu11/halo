@@ -25,7 +25,8 @@ MODEL = "sparkpilot-teacher"
 VLLM_URL = "http://127.0.0.1:8000/v1"
 CHAT_PATH = "/v1/chat/completions"
 SCENARIOS = 12
-EVALUATOR = "halo.environments.tasks.sparkpilot_service.evaluate"
+SERVICE_PACKAGE = "halo.environments.tasks.sparkpilot_service"
+EVALUATOR = f"{SERVICE_PACKAGE}.evaluate"
 
 app = modal.App("sparkpilot-teacher-replay")
 volume = modal.Volume.from_name("sparkpilot-sft")
@@ -136,7 +137,7 @@ class CompletionProxy(BaseHTTPRequestHandler):
 def replay() -> str:
     with tarfile.open(ROOT / "inputs/sparkpilot-replay.tar.gz") as archive:
         archive.extractall(WORKSPACE, filter="data")
-    train = WORKSPACE / "halo/environments/tasks/sparkpilot_service/data/sparkpilot_train.jsonl"
+    train = WORKSPACE.joinpath(*SERVICE_PACKAGE.split("."), "data", "sparkpilot_train.jsonl")
     if not train.is_file():
         raise FileNotFoundError(train)
     subprocess.run([sys.executable, "-m", EVALUATOR, "--help"], cwd=WORKSPACE, check=True, stdout=subprocess.DEVNULL)
