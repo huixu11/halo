@@ -1,7 +1,8 @@
-"""Run a 12-scenario SparkPilot teacher replay on Modal.
+"""Run SparkPilot teacher replay or collect an SFT pilot on Modal.
 
 Run with `modal run --profile PROFILE scripts/environments/inference/sparkpilot_replay_modal.py`.
 The sparkpilot-sft Volume must contain inputs/sparkpilot-replay.tar.gz and inputs/lightning.jinja.
+Pass --collect-holdout-pilot to collect 32 training scenarios without broadcast_join.
 """
 
 import json
@@ -25,6 +26,8 @@ MODEL = "sparkpilot-teacher"
 VLLM_URL = "http://127.0.0.1:8000/v1"
 CHAT_PATH = "/v1/chat/completions"
 SCENARIOS = 12
+PILOT_SCENARIOS = 32
+HELD_OUT_JOB = "broadcast_join"
 SERVICE_PACKAGE = "halo.environments.tasks.sparkpilot_service"
 EVALUATOR = f"{SERVICE_PACKAGE}.evaluate"
 
@@ -133,17 +136,52 @@ class CompletionProxy(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def build_pilot_training_pool(train: Path) -> str:
+    """Return training JSONL with the held-out workload removed."""
+    with train.open() as rows:
+        selected = [line for line in rows if json.loads(line)["job"] != HELD_OUT_JOB]
+    if len(selected) < PILOT_SCENARIOS:
+        raise ValueError(f"{train}: fewer than {PILOT_SCENARIOS} training scenarios outside {HELD_OUT_JOB}")
+    return "".join(selected)
+
+
 @app.function(image=replay_image, volumes=mounts, timeout=2700)
-def replay() -> str:
+def replay(collect_holdout_pilot: bool = False) -> str:
     with tarfile.open(ROOT / "inputs/sparkpilot-replay.tar.gz") as archive:
         archive.extractall(WORKSPACE, filter="data")
     train = WORKSPACE.joinpath(*SERVICE_PACKAGE.split("."), "data", "sparkpilot_train.jsonl")
     if not train.is_file():
         raise FileNotFoundError(train)
-    subprocess.run([sys.executable, "-m", EVALUATOR, "--help"], cwd=WORKSPACE, check=True, stdout=subprocess.DEVNULL)
-    logs = ROOT / "logs" / f"teacher-replay-{uuid4().hex}"
+    module = f"{SERVICE_PACKAGE}.offline" if collect_holdout_pilot else EVALUATOR
+    subprocess.run([sys.executable, "-m", module, "--help"], cwd=WORKSPACE, check=True, stdout=subprocess.DEVNULL)
+    stage = "sft-holdout-pilot" if collect_holdout_pilot else "teacher-replay"
+    logs = ROOT / "logs" / f"{stage}-{uuid4().hex}"
     logs.mkdir(parents=True)
-    out = logs / "episodes.jsonl"
+    if collect_holdout_pilot:
+        pool = logs / "train-pool.jsonl"
+        pool.write_text(build_pilot_training_pool(train))
+        train = pool
+        sft = logs / "sft.jsonl"
+        args = [
+            "--limit",
+            str(PILOT_SCENARIOS),
+            "--group-size",
+            "4",
+            "--branch-turns",
+            "2",
+            "--out",
+            str(logs / "teacher-groups.jsonl"),
+            "--sft-out",
+            str(sft),
+            "--sft-min-reward",
+            "0.5",
+            # The archived collector filters on total reward, so remove positive tool shaping.
+            "--env-kwargs",
+            '{"tool_success_reward":0,"tool_error_penalty":0}',
+        ]
+    else:
+        out = logs / "episodes.jsonl"
+        args = ["--limit", str(SCENARIOS), "--samples", "1", "--out", str(out)]
     teacher = Teacher()
     model = teacher.ready.remote()
     with HTTPServer(("127.0.0.1", 0), partial(CompletionProxy, teacher.complete.remote)) as proxy:
@@ -154,23 +192,18 @@ def replay() -> str:
                 [
                     sys.executable,
                     "-m",
-                    EVALUATOR,
+                    module,
                     "--base-url",
                     f"http://127.0.0.1:{proxy.server_port}/v1",
                     "--model",
                     model,
                     "--dataset",
                     str(train),
-                    "--limit",
-                    str(SCENARIOS),
                     "--seed",
                     "23",
-                    "--samples",
-                    "1",
                     "--concurrency",
                     "1",
-                    "--out",
-                    str(out),
+                    *args,
                 ],
                 cwd=WORKSPACE,
                 check=True,
@@ -178,6 +211,18 @@ def replay() -> str:
         finally:
             proxy.shutdown()
             thread.join()
+    if collect_holdout_pilot:
+        count = 0
+        with sft.open() as rows:
+            for line in rows:
+                row = json.loads(line)
+                if not row["tools"] or row["messages"][-1]["role"] != "assistant":
+                    raise ValueError(f"Malformed SFT example in {sft}")
+                count += 1
+        if count == 0:
+            raise RuntimeError(f"The teacher produced no SFT examples in {sft}")
+        volume.commit()
+        return f"{count} SFT rows at /{sft.relative_to(ROOT)}"
     summary = Path(f"{out}.summary.json")
     overall = json.loads(summary.read_text())["overall"]
     volume.commit()
@@ -188,5 +233,5 @@ def replay() -> str:
 
 
 @app.local_entrypoint()
-def main() -> None:
-    print(f"Replay summary on sparkpilot-sft: {replay.remote()}")
+def main(collect_holdout_pilot: bool = False) -> None:
+    print(f"Result on sparkpilot-sft: {replay.remote(collect_holdout_pilot)}")
