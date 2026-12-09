@@ -634,7 +634,8 @@ def client_factory(
 # --------------------------------------------------------------------------- Halo registration
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 REPLAY_PATHS = tuple(
-    os.path.join(DATA_DIR, f"{name}.jsonl.gz") for name in ("replay", "replay_rewrites", "replay_faults", "replay_benchmarks")
+    os.path.join(DATA_DIR, f"{name}.jsonl.gz")
+    for name in ("replay", "replay_rewrites", "replay_faults", "replay_benchmarks")
 )
 PLANS_PATH = os.path.join(DATA_DIR, "plans.jsonl.gz")
 SKEW_PATH = os.path.join(DATA_DIR, "skew.jsonl")

@@ -39,7 +39,6 @@ EXECUTION = {
 SLOW_FIXED_FACTOR = 1.2
 # Outcome fields copied into an episode record.
 _OUTCOME_FIELDS = (
-    "task",
     "final_status",
     "final_correct",
     "final_job_wall_s",
@@ -89,6 +88,7 @@ async def run_episode(
     ended holds only ``error``. An error the environment raises propagates."""
     record: dict[str, Any] = {
         "spark_job_id": row["spark_job_id"],
+        "task": row["task"],
         "job": row.get("job"),
         "fault": row.get("fault"),
         "sample": sample,

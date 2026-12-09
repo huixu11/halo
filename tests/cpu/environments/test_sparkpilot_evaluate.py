@@ -16,7 +16,7 @@ from halo.environments.tasks.sparkpilot_service.offline import Turn
 
 # Three recorded starts of one failing cell (driver.maxResultSize too small), one per plan.
 CELL = "collect_big|00ce3bef61"
-FIX = {"prompt": "fix", "spark_job_id": f"{CELL}|r0", "job": "collect_big", "fault": "none"}
+FIX = {"prompt": "fix", "spark_job_id": f"{CELL}|r0", "task": "failure", "job": "collect_big", "fault": "none"}
 TRAP = {**FIX, "prompt": "trap", "spark_job_id": f"{CELL}|r1"}
 # Asks for a config key off the allowlist first, then fixes the job as FIX does.
 SLIP = {**FIX, "prompt": "slip"}
@@ -120,10 +120,6 @@ def test_rows_must_have_distinct_job_ids(env, tmp_path):
         asyncio.run(evaluate.evaluate([FIX, FIX], _policy, str(tmp_path / "eval.jsonl"), env=env, settings=SETTINGS))
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
-
-
 def test_a_slow_start_is_fixed_only_within_the_factor_of_the_best_time():
     slow = {"task": "slow", "final_correct": True, "completed": True, "best_job_wall_s": 3.0, "score": 0.0}
     slow |= {"tool_calls": 1, "successful_tool_calls": 1, "reward": 0.0, "turns": 1, "reruns": 1, "spark_seconds": 1.0}
@@ -133,3 +129,7 @@ def test_a_slow_start_is_fixed_only_within_the_factor_of_the_best_time():
     summary = evaluate.summarize([near, far, failure])
     assert summary["by_task"]["slow"]["fixed_rate"] == 0.5
     assert summary["by_task"]["failure"]["fixed_rate"] == 1.0
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

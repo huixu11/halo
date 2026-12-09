@@ -34,7 +34,7 @@ def test_packaged_table_has_every_job_and_rewrite(table):
             assert any(k[:2] == (job, rewrite) for k in table.by_cell), (job, rewrite)
 
 
-def test_every_dataset_row_starts_from_a_recorded_failure(table):
+def test_every_dataset_row_starts_from_a_run_of_its_task(table):
     for path in (service.TRAIN_PATH, service.EVAL_PATH):
         with open(path) as f:
             rows = [json.loads(line) for line in f]
@@ -42,7 +42,7 @@ def test_every_dataset_row_starts_from_a_recorded_failure(table):
         for row in rows:
             record_id, budget = service.parse_job_id(row["spark_job_id"])
             start = table.by_record[record_id]
-            assert start["status"] != "success", row["spark_job_id"]
+            assert (start["status"] == "success") == (row["task"] == "slow"), row["spark_job_id"]
             assert budget == row["memory_budget"]
             assert GRID[service.MEMORY_KEY].index(start["config"][service.MEMORY_KEY]) <= GRID[
                 service.MEMORY_KEY
@@ -180,17 +180,13 @@ def test_builtin_sparkpilot_get_summary_returns_recorded_failure():
     asyncio.run(run())
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
-
-
-def test_the_dataset_keeps_every_packaged_failure_start_and_adds_slow_ones(table):
+def test_the_packaged_dataset_is_every_failure_and_slow_start_build_rows_finds(table):
     rows = dataset.build_rows(table)
     packaged = []
     for path in (service.TRAIN_PATH, service.EVAL_PATH):
         with open(path) as f:
-            packaged += [json.loads(line)["spark_job_id"] for line in f]
-    assert sorted(r["spark_job_id"] for r in rows if r["task"] == "failure") == sorted(packaged)
+            packaged += [(row["task"], row["spark_job_id"]) for row in map(json.loads, f)]
+    assert sorted((r["task"], r["spark_job_id"]) for r in rows) == sorted(packaged)
     slow = [r for r in rows if r["task"] == "slow"]
     assert slow
     for row in slow:
@@ -213,3 +209,7 @@ def test_the_outcome_names_the_task_and_the_start_cells_median(table):
             (start["job"], "none", start["cell_id"])
         )
     assert outcome["start_cell_job_wall_s"] > outcome["best_job_wall_s"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
