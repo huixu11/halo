@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 
 import modal
 
-from scripts.environments.sparkpilot.episode_run import build_serve_command
+from scripts.environments.sparkpilot.episode_run import JAVA_PACKAGE, PYSPARK_VERSION, build_serve_command
 from scripts.environments.sparkpilot.repository import (
     WORKSPACE,
     build_snapshot,
@@ -40,6 +40,7 @@ from scripts.environments.sparkpilot.training_run import (
     build_collect_command,
     build_evaluate_command,
     build_open_swe_command,
+    build_spark_check_command,
     build_train_command,
     fill_recipe_dataset,
     run_dir,
@@ -76,6 +77,7 @@ CLIENT_OVERHEAD_S = 120
 COMMIT_INTERVAL_S = 300
 TRAIN_GPUS = 8
 OPEN_SWE_TIMEOUT_S = 2 * 3600
+SPARK_CHECK_TIMEOUT_S = 3600
 TRAIN_TIMEOUT_S = MAX_MINUTES * 60
 LOG_TAIL_LINES = 80
 
@@ -89,7 +91,14 @@ _TRAIN_ENV = {
     "CUDA_DEVICE_MAX_CONNECTIONS": "1",
     "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
 }
-cpu_image = modal.Image.from_registry(CPU_IMAGE).entrypoint([]).add_local_python_source(PACKAGE)
+# The client stages run real Spark on the releases the replay table was recorded on: the check, and a live backend.
+client_image = (
+    modal.Image.from_registry(CPU_IMAGE)
+    .entrypoint([])
+    .apt_install(JAVA_PACKAGE)
+    .uv_pip_install(f"pyspark=={PYSPARK_VERSION}")
+    .add_local_python_source(PACKAGE)
+)
 train_images = {
     arch: modal.Image.from_registry(image).entrypoint([]).add_local_python_source(PACKAGE)
     for arch, image in TRAIN_IMAGES.items()
@@ -106,14 +115,14 @@ def _commit_every(interval_s: float, stop: threading.Event) -> None:
 
 
 @app.function(
-    image=cpu_image,
+    image=client_image,
     cpu=4.0,
     memory=16 * 1024,
     volumes={RUNS_MOUNT.as_posix(): runs},
     timeout=MAX_MINUTES * 60,
 )
 def run_client(snapshot: bytes, run: str, command: list[str], api_key: str, timeout_s: float) -> int:
-    """Runs the client ``command`` (collection, evaluation or conversion) for at most ``timeout_s`` seconds from the
+    """Runs the client ``command`` (collection, evaluation, conversion or the Spark check) for at most ``timeout_s`` seconds from the
     commit in the gzipped tar ``snapshot``, with ``api_key`` as the server's key and ``/<run>/`` created first,
     publishing its files on the runs volume every COMMIT_INTERVAL_S seconds and at the end. Returns its exit code, -1
     when it ran out of time."""
@@ -251,7 +260,7 @@ def _serve_and_run(options: argparse.Namespace, snapshot: bytes, template: bytes
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=("collect", "evaluate", "open-swe", "sft", "grpo"))
+    parser.add_argument("stage", choices=("collect", "evaluate", "open-swe", "spark-check", "sft", "grpo"))
     parser.add_argument("--run", required=True, help=f"The run's directory on the {RUNS_VOLUME} volume.")
     parser.add_argument("--commit", default="HEAD", help="Commit whose code runs the stage (default: %(default)s).")
     served = parser.add_argument_group("collect and evaluate")
@@ -267,7 +276,8 @@ def _build_parser() -> argparse.ArgumentParser:
     served.add_argument("--serve_args", help="More vllm serve flags as one string.")
     served.add_argument(
         "--client_args",
-        help="More offline.py, evaluate.py or (open-swe) open_swe_traces.py flags as one string, e.g. '--limit 50'.",
+        help="More offline.py, evaluate.py, (open-swe) open_swe_traces.py or (spark-check) spark_check.py flags as "
+        "one string, e.g. '--limit 50'.",
     )
     trained = parser.add_argument_group("sft and grpo")
     trained.add_argument("--data", help="The collection run whose sft.jsonl (sft) or rows.jsonl (grpo) trains.")
@@ -315,6 +325,9 @@ def main(*arguments: str) -> None:
     elif options.stage == "open-swe":
         command = build_open_swe_command(run_dir(options.run), shlex.split(options.client_args or ""))
         code = run_client.remote(snapshot, options.run, command, "", OPEN_SWE_TIMEOUT_S)
+    elif options.stage == "spark-check":
+        command = build_spark_check_command(run_dir(options.run), shlex.split(options.client_args or ""))
+        code = run_client.remote(snapshot, options.run, command, "", SPARK_CHECK_TIMEOUT_S)
     else:
         train = TRAIN_FUNCTIONS[TRAIN_GPU_ARCH[options.train_gpu]].with_options(
             gpu=f"{options.train_gpu}:{TRAIN_GPUS}"

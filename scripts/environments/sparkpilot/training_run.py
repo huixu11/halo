@@ -16,6 +16,7 @@ GRPO_RECIPE = "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightn
 TRAINING_SCRIPTS = {"sft": "scripts/training/sft.py", "grpo": "scripts/training/grpo/offline.py"}
 RECIPES = {"sft": SFT_RECIPE, "grpo": GRPO_RECIPE}
 OPEN_SWE_SCRIPT = "scripts/environments/sparkpilot/open_swe_traces.py"
+SPARK_CHECK_REPORT = "spark_check.json"
 # The file of a collection run each training stage trains on.
 STAGE_DATA = {"sft": "sft.jsonl", "grpo": "rows.jsonl"}
 # A recipe's dataset entry the run fills: the one `- path/to/<file>.jsonl` line under `dataset:`.
@@ -76,6 +77,12 @@ def build_open_swe_command(run: PurePosixPath, extra_args: Sequence[str] = ()) -
     """The Open-SWE-Traces conversion, writing the general agent SFT rows to ``sft.jsonl`` under ``run``, with
     ``extra_args`` last."""
     return ["python", OPEN_SWE_SCRIPT, "--out", str(run / STAGE_DATA["sft"]), *extra_args]
+
+
+def build_spark_check_command(run: PurePosixPath, extra_args: Sequence[str] = ()) -> list[str]:
+    """The real-Spark environment check, writing its report to ``spark_check.json`` under ``run``, with
+    ``extra_args`` last."""
+    return ["python", "-m", f"{SPARK_SERVICE_MODULE}.spark_check", "--out", str(run / SPARK_CHECK_REPORT), *extra_args]
 
 
 def fill_recipe_dataset(recipe: str, dataset: PurePosixPath) -> str:
