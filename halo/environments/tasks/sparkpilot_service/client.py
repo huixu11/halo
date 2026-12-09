@@ -102,6 +102,10 @@ JOB_DESCRIPTIONS = {
     "collect_big": "Builds 1M rows (id + 128-char string) and collects them all back to the driver.",
     "broadcast_join": "Joins a 10M-row fact table with a 2M-row dimension table (two long string columns) "
     "on k, then counts and checksums the joined rows.",
+    "shuffle_agg": "Sums 8M events (key k, category c, value x) per (k, c), then per k, and checksums the "
+    "per-k totals.",
+    "small_dim_join": "Joins a 6M-row fact table (with a 64-char payload) with a 10k-row dimension table on k, "
+    "then counts and checksums the joined rows.",
 }
 
 
@@ -185,14 +189,16 @@ class ReplayTable:
         self.best_within_budget: dict[tuple[str, str], Optional[float]] = {
             (job, budget): None for job in data for budget in GRID[MEMORY_KEY]
         }
-        for (job, _, _), recs in self.by_cell.items():
+        # Median time of each cell that is correct in most of its runs.
+        self.correct_cell_job_wall_s: dict[tuple[str, str, str], float] = {}
+        for (job, rewrite, cid), recs in self.by_cell.items():
             ok = [
                 r["job_wall_s"]
                 for r in recs
                 if r["status"] == "success" and r["output_checksum"] == self.reference_checksum[job]
             ]
             if len(ok) * 2 > len(recs):
-                m = statistics.median(ok)
+                m = self.correct_cell_job_wall_s[(job, rewrite, cid)] = statistics.median(ok)
                 rank = _memory_rank(recs[0]["config"][MEMORY_KEY])
                 for budget in GRID[MEMORY_KEY][rank:]:
                     best = self.best_within_budget[(job, budget)]
@@ -200,6 +206,11 @@ class ReplayTable:
         self.best_job_wall_s: dict[str, Optional[float]] = {
             job: self.best_within_budget[(job, GRID[MEMORY_KEY][-1])] for job in data
         }
+
+    def start_task(self, start: dict) -> str:
+        """The start's task: slow when it ran correctly, failure otherwise."""
+        correct = start["status"] == "success" and start["output_checksum"] == self.reference_checksum[start["job"]]
+        return "slow" if correct else "failure"
 
     @classmethod
     def from_files(
@@ -527,15 +538,18 @@ class ReplaySparkToolsClient:
         s = self._session(job_id, session_id)
         last = s.reruns[-1][1] if s.reruns else None
         best = self.table.best_within_budget.get((s.job, s.memory_budget or GRID[MEMORY_KEY][-1]))
+        start_cell = (s.job, _variant(s.start)[0], s.start["cell_id"])
         return {
             "job_id": s.job_id,
             "job": s.job,
+            "task": self.table.start_task(s.start),
             "start_fault": _variant(s.start)[1],
             "reruns": len(s.reruns),
             "config_changes": s.config_changes,
             "rewrite_changes": s.rewrite_changes,
             "spark_seconds": round(s.spark_seconds, 3),
             "start_job_wall_s": s.start.get("job_wall_s"),
+            "start_cell_job_wall_s": self.table.correct_cell_job_wall_s.get(start_cell),
             "final_status": last and last["status"],
             "final_correct": bool(
                 last

@@ -133,10 +133,80 @@ def broadcast_join(spark, seed=0, scale=1.0, rewrite="none"):
     return _checksum_result(broadcast_join_query(spark, seed, scale, rewrite))
 
 
-JOBS = {"agg_skew": agg_skew, "collect_big": collect_big, "broadcast_join": broadcast_join}
+# ---------------------------------------------------------------------------
+# 4) shuffle_agg: two aggregations over 8M events whose (k, c) pairs are almost all distinct, so the
+#    partial aggregation barely shrinks the shuffle. 200 shuffle partitions -> many tiny tasks per stage;
+#    4 -> a few huge tasks that spill at small executor memory. It succeeds either way, only slower.
+# ---------------------------------------------------------------------------
+def _events(spark, seed, scale):
+    return spark.range(0, int(8_000_000 * scale), numPartitions=16).select(
+        F.pmod(_h(seed, F.col("id")), F.lit(200_000)).alias("k"),
+        F.pmod(_h(seed + 1, F.col("id")), F.lit(1_000)).alias("c"),
+        F.pmod(_h(seed + 2, F.col("id")), F.lit(1_000)).alias("x"),
+    )
+
+
+def shuffle_agg_query(spark, seed=0, scale=1.0, rewrite="none"):
+    ev = _events(spark, seed, scale)
+    if rewrite == "prepartition_by_key":  # hash-partitioned by k satisfies both groupBys: one shuffle
+        ev = ev.repartition(32, "k")
+    per_kc = ev.groupBy("k", "c").agg(F.sum("x").alias("sx"), F.count(F.lit(1)).alias("n"))
+    out = per_kc.groupBy("k").agg(F.sum("sx").alias("sx"), F.sum("n").alias("n"), F.max("sx").alias("mx"))
+    return _checksum_query(out, ["k", "sx", "n", "mx"])
+
+
+def shuffle_agg(spark, seed=0, scale=1.0, rewrite="none"):
+    return _checksum_result(shuffle_agg_query(spark, seed, scale, rewrite))
+
+
+# ---------------------------------------------------------------------------
+# 5) small_dim_join: 6M-row fact table x 10k-row (~1 MB) dimension table. Under a broadcast threshold
+#    of -1 the planner picks a sort-merge join and shuffles and sorts the whole fact table; a broadcast
+#    join needs neither. It succeeds either way, only slower.
+# ---------------------------------------------------------------------------
+SMALL_DIM_ROWS = 10_000
+
+
+def small_dim_join_fact(spark, seed, scale):
+    return spark.range(0, int(6_000_000 * scale), numPartitions=16).select(
+        F.col("id").alias("fid"),
+        F.pmod(_h(seed, F.col("id")), F.lit(SMALL_DIM_ROWS)).alias("k"),
+        F.sha2(F.col("id").cast("string"), 256).alias("p"),  # 64-char payload carried through the join
+    )
+
+
+def small_dim_join_query(spark, seed=0, scale=1.0, rewrite="none"):
+    fact = small_dim_join_fact(spark, seed, scale)
+    dim = spark.range(0, SMALL_DIM_ROWS, numPartitions=1).select(
+        F.col("id").alias("k"),
+        F.concat(F.lit("cat-"), F.col("id").cast("string")).alias("name"),
+        F.pmod(_h(seed + 3, F.col("id")), F.lit(100)).alias("w"),
+    )
+    dim = {"merge_join_hint": dim.hint("merge"), "broadcast_hint": F.broadcast(dim)}.get(rewrite, dim)
+    out = fact.join(dim, "k").select("fid", "k", "name", "w", F.substring("p", 1, 8).alias("p8"))
+    return _checksum_query(out, ["fid", "k", "name", "w", "p8"])
+
+
+def small_dim_join(spark, seed=0, scale=1.0, rewrite="none"):
+    return _checksum_result(small_dim_join_query(spark, seed, scale, rewrite))
+
+
+JOBS = {
+    "agg_skew": agg_skew,
+    "collect_big": collect_big,
+    "broadcast_join": broadcast_join,
+    "shuffle_agg": shuffle_agg,
+    "small_dim_join": small_dim_join,
+}
 
 # The exact DataFrame each job executes, for explain() without running it (plans.py).
-QUERIES = {"agg_skew": agg_skew_query, "collect_big": collect_big_query, "broadcast_join": broadcast_join_query}
+QUERIES = {
+    "agg_skew": agg_skew_query,
+    "collect_big": collect_big_query,
+    "broadcast_join": broadcast_join_query,
+    "shuffle_agg": shuffle_agg_query,
+    "small_dim_join": small_dim_join_query,
+}
 
 
 def shuffle_keys(job, spark, seed=0, scale=1.0, rewrite="none"):
@@ -151,6 +221,17 @@ def shuffle_keys(job, spark, seed=0, scale=1.0, rewrite="none"):
                 "aggregation key (k, salt) of the first stage",
             )
         return df, ["k"], "aggregation key k"
+    if job == "shuffle_agg":
+        if rewrite == "prepartition_by_key":
+            return _events(spark, seed, scale), ["k"], "repartition key k (both aggregations reuse it)"
+        return _events(spark, seed, scale), ["k", "c"], "aggregation key (k, c) of the first aggregation"
+    if job == "small_dim_join":
+        return (
+            small_dim_join_fact(spark, seed, scale),
+            ["k"],
+            "join key k on the fact table (shuffled only in a sort-merge join; a broadcast join does not "
+            "shuffle the fact table); the dimension table has each k once",
+        )
     if job == "broadcast_join":
         return (
             _fact(spark, seed, scale),

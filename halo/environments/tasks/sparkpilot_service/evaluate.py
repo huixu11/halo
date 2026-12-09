@@ -34,13 +34,18 @@ EXECUTION = {
     "replay": "replay: each rerun returned a run recorded on real Spark; no Spark ran during the evaluation",
     "live": "live: each rerun ran the job on real Spark",
 }
+# A slow start counts as fixed once its last correct rerun is within this factor of the best time, about the
+# 90th percentile of the max/min spread of one cell's recorded repeats.
+SLOW_FIXED_FACTOR = 1.2
 # Outcome fields copied into an episode record.
 _OUTCOME_FIELDS = (
+    "task",
     "final_status",
     "final_correct",
     "final_job_wall_s",
     "best_job_wall_s",
     "start_job_wall_s",
+    "start_cell_job_wall_s",
     "final_config",
     "final_rewrite",
     "reruns",
@@ -110,6 +115,14 @@ def _mean(values: list[float]) -> float | None:
     return round(mean(values), 4) if values else None
 
 
+def _fixed(record: dict[str, Any]) -> bool:
+    """The last rerun was correct and the episode ended with a final answer, as the grade requires; a slow start
+    also needs its last rerun within SLOW_FIXED_FACTOR of the best time."""
+    if not (record["final_correct"] and record["completed"]):
+        return False
+    return record.get("task") != "slow" or record["final_job_wall_s"] <= SLOW_FIXED_FACTOR * record["best_job_wall_s"]
+
+
 def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     graded = [r for r in records if "score" in r and not r.get("invalid")]
     correct = [r for r in graded if r.get("final_correct")]
@@ -121,8 +134,7 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "graded": len(graded),
         "lost": sum("error" in r and not r.get("invalid") for r in records),
         "invalid": sum(bool(r.get("invalid")) for r in records),
-        # Fixed: the last rerun was correct and the episode ended with a final answer, as the grade requires.
-        "fixed_rate": _mean([float(bool(r["final_correct"]) and r["completed"]) for r in graded]),
+        "fixed_rate": _mean([float(_fixed(r)) for r in graded]),
         "request_faults": sum("request_fault" in r for r in graded),
         "completed_rate": _mean([float(r["completed"]) for r in graded]),
         # Escalation is right exactly when no fix within the memory budget exists.
@@ -146,15 +158,17 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def summarize(records: Sequence[dict[str, Any]], *, backend: str = "replay") -> dict[str, Any]:
-    """Overall, per-job and per-starting-fault summaries; rates and means are over graded episodes (neither lost to
+    """Overall, per-task, per-job and per-starting-fault summaries; rates and means are over graded episodes (neither lost to
     a policy error nor graded invalid). An episode a request fault ended is graded, unfinished."""
-    by_job, by_fault = defaultdict(list), defaultdict(list)
+    by_task, by_job, by_fault = defaultdict(list), defaultdict(list), defaultdict(list)
     for record in records:
+        by_task[record.get("task")].append(record)
         by_job[record.get("job")].append(record)
         by_fault[record.get("fault")].append(record)
     return {
         "execution": EXECUTION.get(backend, backend),
         "overall": _group_summary(list(records)),
+        "by_task": {str(task): _group_summary(rs) for task, rs in sorted(by_task.items(), key=lambda kv: str(kv[0]))},
         "by_job": {str(job): _group_summary(rs) for job, rs in sorted(by_job.items(), key=lambda kv: str(kv[0]))},
         "by_fault": {
             str(fault): _group_summary(rs) for fault, rs in sorted(by_fault.items(), key=lambda kv: str(kv[0]))

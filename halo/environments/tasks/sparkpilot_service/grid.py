@@ -67,6 +67,15 @@ REWRITES = {
         "Same result.",
         "broadcast_hint": "Hint a broadcast of the dimension table, whatever the broadcast threshold. Same result.",
     },
+    "shuffle_agg": {
+        "prepartition_by_key": "Repartition the events by k into 32 partitions once, so both aggregations "
+        "reuse that partitioning instead of shuffling twice. Same result.",
+    },
+    "small_dim_join": {
+        "broadcast_hint": "Hint a broadcast of the dimension table, whatever the broadcast threshold. Same result.",
+        "merge_join_hint": "Hint a sort-merge join for the dimension table, whatever the broadcast threshold. "
+        "Same result.",
+    },
 }
 
 # Runtime faults the runner can inject into a run (faults.py). Only starting runs are recorded with one:
