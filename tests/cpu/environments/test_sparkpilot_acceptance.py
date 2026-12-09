@@ -117,6 +117,11 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert json.loads(capsys.readouterr().out) == report
     assert report["env_kwargs"] == REPLAY
+    _, (record,) = read_trajectories_jsonl(str(scripted_file))
+    components = record["info"][REWARD_COMPONENTS_KEY]
+    # Graded on the rerun's outcome, and reported with every term of its reward.
+    score = sparkpilot_score(record["info"][SPARK_OUTCOME_KEY])
+    assert components[OBJECTIVE_REWARD_KEY] == pytest.approx(score)
     assert report["totals"] == {
         "episodes": 1,
         "unrecorded": 0,
@@ -129,21 +134,21 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
         "invalid": 0,
         "closed_loop": 1,
         "fixed": 1,
+        "mean_objective": pytest.approx(score),
     }
+    row = select_scripted_rows(_eval_rows(), "fault", 1)[0]
+    assert report["by_group"] == {row["job"]: report["totals"]}
     (episode,) = report["episodes"]
-    _, (record,) = read_trajectories_jsonl(str(scripted_file))
-    components = record["info"][REWARD_COMPONENTS_KEY]
-    assert episode["id"] == select_scripted_rows(_eval_rows(), "fault", 1)[0]["spark_job_id"]
+    assert episode["id"] == row["spark_job_id"]
     assert episode["recorded"] and episode["generation_error"] is None
     assert episode["tool_calls"] == {"count": 2, "names": ["get_summary", "rerun"]}
     assert episode["spark_runs"] == {"count": 1, "answered": True, "outcome_reruns": 1}
     assert episode["observations"] == {"count": 2}
-    # Graded on the rerun's outcome, and reported with every term of its reward.
-    assert components[OBJECTIVE_REWARD_KEY] == pytest.approx(sparkpilot_score(record["info"][SPARK_OUTCOME_KEY]))
     assert episode["judged"] == {
         "completed": True,
         "invalid": None,
         "reward": pytest.approx(sum(components.values())),
+        "objective": pytest.approx(score),
         "final_status": "success",
         "final_correct": True,
     }
@@ -363,10 +368,13 @@ def test_an_episode_the_environment_graded_invalid_does_not_close_the_loop_and_i
         "completed": True,
         "invalid": reason,
         "reward": 0.0,
+        "objective": closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY],
         "final_status": None,
         "final_correct": None,
     }
     assert (report["totals"]["judged"], report["totals"]["invalid"], report["totals"]["closed_loop"]) == (2, 2, 0)
+    # Graded invalid, neither episode holds a grade of the policy.
+    assert report["totals"]["mean_objective"] is None
     # Marked invalid with no reason recorded: still counted invalid, with a reason of the check's own.
     del closed["info"][EPISODE_INVALID_REASON_KEY]
     facts = episode_facts(closed)
@@ -402,6 +410,54 @@ def test_a_last_rerun_that_failed_closes_the_loop_unfixed(closed):
     closed["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
     facts = episode_facts(closed)
     assert facts["closes_loop"] and not facts["fixed"]
+
+
+def test_an_episode_whose_line_records_no_reward_terms_carries_no_objective_and_leaves_the_mean_unknown(closed):
+    graded = copy.deepcopy(closed)
+    del closed["info"][REWARD_COMPONENTS_KEY]
+    facts = episode_facts(closed)
+    assert facts["judged"]["objective"] is None and facts["fixed"]
+    assert build_report({}, [graded, closed])["totals"]["mean_objective"] is None
+    objective = graded["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    assert build_report({}, [graded])["totals"]["mean_objective"] == pytest.approx(objective)
+
+
+def test_the_mean_objective_is_over_the_judged_episodes_the_environment_did_not_grade_invalid(closed):
+    """An unfinished episode counts at the 0 it scored; one graded invalid, or lost by its driver, not at all."""
+    objective = closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    unfinished = copy.deepcopy(closed)
+    unfinished["info"][COMPLETED_KEY] = False
+    unfinished["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.0
+    invalid = copy.deepcopy(closed)
+    invalid["info"] |= {EPISODE_INVALID_KEY: True, EPISODE_INVALID_REASON_KEY: "Spark service error: Unknown job"}
+    invalid["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.25
+    lost = copy.deepcopy(closed)
+    lost[GENERATION_ERROR_KEY] = "APIConnectionError: Connection error."
+    lost["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.5
+    totals = build_report({}, [closed, unfinished, invalid, lost])["totals"]
+    assert (totals["judged"], totals["invalid"], totals["generation_errors"]) == (3, 1, 1)
+    assert totals["mean_objective"] == pytest.approx(objective / 2)
+
+
+def test_the_report_totals_each_group_apart_under_its_name_and_the_groups_add_up_to_the_run(closed):
+    other = copy.deepcopy(closed)
+    other["group"] = f"{closed['group']}-other"
+    other["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
+    other["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.0
+    ungrouped = copy.deepcopy(closed)
+    ungrouped["group"] = None
+    report = build_report({}, [closed, other, copy.deepcopy(closed), ungrouped])
+    by_group = report["by_group"]
+    assert list(by_group) == sorted([closed["group"], other["group"], "None"])
+    assert by_group[other["group"]] == build_report({}, [other])["totals"]
+    assert (by_group[closed["group"]]["episodes"], by_group[closed["group"]]["fixed"]) == (2, 2)
+    assert by_group["None"]["episodes"] == 1
+    for key, total in report["totals"].items():
+        if key != "mean_objective":
+            assert sum(group[key] for group in by_group.values()) == total, key
+    objective = closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    assert by_group[closed["group"]]["mean_objective"] == pytest.approx(objective)
+    assert by_group[other["group"]]["mean_objective"] == 0.0
 
 
 def _call(call_id, name, arguments="{}"):

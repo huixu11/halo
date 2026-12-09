@@ -2,9 +2,9 @@
 """The SparkPilot Modal launcher: importing it loads only the standard library and its own package, of which it alone
 imports Modal, and no `halo run` tool lists it. Loaded in process under a stand-in for Modal, against a repository of
 one commit, it refuses a bad run before it claims its output directory, claims it before the server starts or an
-episode runs, stops the server however the run ends, gives the episodes what start-up leaves of the server's life, and
-keeps the results before it fails on a dead server, a missing report or the check's verdict. No test imports Modal
-itself."""
+episode runs, serves a checkpoint from the Modal Volume it mounts read-only, stops the server however the run ends,
+gives the episodes what start-up leaves of the server's life, and keeps the results before it fails on a dead server,
+a missing report or the check's verdict. No test imports Modal itself."""
 
 import ast
 import contextlib
@@ -58,6 +58,19 @@ TEMPLATE = "templates/chat.jinja"
 TRAJECTORIES = '{"type": "meta"}\n{"type": "episode", "id": "a|none|r0"}\n'
 REPORT = {"env_kwargs": {"backend": "live"}, "totals": {"closed_loop": 1}, "episodes": [{"id": "a|none|r0"}]}
 SERVED = ("--policy", "served", "--model", "org/model")
+VOLUME = "sparkpilot-sft"
+CHECKPOINT = "/checkpoints/run/checkpoint-5"
+VOLUME_SERVED = ("--policy", "served", "--model", CHECKPOINT, "--model_volume", VOLUME)
+# A gathered checkpoint as an SFT run saves it, by the names of its files.
+CHECKPOINT_FILES = (
+    "config.json",
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "chat_template.jinja",
+    "model-00001-of-00002.safetensors",
+    "model-00002-of-00002.safetensors",
+    "model.safetensors.index.json",
+)
 EPISODES = ["python", EPISODES_SCRIPT, "--save_trajectories", "trajectories.jsonl"]
 # A parser standing in for eval_env.py's, whose main leaves a file behind if it runs.
 STAND_IN_SCRIPT = textwrap.dedent(
@@ -225,6 +238,35 @@ class _InlineThread:
         pass
 
 
+class _NotFoundError(Exception):
+    """Stands in for the error Modal's client raises on a Volume or a path that does not exist."""
+
+
+class _Volume:
+    """A stand-in for a Modal Volume by name, its files the paths ``world.volumes`` holds under that name, from the
+    Volume's root as Modal's listings give them. Listing a file gives that file alone, and listing a directory its
+    entries; a mount of it names the Volume and whether it is read-only."""
+
+    def __init__(self, world, name):
+        self.world, self.name = world, name
+
+    def listdir(self, path):
+        self.world.listed.append((self.name, path))
+        if self.name not in self.world.volumes:
+            raise _NotFoundError(f"Volume '{self.name}' not found")
+        files, listed = self.world.volumes[self.name], path.strip("/")
+        if listed in files:
+            return [types.SimpleNamespace(path=listed)]
+        below = [file.removeprefix(f"{listed}/") for file in files if file.startswith(f"{listed}/")]
+        if not below:
+            raise _NotFoundError(f"No such file or directory: {path}")
+        children = sorted({rest.partition("/")[0] for rest in below})
+        return [types.SimpleNamespace(path=f"{listed}/{child}") for child in children]
+
+    def with_mount_options(self, *, read_only):
+        return ("mount of", self.name, "read-only" if read_only else "writable")
+
+
 class _World:
     """A launch against the repository ``repo``: each Modal call is recorded with the text of the run record it found
     in the output directory, and the server, its health checks and the episodes' result are stand-ins a test sets."""
@@ -248,6 +290,8 @@ class _World:
         self.server_exit_during_episodes = None
         self.server_gone_after_episodes = None
         self.create_seconds = 0.0
+        self.volumes = {VOLUME: {f"{CHECKPOINT.lstrip('/')}/{name}" for name in CHECKPOINT_FILES}}
+        self.listed = []
         self.calls = []
 
     def _note(self, name, *arguments):
@@ -310,6 +354,8 @@ def world(launcher, monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "run_episodes", types.SimpleNamespace(remote=world.run_episodes))
     launcher.modal.Sandbox.create.side_effect = world.create_sandbox
     launcher.modal.Secret.from_name.side_effect = lambda name: ("secret", name)
+    launcher.modal.Volume.from_name.side_effect = lambda name: _Volume(world, name)
+    launcher.modal.exception.NotFoundError = _NotFoundError
     return world
 
 
@@ -379,6 +425,37 @@ def test_a_chat_template_ships_to_the_server_as_the_commit_stores_it(world):
     assert shipped == {remote_path: b"{{ messages }}\n"}
     assert options["image"] == "image with the template"
     assert world.record()["chat_template"] == TEMPLATE
+
+
+def test_a_checkpoint_in_a_volume_is_served_from_its_read_only_mount_under_the_volumes_name_and_path(world, capsys):
+    world.run(*VOLUME_SERVED)
+    served_name = "sparkpilot-sft/checkpoints/run/checkpoint-5"
+    assert world.listed == [(VOLUME, CHECKPOINT)]
+    serve_command, options = world.call("sandbox")
+    assert serve_command[:3] == ("vllm", "serve", "/model-volume/checkpoints/run/checkpoint-5")
+    assert serve_command[serve_command.index("--served-model-name") + 1] == served_name
+    assert options["volumes"] == {
+        "/hf-cache": world.launcher.hf_cache,
+        "/model-volume": ("mount of", VOLUME, "read-only"),
+    }
+    for command in (world.call("parse")[0], world.call("episodes")[0]):
+        assert command[command.index("--model") + 1] == served_name
+    assert f"{served_name} on one H100" in capsys.readouterr().out
+    record = world.record()
+    assert list(record)[:4] == ["commit", "policy", "model", "model_volume"]
+    assert (record["model"], record["model_volume"], record["finished"]) == (CHECKPOINT, VOLUME, True)
+
+
+def test_a_hub_model_is_served_by_its_id_beside_the_hf_cache_alone_and_records_no_volume(world):
+    world.run(*SERVED)
+    serve_command, options = world.call("sandbox")
+    assert serve_command[:3] == ("vllm", "serve", "org/model")
+    assert serve_command[serve_command.index("--served-model-name") + 1] == "org/model"
+    assert options["volumes"] == {"/hf-cache": world.launcher.hf_cache}
+    assert world.listed == []
+    record = world.record()
+    assert list(record)[:4] == ["commit", "policy", "model", "model_volume"]
+    assert (record["model"], record["model_volume"]) == ("org/model", None)
 
 
 def test_a_flag_word_passed_through_takes_the_equals_form(world, capsys):
@@ -619,6 +696,10 @@ def _make_the_output_dir_a_file(world):
     world.output_dir.write_text("", encoding="utf-8")
 
 
+def _drop_the_checkpoints_config(world):
+    world.volumes[VOLUME].remove(f"{CHECKPOINT.lstrip('/')}/config.json")
+
+
 @pytest.mark.parametrize(
     ("arguments", "prepare", "refusal"),
     [
@@ -654,6 +735,36 @@ def _make_the_output_dir_a_file(world):
         ((*SERVED, "--chat_template", "missing.jinja"), None, "holds no file missing.jinja"),
         ((*SERVED, "--rows_per_job", "2"), None, "start from a config failure for a, b; pass a smaller"),
         (SERVED, _drop_a_rows_fault, "eval row 'a|none|r0' holds no fault"),
+        (("--policy", "scripted", "--model_volume", VOLUME), None, "--model_volume: not a flag of --policy scripted"),
+        (
+            ("--policy", "served", "--model", "checkpoints/run", "--model_volume", VOLUME),
+            None,
+            "--model checkpoints/run: under --model_volume it is the checkpoint directory's absolute path in the "
+            "Volume, such as /checkpoints/<run>/checkpoint-<step>",
+        ),
+        (
+            VOLUME_SERVED,
+            _drop_the_checkpoints_config,
+            f"--model {CHECKPOINT} in the Modal Volume {VOLUME} holds no config.json: pass the directory of a "
+            f"gathered checkpoint",
+        ),
+        (
+            (*VOLUME_SERVED[:-1], "sparkpilot-missing"),
+            None,
+            f"--model {CHECKPOINT} in the Modal Volume sparkpilot-missing: Volume 'sparkpilot-missing' not found. "
+            f"Pass --model_volume a Volume that exists and --model the absolute path of a checkpoint directory in it",
+        ),
+        (
+            ("--policy", "served", "--model", "/checkpoints/run/checkpoint-6", "--model_volume", VOLUME),
+            None,
+            f"--model /checkpoints/run/checkpoint-6 in the Modal Volume {VOLUME}: No such file or directory",
+        ),
+        (
+            ("--policy", "served", "--model", f"{CHECKPOINT}/config.json", "--model_volume", VOLUME),
+            None,
+            f"--model {CHECKPOINT}/config.json is a file of the Modal Volume {VOLUME}, not a directory: pass the "
+            f"absolute path of the checkpoint directory",
+        ),
     ],
 )
 def test_a_refused_run_starts_nothing_on_modal_and_leaves_no_run_record(world, capsys, arguments, prepare, refusal):

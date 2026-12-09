@@ -1,7 +1,8 @@
-"""One end-to-end run of SparkPilot episodes, apart from Modal: the vLLM server's argument list, the command each
-policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the run,
-the acceptance check that reads the episodes back, the eval rows a served policy plays, the scripted policies and the
-rows they may start from, and the backends and PySpark release the Spark service runs on."""
+"""One end-to-end run of SparkPilot episodes, apart from Modal: the model the server loads, from the Hub or a Modal
+Volume, and the checkpoint it refuses, its argument list, the command each policy's episodes run under, refused flags
+laid over the server's or the served episodes' command that rewire the run, the acceptance check that reads the
+episodes back, the files a run leaves, the eval rows a served policy plays, the scripted policies and the rows they
+may start from, and the backends and PySpark release the Spark service runs on."""
 
 from __future__ import annotations
 
@@ -27,6 +28,10 @@ EPISODE_WORKERS = 4
 EPISODES_SCRIPT = "scripts/environments/inference/eval_env.py"
 SCRIPTED_SCRIPT = "scripts/environments/sparkpilot/scripted_episodes.py"
 ACCEPTANCE_SCRIPT = "scripts/environments/sparkpilot/acceptance.py"
+# The files a run leaves in its output directory.
+TRAJECTORIES_FILE = "trajectories.jsonl"
+REPORT_FILE = "report.json"
+RUN_FILE = "run.json"
 # The flags the served policy's episodes command passes that a run may set again to tune its episodes.
 TUNABLE_EPISODE_FLAGS = ("--max_tokens", "--max_workers")
 # eval_env.py flags the command leaves out that would replace part of it: the trajectories output in place of
@@ -42,6 +47,37 @@ _REPLACING_SERVE_FLAGS = ("--api-key", "--host")
 ScriptedPolicy = Literal["rerun", "rules"]
 # The rows the scripted command plays from: those that start from an injected fault, or any row.
 ScriptedStart = Literal["fault", "any"]
+
+
+def resolve_served_model(model: str, volume: str | None, mount: PurePosixPath) -> tuple[str, str]:
+    """The path the server loads ``model`` from and the name it serves it under. Without a ``volume`` both are
+    ``model``, a Hub id; in the Modal Volume ``volume``, mounted at ``mount``, ``model`` is the checkpoint directory's
+    absolute path, served under the Volume's name followed by that path. Raises ValueError when that path is not
+    absolute or holds an empty, ``.`` or ``..`` segment."""
+    if volume is None:
+        return model, model
+    segments = model.split("/")[1:]
+    if not model.startswith("/") or any(segment in ("", ".", "..") for segment in segments):
+        raise ValueError(
+            f"--model {model}: under --model_volume it is the checkpoint directory's absolute path in the Volume, "
+            f"such as /checkpoints/<run>/checkpoint-<step>"
+        )
+    path = "/".join(segments)
+    return (mount / path).as_posix(), f"{volume}/{path}"
+
+
+def reject_unservable_checkpoint(model: str, volume: str, file_names: Iterable[str]) -> None:
+    """Raises ValueError unless ``file_names``, the files of the checkpoint directory ``model`` in the Modal Volume
+    ``volume``, hold what the server loads: the model's config, its tokenizer's config and safetensors weights."""
+    names = set(file_names)
+    missing = [name for name in ("config.json", "tokenizer_config.json") if name not in names]
+    if not any(name.endswith(".safetensors") for name in names):
+        missing.append("*.safetensors weights")
+    if missing:
+        raise ValueError(
+            f"--model {model} in the Modal Volume {volume} holds no {', '.join(missing)}: pass the directory of a "
+            f"gathered checkpoint, which holds its config, tokenizer and weights"
+        )
 
 
 def build_serve_command(

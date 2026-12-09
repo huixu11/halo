@@ -1,11 +1,13 @@
 #!/usr/bin/env python
-"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo: each command
-parses under the parser of the script it runs, a flag laid over the server's or the episodes' command that would rewire
-the run is refused, the served rows are each job's first config failures, and the values the launcher keeps apart from
-Halo match the ones Halo and the model's release hold."""
+"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo: the server
+loads a Hub model by its id or a servable checkpoint from a Modal Volume, each command parses under the parser of the
+script it runs, a flag laid over the server's or the episodes' command that would rewire the run is refused, the served
+rows are each job's first config failures, and the values the launcher keeps apart from Halo match the ones Halo and
+the model's release hold."""
 
 import gzip
 import json
+import re
 import sys
 from pathlib import PurePosixPath
 from typing import get_args
@@ -34,6 +36,8 @@ from scripts.environments.sparkpilot.episode_run import (
     build_serve_command,
     reject_rewiring_episode_flags,
     reject_rewiring_serve_flags,
+    reject_unservable_checkpoint,
+    resolve_served_model,
     select_rows,
 )
 from tests.common.repo import REPO_ROOT
@@ -41,10 +45,81 @@ from tests.common.repo import REPO_ROOT
 ROWS = PurePosixPath("/run/rows.jsonl")
 TRAJECTORIES = PurePosixPath("/run/trajectories.jsonl")
 REPORT = PurePosixPath("/run/report.json")
+MOUNT = PurePosixPath("/model-volume")
+CHECKPOINT = "/checkpoints/run/checkpoint-5"
+# The files of a gathered checkpoint as an SFT run saves it.
+GATHERED = (
+    "config.json",
+    "generation_config.json",
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "model-00001-of-00002.safetensors",
+    "model-00002-of-00002.safetensors",
+    "model.safetensors.index.json",
+)
 
 
 def _flag(command, name):
     return command[command.index(name) + 1]
+
+
+def test_a_hub_model_is_loaded_and_served_by_its_id():
+    model = "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
+    assert resolve_served_model(model, None, MOUNT) == (model, model)
+
+
+def test_a_checkpoint_in_a_volume_loads_from_its_mount_and_is_served_under_the_volumes_name_and_its_path():
+    assert resolve_served_model(CHECKPOINT, "sparkpilot-sft", MOUNT) == (
+        "/model-volume/checkpoints/run/checkpoint-5",
+        "sparkpilot-sft/checkpoints/run/checkpoint-5",
+    )
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "checkpoints/run/checkpoint-5",
+        "/",
+        "/checkpoints//checkpoint-5",
+        "/checkpoints/run/checkpoint-5/",
+        "/checkpoints/./checkpoint-5",
+        "/checkpoints/../checkpoint-5",
+    ],
+)
+def test_a_checkpoint_path_not_absolute_or_holding_an_empty_dot_or_dot_dot_segment_is_refused(model):
+    refusal = (
+        f"--model {model}: under --model_volume it is the checkpoint directory's absolute path in the Volume, such as "
+        f"/checkpoints/<run>/checkpoint-<step>"
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        resolve_served_model(model, "sparkpilot-sft", MOUNT)
+
+
+def test_a_checkpoint_holding_its_config_its_tokenizers_and_safetensors_weights_is_servable():
+    """Sharded or in one file, the weights are safetensors."""
+    reject_unservable_checkpoint(CHECKPOINT, "sparkpilot-sft", GATHERED)
+    single_file = ["config.json", "tokenizer_config.json", "model.safetensors"]
+    reject_unservable_checkpoint(CHECKPOINT, "sparkpilot-sft", single_file)
+
+
+@pytest.mark.parametrize(
+    ("dropped", "missing"),
+    [
+        (["config.json"], "config.json"),
+        (["tokenizer_config.json"], "tokenizer_config.json"),
+        (["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"], "*.safetensors weights"),
+        (GATHERED, "config.json, tokenizer_config.json, *.safetensors weights"),
+    ],
+    ids=["config", "tokenizer config", "weights", "everything"],
+)
+def test_a_checkpoint_missing_its_config_its_tokenizers_or_its_weights_is_refused_naming_each(dropped, missing):
+    """The weights' index alone holds no weights."""
+    refusal = (
+        f"--model {CHECKPOINT} in the Modal Volume sparkpilot-sft holds no {missing}: pass the directory of a gathered "
+        f"checkpoint, which holds its config, tokenizer and weights"
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        reject_unservable_checkpoint(CHECKPOINT, "sparkpilot-sft", [name for name in GATHERED if name not in dropped])
 
 
 def test_the_server_serves_the_model_by_name_with_a_template_only_when_given():
