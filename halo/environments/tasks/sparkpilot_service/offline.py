@@ -314,12 +314,19 @@ async def collect_task(
 
 
 def _resume(out_path: str, sft_out_path: str | None) -> set[str]:
-    """The dataset rows ``<out>.done`` lists; cuts each output file back to its size after the last of them, dropping
-    what a crash wrote past it."""
-    entries = []
-    if os.path.exists(out_path + ".done"):
-        with open(out_path + ".done") as f:
-            entries = [line.rstrip("\n").split("\t") for line in f if line.strip()]
+    """The dataset rows ``<out>.done`` lists; cuts each output file back to its size after the last of them, and
+    ``<out>.done`` back to its last whole line, dropping what a crash wrote past them."""
+    done_path, entries, whole = out_path + ".done", [], 0
+    if os.path.exists(done_path):
+        with open(done_path) as f:
+            for line in f:
+                if not line.endswith("\n"):  # torn by a crash mid-write
+                    break
+                entries.append(line.rstrip("\n").split("\t"))
+                whole += len(line.encode())
+        if os.path.getsize(done_path) > whole:
+            with open(done_path, "r+") as f:
+                f.truncate(whole)
     sizes = (int(entries[-1][1]), int(entries[-1][2])) if entries else (0, 0)
     for path, size in zip((out_path, sft_out_path), sizes, strict=True):
         if path and os.path.exists(path) and os.path.getsize(path) > size:
@@ -328,10 +335,10 @@ def _resume(out_path: str, sft_out_path: str | None) -> set[str]:
     return {entry[0] for entry in entries}
 
 
-def _append(path: str, rows: Sequence[dict[str, Any]]) -> int:
-    """Appends ``rows`` to ``path`` and syncs it; returns the file's size."""
+def _append(path: str, lines: Sequence[str]) -> int:
+    """Appends ``lines`` to ``path`` and syncs it; returns the file's size."""
     with open(path, "a") as f:
-        f.writelines(json.dumps(row) + "\n" for row in rows)
+        f.writelines(lines)
         f.flush()
         os.fsync(f.fileno())
     return os.path.getsize(path)
@@ -371,11 +378,10 @@ async def collect(
             )
         sft = sft_rows(episodes, env.get_tools_schema(), min_score=sft_min_score) if sft_out_path else []
         async with lock:
-            out_size = _append(out_path, groups)
-            sft_size = _append(sft_out_path, sft) if sft_out_path else 0
+            out_size = _append(out_path, [json.dumps(group) + "\n" for group in groups])
+            sft_size = _append(sft_out_path, [json.dumps(r) + "\n" for r in sft]) if sft_out_path else 0
             # Published last: a row counts as done only once both files hold all of it.
-            with open(out_path + ".done", "a") as f:
-                f.write(f"{row['spark_job_id']}\t{out_size}\t{sft_size}\n")
+            _append(out_path + ".done", [f"{row['spark_job_id']}\t{out_size}\t{sft_size}\n"])
             written += len(groups)
             print(f"{row['spark_job_id']}: {len(groups)} groups, {len(sft)} SFT rows", flush=True)
 

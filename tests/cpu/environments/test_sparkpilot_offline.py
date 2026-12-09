@@ -184,12 +184,14 @@ def test_collect_appends_and_resumes(env, tmp_path):
     assert collect() == 2
     rows, sft = out.read_text(), sft_out.read_text()
     assert len(rows.splitlines()) == 2 and len(sft.splitlines()) == 3
-    # A crash after writing part of another dataset row, before <out>.done listed it.
-    for path in (out, sft_out):
+    done = tmp_path / "rows.jsonl.done"
+    listed = done.read_text()
+    # A crash after writing part of another dataset row, and part of its <out>.done line.
+    for path, tail in ((out, '{"torn": '), (sft_out, '{"torn": '), (done, "other|job\t12")):
         with open(path, "a") as f:
-            f.write('{"torn": ')
+            f.write(tail)
     assert collect() == 0  # <out>.done lists the row; the torn tails are cut off
-    assert (out.read_text(), sft_out.read_text()) == (rows, sft)
+    assert (out.read_text(), sft_out.read_text(), done.read_text()) == (rows, sft, listed)
 
     with pytest.raises(ValueError, match="model differ"):
         collect({"model": "another"})
