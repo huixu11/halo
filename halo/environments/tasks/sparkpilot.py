@@ -1,6 +1,6 @@
 """SparkPilot tools for an Async GRPO environment."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from math import isfinite
@@ -134,6 +134,17 @@ def _validate_config_options(
     return validated
 
 
+def _validate_rewrite_options(rewrite_options: Sequence[str]) -> list[str]:
+    """Returns the names in order with duplicates dropped."""
+    names = list(dict.fromkeys(rewrite_options))
+    if "none" not in names:
+        raise ValueError("SparkPilot rewrite_options must include 'none', the original code")
+    for name in names:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"SparkPilot rewrite names must be nonempty strings, got {name!r}")
+    return names
+
+
 def _describe_config_option(key: str, option: SparkConfigOption) -> str:
     details = [option.description, f"type {option.value_type}"]
     if option.minimum is not None:
@@ -151,11 +162,15 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
         *,
         client_factory: Callable[[], SparkToolsClient],
         config_options: Mapping[str, SparkConfigOption],
+        rewrite_options: Sequence[str],
         **kwargs,
     ):
+        """``rewrite_options`` is every rewrite name of every job, ``'none'`` included; the client still refuses a
+        name off the active job's own menu."""
         if not callable(client_factory):
             raise TypeError("SparkPilot client_factory must be callable")
         self.config_options = _validate_config_options(config_options)
+        self.rewrite_options = _validate_rewrite_options(rewrite_options)
         super().__init__(tool_registry=self._build_tool_registry(), **kwargs)
         self.client = client_factory()
         missing_methods = [
@@ -232,6 +247,7 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
                             name="rewrite",
                             type="string",
                             description="A rewrite name listed by get_summary, or 'none'.",
+                            enum=self.rewrite_options,
                         ),
                     ],
                     async_handler=self._apply_rewrite,
@@ -348,8 +364,6 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
         return await self._call(self.client.inspect_skew)
 
     async def _apply_rewrite(self, *, rewrite: str) -> str:
-        if not isinstance(rewrite, str) or not rewrite.strip():
-            raise ToolArgumentError("apply_rewrite: rewrite must be a nonempty string")
         return await self._call(self.client.apply_rewrite, rewrite=rewrite)
 
     async def _set_config(self, *, key: str, value: Any) -> str:

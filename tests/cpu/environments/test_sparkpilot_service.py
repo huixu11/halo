@@ -150,6 +150,8 @@ def test_builtin_sparkpilot_environment_uses_the_packaged_table():
     assert isinstance(env, SparkPilotEnvironment)
     assert env.client.max_reruns == 3
     assert set(env.config_options) == set(service.CONFIG_OPTIONS)
+    assert env.rewrite_options[0] == "none"
+    assert set(env.rewrite_options) == {"none", *(name for menu in REWRITES.values() for name in menu)}
     env.close()
 
 

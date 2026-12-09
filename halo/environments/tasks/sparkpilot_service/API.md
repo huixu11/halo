@@ -86,7 +86,8 @@ All per-episode state (current config and rewrite, reruns, idempotency keys, bud
   - every episode gets `uuid4().hex` in `trajectory.info["spark_session_id"]`;
   - the 6 tool calls pass `session_id=`;
   - `_release_episode` calls `release(session_id=...)`;
-  - registers `inspect_skew` (no parameters) and `apply_rewrite` (parameter `rewrite: string`).
+  - registers `inspect_skew` (no parameters) and `apply_rewrite` (parameter `rewrite: string`, its enum every job's names and `none` from
+    `halo_rewrite_options()`).
 - **Without the patch**: `session_id` may be omitted. The client then stores an id on Halo's active
   trajectory under the same key. With no trajectory (scripts), the session is the job_id.
 - Sessions that are never released are evicted oldest-first beyond 100,000.

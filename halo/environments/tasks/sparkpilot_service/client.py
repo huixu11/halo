@@ -113,6 +113,11 @@ def halo_config_options() -> dict:
     }
 
 
+def halo_rewrite_options() -> list[str]:
+    """Every job's code variants, "none" first: the apply_rewrite enum."""
+    return list(dict.fromkeys(name for job in REWRITES for name in variants(job)))
+
+
 def to_rewrite(job: str, rewrite: Any) -> str:
     """Validate an apply_rewrite argument against the job's menu."""
     options = variants(job)
@@ -647,4 +652,9 @@ def build_environment(
         max_reruns=max_reruns,
         max_spark_seconds=max_spark_seconds,
     )
-    return SparkPilotEnvironment(client_factory=factory, config_options=halo_config_options(), **env_config)
+    return SparkPilotEnvironment(
+        client_factory=factory,
+        config_options=halo_config_options(),
+        rewrite_options=halo_rewrite_options(),
+        **env_config,
+    )
