@@ -1,0 +1,711 @@
+#!/usr/bin/env python
+"""The SparkPilot Modal launcher: importing it loads only the standard library and its own package, of which it alone
+imports Modal, and no `halo run` tool lists it. Loaded in process under a stand-in for Modal, against a repository of
+one commit, it refuses a bad run before it claims its output directory, claims it before the server starts or an
+episode runs, stops the server however the run ends, gives the episodes what start-up leaves of the server's life, and
+keeps the results before it fails on a dead server, a missing report or the check's verdict. No test imports Modal
+itself."""
+
+import ast
+import contextlib
+import copy
+import functools
+import http.client
+import json
+import subprocess
+import sys
+import textwrap
+import types
+from pathlib import PurePosixPath
+from unittest import mock
+
+import pytest
+
+from scripts.environments.sparkpilot import repository
+from scripts.environments.sparkpilot.episode_run import (
+    ACCEPTANCE_SCRIPT,
+    BACKENDS,
+    EPISODES_SCRIPT,
+    EVAL_ROWS,
+    SCRIPTED_SCRIPT,
+    build_scripted_command,
+)
+from tests.common.repo import REPO_ROOT, load_script_module, probe_findings
+
+PACKAGE = "scripts.environments.sparkpilot"
+LAUNCHER = f"{PACKAGE}.modal_episodes"
+LOADED_MARKER = "LAUNCHER_LOADED:"
+# The modules importing the launcher adds beyond the standard library, with a stand-in bound to `modal` first.
+PROBE = textwrap.dedent(
+    f"""
+    import sys
+    from unittest import mock
+
+    before = set(sys.modules)
+    sys.modules["modal"] = mock.MagicMock()
+    import {LAUNCHER}
+    loaded = set(sys.modules) - before - {{"modal"}}
+    beyond = sorted(name for name in loaded if name.partition(".")[0] not in sys.stdlib_module_names)
+    print({LOADED_MARKER!r} + "|".join(beyond))
+    """
+)
+ROWS = [
+    {"spark_job_id": "a|none|r0", "job": "a", "fault": "none", "prompt": "Fix a."},
+    {"spark_job_id": "a|kill_executors|r0", "job": "a", "fault": "kill_executors", "prompt": "Fix a."},
+    {"spark_job_id": "b|none|r0", "job": "b", "fault": "none", "prompt": "Fix b."},
+]
+TEMPLATE = "templates/chat.jinja"
+TRAJECTORIES = '{"type": "meta"}\n{"type": "episode", "id": "a|none|r0"}\n'
+REPORT = {"env_kwargs": {"backend": "live"}, "totals": {"closed_loop": 1}, "episodes": [{"id": "a|none|r0"}]}
+SERVED = ("--policy", "served", "--model", "org/model")
+EPISODES = ["python", EPISODES_SCRIPT, "--save_trajectories", "trajectories.jsonl"]
+# A parser standing in for eval_env.py's, whose main leaves a file behind if it runs.
+STAND_IN_SCRIPT = textwrap.dedent(
+    """
+    import argparse
+    from pathlib import Path
+
+
+    def parse_args():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--dataset", required=True)
+        return parser.parse_args()
+
+
+    def main():
+        Path("main-ran").write_text("ran")
+
+
+    if __name__ == "__main__":
+        main()
+    """
+)
+
+
+def _imports_modal(path) -> bool:
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import) and any(alias.name.partition(".")[0] == "modal" for alias in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and (node.module or "").partition(".")[0] == "modal":
+            return True
+    return False
+
+
+def test_importing_the_launcher_loads_its_own_package_beside_the_standard_library_and_never_halo():
+    loaded = probe_findings(PROBE, LOADED_MARKER)
+    assert {LAUNCHER, f"{PACKAGE}.episode_run", f"{PACKAGE}.repository"} <= set(loaded), loaded
+    foreign = [name for name in loaded if name != "scripts" and not name.startswith("scripts.")]
+    assert not foreign, (
+        f"importing {LAUNCHER} loads {foreign}: `modal run` imports it on a machine with Modal and no torch, so it "
+        "and the modules it imports reach only the standard library and Modal; build what needs Halo into the "
+        "command the container runs instead"
+    )
+
+
+def test_of_its_package_the_launcher_alone_imports_modal():
+    """The CPU tests import the package's other modules, and no test imports Modal."""
+    importers = sorted(
+        path.name for path in REPO_ROOT.joinpath(*PACKAGE.split(".")).glob("*.py") if _imports_modal(path)
+    )
+    assert importers == [f"{LAUNCHER.rpartition('.')[2]}.py"]
+
+
+def test_the_launcher_holds_no_text_that_lists_it_as_a_halo_run_tool():
+    source = REPO_ROOT.joinpath(*PACKAGE.split("."), f"{LAUNCHER.rpartition('.')[2]}.py").read_text(encoding="utf-8")
+    assert "__main__" not in source, (
+        "the halo CLI lists a script under scripts/ whose text holds __main__ as a `halo run` tool, and the launcher "
+        "runs only under `modal run`: keep that text out of it, comments included"
+    )
+
+
+def _git(repo, *arguments: str) -> str:
+    identity = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+    completed = subprocess.run(["git", "-C", str(repo), *identity, *arguments], check=True, capture_output=True)
+    return completed.stdout.decode().strip()
+
+
+def _commit(repo, files, message):
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_bytes(text.encode("utf-8"))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+def _repo(path, files):
+    path.mkdir()
+    _git(path, "init", "-q")
+    _commit(path, files, "one")
+    return path
+
+
+def _rows_file(rows):
+    return "".join(f"{json.dumps(row)}\n" for row in rows)
+
+
+@pytest.fixture
+def launcher(monkeypatch):
+    """The launcher, loaded in process under a stand-in for Modal whose decorators leave each function as written."""
+    modal = mock.MagicMock()
+    for decorator in (modal.App.return_value.function, modal.App.return_value.local_entrypoint):
+        decorator.return_value = lambda function: function
+    monkeypatch.setitem(sys.modules, "modal", modal)
+    # Set here, so the setdefault the launcher runs at import leaves this process's environment as it was.
+    monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
+    return load_script_module(f"{PACKAGE.replace('.', '/')}/modal_episodes.py", "sparkpilot_modal_episodes")
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class _Server:
+    """A stand-in for the GPU Sandbox: its output, a tunnel to its port, its exit code once ``returncode`` is set, from
+    ``stop_at`` on, when Modal stops it, or once it is terminated, and the error each call raises once it is ``gone``."""
+
+    def __init__(self, clock, port):
+        self.clock, self.port = clock, port
+        self.stdout, self.stderr = [], []
+        self.returncode = None
+        self.stop_at = None
+        self.gone = None
+        self.tunnel_seconds = 0.0
+        self.tunnel_timeouts = []
+        self.terminated = 0
+
+    def tunnels(self, timeout):
+        self.tunnel_timeouts.append(timeout)
+        self.clock.now += self.tunnel_seconds
+        return {self.port: types.SimpleNamespace(url="https://server.modal.host")}
+
+    def poll(self):
+        if self.gone is not None:
+            raise self.gone
+        if self.stop_at is not None and self.clock.now >= self.stop_at:
+            return -9
+        return self.returncode
+
+    def terminate(self):
+        self.terminated += 1
+        if self.gone is not None:
+            raise self.gone
+        if self.returncode is None:
+            self.returncode = -15
+
+
+class _InlineThread:
+    """A stand-in for threading.Thread that runs its target when started, so a reader of the server's output has
+    taken all of it before the launcher goes on."""
+
+    def __init__(self, target, args, daemon):
+        self.target, self.args = target, args
+
+    def start(self):
+        self.target(*self.args)
+
+    def join(self, timeout):
+        pass
+
+
+class _World:
+    """A launch against the repository ``repo``: each Modal call is recorded with the text of the run record it found
+    in the output directory, and the server, its health checks and the episodes' result are stand-ins a test sets."""
+
+    def __init__(self, launcher, repo, output_dir):
+        self.launcher, self.repo, self.output_dir = launcher, repo, output_dir
+        self.clock = _Clock()
+        self.server = _Server(self.clock, launcher.PORT)
+        self.failed_health_checks = 0
+        self.health_error = OSError("connection refused")
+        self.refusal = None
+        self.result = {
+            "trajectories": TRAJECTORIES,
+            "report": REPORT,
+            "acceptance_error": None,
+            "verdict": 0,
+            "java_version": 'openjdk version "17.0.21.1"',
+            "pyspark_version": "4.1.4",
+        }
+        self.episodes_error = None
+        self.server_exit_during_episodes = None
+        self.server_gone_after_episodes = None
+        self.create_seconds = 0.0
+        self.calls = []
+
+    def _note(self, name, *arguments):
+        run_path = self.output_dir / "run.json"
+        self.calls.append((name, run_path.read_text(encoding="utf-8") if run_path.exists() else None, arguments))
+
+    def urlopen(self, url, timeout):
+        if self.failed_health_checks:
+            self.failed_health_checks -= 1
+            raise self.health_error
+        return contextlib.nullcontext()
+
+    def create_sandbox(self, *command, **options):
+        self._note("sandbox", command, options)
+        self.clock.now += self.create_seconds
+        return self.server
+
+    def find_refusal(self, snapshot, command):
+        self._note("parse", command)
+        return self.refusal
+
+    def run_episodes(self, snapshot, command, rows, api_key, timeout_s):
+        self._note("episodes", command, rows, api_key, timeout_s)
+        if self.episodes_error is not None:
+            raise self.episodes_error
+        self.server.returncode = self.server_exit_during_episodes
+        self.server.gone = self.server_gone_after_episodes
+        return copy.deepcopy(self.result)
+
+    def run(self, *arguments, output_dir=None):
+        self.launcher.main(*arguments, "--output_dir", str(output_dir or self.output_dir))
+
+    def call(self, name):
+        (arguments,) = [arguments for called, _, arguments in self.calls if called == name]
+        return arguments
+
+    def record(self):
+        return json.loads((self.output_dir / "run.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def world(launcher, monkeypatch, tmp_path):
+    files = {path: "" for path in (EPISODES_SCRIPT, SCRIPTED_SCRIPT, ACCEPTANCE_SCRIPT)}
+    files |= {EVAL_ROWS.as_posix(): _rows_file(ROWS), TEMPLATE: "{{ messages }}\n"}
+    repo = _repo(tmp_path / "repo", files)
+    for name in (
+        "resolve_commit",
+        "reject_missing_scripts",
+        "reject_changed_files",
+        "read_committed_file",
+        "build_snapshot",
+    ):
+        monkeypatch.setattr(launcher, name, functools.partial(getattr(repository, name), repo=repo))
+    world = _World(launcher, repo, tmp_path / "out")
+    monkeypatch.setattr(launcher, "time", world.clock)
+    monkeypatch.setattr(
+        launcher, "urllib", types.SimpleNamespace(request=types.SimpleNamespace(urlopen=world.urlopen))
+    )
+    monkeypatch.setattr(launcher, "find_episodes_refusal", types.SimpleNamespace(remote=world.find_refusal))
+    monkeypatch.setattr(launcher, "run_episodes", types.SimpleNamespace(remote=world.run_episodes))
+    launcher.modal.Sandbox.create.side_effect = world.create_sandbox
+    launcher.modal.Secret.from_name.side_effect = lambda name: ("secret", name)
+    return world
+
+
+def test_a_served_run_claims_its_directory_before_the_server_keeps_its_results_and_stops_the_server(world, capsys):
+    head = _git(world.repo, "rev-parse", "HEAD")
+    world.run(*SERVED, "--serve_args", "--max-num-seqs 2", "--episodes_args", "--temperature 0.2")
+    assert [(name, claimed is not None) for name, claimed, _ in world.calls] == [
+        ("parse", False),
+        ("sandbox", True),
+        ("episodes", True),
+    ]
+    for claimed in [json.loads(claimed) for _, claimed, _ in world.calls[1:]]:
+        assert (claimed["commit"], claimed["model"], claimed["finished"]) == (head, "org/model", False)
+    serve_command, options = world.call("sandbox")
+    assert serve_command[:3] == ("vllm", "serve", "org/model")
+    assert serve_command[-2:] == ("--max-num-seqs", "2")
+    assert (options["timeout"], options["secrets"]) == (world.launcher.DEFAULT_SERVER_MINUTES * 60, [])
+    command, rows, api_key, timeout_s = world.call("episodes")
+    (parsed,) = world.call("parse")
+    assert command[command.index("--base_url") + 1] == "https://server.modal.host/v1"
+    assert [part for part in parsed if "server" not in part] == [part for part in command if "server" not in part]
+    assert command[-2:] == ["--temperature", "0.2"]
+    assert rows.decode("utf-8") == _rows_file([ROWS[0], ROWS[2]])
+    assert options["env"]["VLLM_API_KEY"] == api_key
+    assert timeout_s == world.launcher.DEFAULT_SERVER_MINUTES * 60 - world.launcher.CONTAINER_OVERHEAD_S
+    assert world.server.terminated == 1
+
+    assert (world.output_dir / "trajectories.jsonl").read_text(encoding="utf-8") == TRAJECTORIES
+    assert json.loads((world.output_dir / "report.json").read_text(encoding="utf-8")) == REPORT
+    record = world.record()
+    assert record["finished"] is True
+    assert record["spark_job_ids"] == [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]
+    assert (record["server_exit_code"], record["acceptance_error"], record["hf_secret"]) == (None, None, None)
+    assert record["episodes_command"] == command
+    assert api_key not in (world.output_dir / "run.json").read_text(encoding="utf-8")
+    assert json.dumps(REPORT, indent=2) in capsys.readouterr().out
+
+
+def test_the_server_reads_the_hf_secret_named_and_lives_up_to_the_longest_time_allowed(world):
+    longest = world.launcher.MAX_SERVER_MINUTES
+    world.run(*SERVED, "--hf_secret", "hf-token", "--server_minutes", str(longest))
+    _, options = world.call("sandbox")
+    assert (options["secrets"], options["timeout"]) == ([("secret", "hf-token")], longest * 60)
+    assert world.record()["hf_secret"] == "hf-token"
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_the_backend_reaches_the_served_episodes_command_the_run_records(world, backend):
+    world.run(*SERVED, "--backend", backend)
+    for command in (world.call("parse")[0], world.call("episodes")[0]):
+        assert json.loads(command[command.index("--env_kwargs") + 1]) == {"backend": backend}
+    assert world.record()["backend"] == backend
+
+
+def test_a_chat_template_ships_to_the_server_as_the_commit_stores_it(world):
+    shipped = {}
+
+    def add_local_file(path, remote_path, copy):
+        shipped[remote_path] = path.read_bytes()
+        return "image with the template"
+
+    world.launcher.vllm_image.add_local_file.side_effect = add_local_file
+    (world.repo / TEMPLATE).write_text("{{ uncommitted }}\n", encoding="utf-8")
+    world.run(*SERVED, "--chat_template", TEMPLATE)
+    serve_command, options = world.call("sandbox")
+    remote_path = serve_command[serve_command.index("--chat-template") + 1]
+    assert shipped == {remote_path: b"{{ messages }}\n"}
+    assert options["image"] == "image with the template"
+    assert world.record()["chat_template"] == TEMPLATE
+
+
+def test_a_flag_word_passed_through_takes_the_equals_form(world, capsys):
+    with pytest.raises(SystemExit):
+        world.run(*SERVED, "--serve_args", "--trust-remote-code")
+    assert "--serve_args: expected one argument" in capsys.readouterr().err
+    world.run(*SERVED, "--serve_args=--trust-remote-code")
+    serve_command, _ = world.call("sandbox")
+    assert serve_command[-1] == "--trust-remote-code"
+
+
+def test_the_episodes_get_what_start_up_leaves_of_the_servers_life_and_none_is_refused(world):
+    # Each failed health check waits 5 s: 11 leave 180 - 55 - 120 = 5 s of --server_minutes 3; 12 leave none.
+    world.failed_health_checks = 11
+    world.run(*SERVED, "--server_minutes", "3")
+    assert world.call("episodes")[-1] == 5
+    assert world.record()["server_startup_seconds"] == 55
+
+    world.calls, world.failed_health_checks = [], 12
+    world.server.terminated, world.server.returncode = 0, None
+    with pytest.raises(RuntimeError, match="leaves the episodes no time of --server_minutes 3: raise"):
+        world.run(*SERVED, "--server_minutes", "3", output_dir=world.output_dir / "second")
+    assert [name for name, _, _ in world.calls] == ["parse", "sandbox"]
+    assert world.server.terminated == 1
+
+
+def test_a_server_that_exits_before_it_is_healthy_is_stopped_and_raised_with_its_output(world):
+    world.server.returncode = 3
+    world.server.stdout = ["loading weights\n"]
+    world.server.stderr = ["CUDA out of memory\n"]
+    with pytest.raises(RuntimeError, match="exited with 3 before it was healthy:\n") as raised:
+        world.run(*SERVED)
+    assert {"loading weights", "CUDA out of memory"} <= set(str(raised.value).splitlines())
+    assert world.server.terminated == 1
+    assert [name for name, _, _ in world.calls] == ["parse", "sandbox"]
+    assert world.record()["finished"] is False
+    assert not (world.output_dir / "trajectories.jsonl").exists()
+
+
+def test_the_servers_start_up_time_counts_from_its_creation_and_a_response_that_is_no_http_is_not_ready(world):
+    created = world.clock.now
+    world.server.tunnel_seconds = 1000
+    world.failed_health_checks = 10**6
+    world.health_error = http.client.BadStatusLine("")
+    with pytest.raises(RuntimeError, match=f"not healthy after {world.launcher.SERVER_STARTUP_TIMEOUT_S} s"):
+        world.run(*SERVED)
+    assert world.server.tunnel_timeouts == [world.launcher.SERVER_STARTUP_TIMEOUT_S]
+    assert 0 <= world.clock.now - created - world.launcher.SERVER_STARTUP_TIMEOUT_S < 5
+    assert world.server.terminated == 1
+
+
+@pytest.mark.parametrize("stopped_after", [None, 181])
+def test_a_server_not_healthy_when_its_life_ends_is_raised_naming_server_minutes_with_its_output(
+    world, monkeypatch, stopped_after
+):
+    """Its life, here shorter than the start-up time allowed, counts from before the call that creates it, which
+    takes 7 s. Modal counts it from within that call, so it stops the server no sooner than the launcher's count ends:
+    an exit then, as at 181 s, is no crash of the server's own. The error carries the output read by then: these
+    readers take it as they start, since the launcher does not wait for them here."""
+    monkeypatch.setattr(world.launcher, "threading", types.SimpleNamespace(Thread=_InlineThread))
+    world.server.stdout = ["downloading weights\n"]
+    world.server.stderr = ["loading safetensors checkpoint shards\n"]
+    start = world.clock.now
+    world.create_seconds = 7
+    world.server.stop_at = None if stopped_after is None else start + stopped_after
+    world.failed_health_checks = 10**6
+    with pytest.raises(
+        RuntimeError, match="not healthy by the end of its --server_minutes 3, when Modal stops it"
+    ) as raised:
+        world.run(*SERVED, "--server_minutes", "3")
+    assert {"downloading weights", "loading safetensors checkpoint shards"} <= set(str(raised.value).splitlines())
+    assert world.server.tunnel_timeouts == [3 * 60 - 7]
+    assert 0 <= world.clock.now - start - 3 * 60 < 5
+    assert world.server.terminated == 1
+
+
+def test_episodes_that_fail_still_stop_the_server(world):
+    world.episodes_error = RuntimeError("eval_env.py exited with 1")
+    with pytest.raises(RuntimeError, match="exited with 1"):
+        world.run(*SERVED)
+    assert world.server.terminated == 1
+    assert world.record()["finished"] is False
+
+
+def test_the_results_are_kept_when_the_sandbox_is_gone_after_the_episodes(world):
+    """Asking it for its exit code and stopping it both raise: neither loses the results, and the code is unknown."""
+    world.server_gone_after_episodes = RuntimeError("the sandbox is already gone")
+    world.run(*SERVED)
+    assert world.server.terminated == 1
+    record = world.record()
+    assert (record["finished"], record["server_exit_code"]) == (True, None)
+    assert (world.output_dir / "trajectories.jsonl").exists() and (world.output_dir / "report.json").exists()
+
+
+def test_a_server_that_died_during_the_episodes_fails_the_run_after_its_results_are_kept(world):
+    world.server_exit_during_episodes = 137
+    with pytest.raises(
+        SystemExit, match="exited with 137 before the episodes ended, so no request after that was answered"
+    ):
+        world.run(*SERVED)
+    record = world.record()
+    assert (record["finished"], record["server_exit_code"]) == (True, 137)
+    assert (world.output_dir / "trajectories.jsonl").exists() and (world.output_dir / "report.json").exists()
+
+
+def test_the_run_exits_with_the_checks_code_after_its_results_are_kept(world):
+    world.result["verdict"] = 1
+    with pytest.raises(SystemExit) as exited:
+        world.run(*SERVED)
+    assert exited.value.code == 1
+    assert world.record()["finished"] is True
+    assert json.loads((world.output_dir / "report.json").read_text(encoding="utf-8")) == REPORT
+
+
+def test_a_check_that_wrote_no_report_fails_the_run_and_keeps_the_trajectories(world):
+    world.result |= {"report": None, "acceptance_error": "acceptance.py exited with 1:\nValueError", "verdict": 1}
+    with pytest.raises(SystemExit, match="wrote no report: acceptance.py exited with 1:\nValueError"):
+        world.run(*SERVED)
+    assert (world.output_dir / "trajectories.jsonl").read_text(encoding="utf-8") == TRAJECTORIES
+    assert not (world.output_dir / "report.json").exists()
+    record = world.record()
+    assert (record["finished"], record["acceptance_error"]) == (True, "acceptance.py exited with 1:\nValueError")
+
+
+def test_a_run_whose_server_died_and_whose_check_wrote_no_report_fails_naming_both(world):
+    world.server_exit_during_episodes = 137
+    world.result |= {"report": None, "acceptance_error": "acceptance.py exited with 1:\nValueError", "verdict": 1}
+    with pytest.raises(SystemExit) as exited:
+        world.run(*SERVED)
+    assert "the vLLM server exited with 137 before the episodes ended" in exited.value.code
+    assert "the acceptance check wrote no report: acceptance.py exited with 1:\nValueError" in exited.value.code
+    assert world.record()["finished"] is True
+
+
+def test_an_episodes_command_its_scripts_parser_refuses_claims_nothing_so_the_fixed_one_reruns_there(world, capsys):
+    world.refusal = "eval_env.py: error: unrecognized arguments: --bogus"
+    with pytest.raises(SystemExit) as exited:
+        world.run(*SERVED, "--episodes_args=--bogus")
+    assert exited.value.code == 2
+    assert f"refuses the episodes command:\n{world.refusal}" in capsys.readouterr().err
+    assert [name for name, _, _ in world.calls] == ["parse"]
+    assert not (world.output_dir / "run.json").exists()
+
+    world.refusal = None
+    world.run(*SERVED)
+    assert world.record()["finished"] is True
+
+
+def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_command_with_no_server(world):
+    world.run("--policy", "scripted", "--num_examples", "2", "--backend", "replay")
+    ((name, claimed, _),) = world.calls
+    assert (name, json.loads(claimed)["policy"], json.loads(claimed)["finished"]) == ("episodes", "scripted", False)
+    command, rows, api_key, timeout_s = world.call("episodes")
+    trajectories = world.launcher.RUN_DIR / world.launcher.TRAJECTORIES_FILE
+    assert command == build_scripted_command(trajectories, env_kwargs={"backend": "replay"}, num_examples=2)
+    assert (rows, api_key, timeout_s) == (None, None, world.launcher.SCRIPTED_TIMEOUT_S)
+    record = world.record()
+    assert (record["finished"], record["server_image"]) == (True, None)
+    assert record["spark_job_ids"] == [episode["id"] for episode in REPORT["episodes"]]
+
+
+def _change_the_launchers_directory(world):
+    (world.repo / PurePosixPath(*PACKAGE.split(".")) / "extra.py").write_text("", encoding="utf-8")
+
+
+def _drop_the_check(world):
+    _git(world.repo, "rm", "-q", ACCEPTANCE_SCRIPT)
+    _git(world.repo, "commit", "-q", "-m", "drop the check")
+
+
+def _drop_a_rows_fault(world):
+    row = {key: value for key, value in ROWS[0].items() if key != "fault"}
+    _commit(world.repo, {EVAL_ROWS.as_posix(): _rows_file([row])}, "rows")
+
+
+def _hold_a_run(world):
+    world.output_dir.mkdir()
+    (world.output_dir / "run.json").write_text("another run\n", encoding="utf-8")
+
+
+def _make_the_output_dir_a_file(world):
+    world.output_dir.write_text("", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "prepare", "refusal"),
+    [
+        ((*SERVED, "--num_examples", "2"), None, "--num_examples: not a flag of --policy served"),
+        (("--policy", "scripted", "--model", "m"), None, "--model: not a flag of --policy scripted"),
+        (("--policy", "served"), None, "--policy served needs --model"),
+        ((*SERVED, "--max_model_len", "4096"), None, "--max_model_len 4096: a turn may generate 4096 tokens"),
+        ((*SERVED, "--server_minutes", "2"), None, "--server_minutes 2: the server lives from 3 to 240 minutes"),
+        ((*SERVED, "--server_minutes", "241"), None, "--server_minutes 241: the server lives from 3 to 240"),
+        (("--policy", "scripted", "--commit", "no-such-ref"), None, "--commit no-such-ref names no commit"),
+        (SERVED, _drop_the_check, f"holds no {ACCEPTANCE_SCRIPT}: pass a --commit holding every script"),
+        (SERVED, _change_the_launchers_directory, "differs from commit"),
+        (SERVED, _hold_a_run, "already holds run.json: name a new directory"),
+        (SERVED, _make_the_output_dir_a_file, "names a file: name a directory"),
+        ((*SERVED, "--serve_args", "--port 9000"), None, "--serve_args --port: the run is wired"),
+        ((*SERVED, "--episodes_args", "--save elsewhere.jsonl"), None, "--episodes_args --save: the run is wired"),
+        ((*SERVED, "--chat_template", "missing.jinja"), None, "holds no file missing.jinja"),
+        ((*SERVED, "--rows_per_job", "2"), None, "start from a config failure for a, b; pass a smaller"),
+        (SERVED, _drop_a_rows_fault, "eval row 'a|none|r0' holds no fault"),
+    ],
+)
+def test_a_refused_run_starts_nothing_on_modal_and_leaves_no_run_record(world, capsys, arguments, prepare, refusal):
+    if prepare is not None:
+        prepare(world)
+    run_path = world.output_dir / "run.json"
+    before = run_path.read_text(encoding="utf-8") if run_path.exists() else None
+    with pytest.raises(SystemExit) as exited:
+        world.run(*arguments)
+    assert exited.value.code == 2
+    assert refusal in capsys.readouterr().err
+    assert world.calls == []
+    assert (run_path.read_text(encoding="utf-8") if run_path.exists() else None) == before
+
+
+def test_an_output_directory_inside_the_repository_is_refused(world, capsys):
+    with pytest.raises(SystemExit):
+        world.run(*SERVED, output_dir=REPO_ROOT / "sparkpilot-run")
+    assert "lies inside the repository" in capsys.readouterr().err
+    assert world.calls == []
+
+
+def test_the_run_record_is_claimed_exclusively_so_a_run_that_got_there_first_keeps_it(world, monkeypatch):
+    """Another run claims the directory after this one's preflight: this one stops before its server starts."""
+    monkeypatch.setattr(world.launcher, "reject_output_dir", lambda output_dir, outputs: None)
+    _hold_a_run(world)
+    with pytest.raises(FileExistsError):
+        world.run(*SERVED)
+    assert [name for name, _, _ in world.calls] == ["parse"]
+    assert (world.output_dir / "run.json").read_text(encoding="utf-8") == "another run\n"
+
+
+class _Container:
+    """The commands the episodes container runs, answered in place of running them: Java's version, the episodes,
+    which write their trajectories unless they run past their time or fail, and the check, which writes its report
+    and exits with its ``verdict`` unless told not to report."""
+
+    def __init__(self, run_dir):
+        self.run_dir = run_dir
+        self.episodes_outcome = 0
+        self.reports = True
+        self.verdict = 0
+        self.commands = []
+
+    def run(self, command, **options):
+        self.commands.append((command, options))
+        if command[0] == "java":
+            return subprocess.CompletedProcess(command, 0, "", 'openjdk version "17.0.21.1"\nOpenJDK Runtime\n')
+        if command[1] == ACCEPTANCE_SCRIPT:
+            if not self.reports:
+                return subprocess.CompletedProcess(command, 1, "", "Traceback (most recent call last):\nValueError\n")
+            (self.run_dir / "report.json").write_text(json.dumps(REPORT), encoding="utf-8")
+            return subprocess.CompletedProcess(command, self.verdict, "", "")
+        if self.episodes_outcome == "timeout":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        (self.run_dir / "trajectories.jsonl").write_text(TRAJECTORIES, encoding="utf-8")
+        return subprocess.CompletedProcess(command, self.episodes_outcome)
+
+
+@pytest.fixture
+def container(launcher, monkeypatch, tmp_path):
+    run_dir = tmp_path / "run"
+    container = _Container(run_dir)
+    monkeypatch.setattr(launcher, "RUN_DIR", PurePosixPath(run_dir.as_posix()))
+    monkeypatch.setattr(launcher, "WORKSPACE", tmp_path / "workspace")
+    monkeypatch.setattr(launcher, "unpack_snapshot", lambda snapshot, workspace: None)
+    monkeypatch.setattr(
+        launcher, "subprocess", types.SimpleNamespace(run=container.run, TimeoutExpired=subprocess.TimeoutExpired)
+    )
+    monkeypatch.setattr(
+        launcher, "importlib", types.SimpleNamespace(metadata=types.SimpleNamespace(version=lambda name: "4.1.4"))
+    )
+    return container
+
+
+def test_the_episodes_container_returns_the_trajectories_and_the_report_the_check_wrote(launcher, container):
+    result = launcher.run_episodes(b"snapshot", EPISODES, b"rows\n", "key", 30.0)
+    assert result == {
+        "trajectories": TRAJECTORIES,
+        "report": REPORT,
+        "acceptance_error": None,
+        "verdict": 0,
+        "java_version": 'openjdk version "17.0.21.1"',
+        "pyspark_version": "4.1.4",
+    }
+    assert (container.run_dir / launcher.ROWS_FILE).read_bytes() == b"rows\n"
+    episodes, options = container.commands[1]
+    assert (episodes, options["timeout"], options["env"]["VLLM_API_KEY"]) == (EPISODES, 30.0, "key")
+
+
+def test_the_episodes_container_returns_the_trajectories_when_the_check_wrote_no_report(launcher, container):
+    container.reports = False
+    result = launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
+    assert (result["trajectories"], result["report"], result["verdict"]) == (TRAJECTORIES, None, 1)
+    assert f"{ACCEPTANCE_SCRIPT} --trajectories" in result["acceptance_error"]
+    assert result["acceptance_error"].endswith("exited with 1:\nTraceback (most recent call last):\nValueError")
+    assert not (container.run_dir / launcher.ROWS_FILE).exists()
+
+
+def test_the_episodes_container_returns_the_report_and_the_checks_code_when_no_episode_closed_the_loop(
+    launcher, container
+):
+    container.verdict = 1
+    result = launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
+    assert (result["trajectories"], result["report"], result["acceptance_error"]) == (TRAJECTORIES, REPORT, None)
+    assert result["verdict"] == 1
+
+
+def test_episodes_that_run_past_their_time_raise_naming_the_flags_that_give_them_more(launcher, container):
+    container.episodes_outcome = "timeout"
+    with pytest.raises(RuntimeError, match="ran past its 30 s and was stopped. It writes its trajectories only once"):
+        launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
+    assert [command[1] for command, _ in container.commands] == ["-version", EPISODES_SCRIPT]
+
+
+def test_episodes_that_fail_raise_before_the_check_runs(launcher, container):
+    container.episodes_outcome = 2
+    with pytest.raises(RuntimeError, match="exited with 2; its output is above"):
+        launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
+    assert [command[1] for command, _ in container.commands] == ["-version", EPISODES_SCRIPT]
+
+
+def test_the_episodes_command_is_checked_by_its_scripts_own_parser_which_alone_runs(launcher, monkeypatch, tmp_path):
+    repo = _repo(tmp_path / "repo", {"stand_in.py": STAND_IN_SCRIPT})
+    snapshot = repository.build_snapshot(repository.resolve_commit("HEAD", repo), repo)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(launcher, "WORKSPACE", workspace)
+    script = [sys.executable, "stand_in.py"]
+    assert launcher.find_episodes_refusal(snapshot, [*script, "--dataset", "rows.jsonl"]) is None
+    refusal = launcher.find_episodes_refusal(snapshot, [*script, "--dataset", "rows.jsonl", "--bogus"])
+    assert "error: unrecognized arguments: --bogus" in refusal
+    assert "usage:" in launcher.find_episodes_refusal(snapshot, [*script, "-h"])
+    assert not (workspace / "main-ran").exists()
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

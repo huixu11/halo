@@ -17,6 +17,8 @@ from halo.environments.sandbox.results import SandboxFault
 # (``{[1]: 2}``) is a TypeError, deep nesting a RecursionError or MemoryError, an integer past Python's 4300-digit
 # limit a ValueError outside ``JSONDecodeError``.
 MALFORMED_LITERAL_ERRORS = (SyntaxError, ValueError, TypeError, MemoryError, RecursionError)
+# What a tool message opens with when its call failed: the tool raised, the call was refused, or it named no tool.
+TOOL_ERROR_PREFIX = "Error: "
 
 
 class ToolBudgetExhausted(Exception):
@@ -223,7 +225,7 @@ class NativeToolRegistry:
     def unknown_tool_message(self, name: str) -> str:
         """One wording for every protocol, naming the real tools as sorted prose: a policy drifting off the tool syntax
         invents plausible names and burns turns probing for a listing."""
-        return f"Error: Unknown tool '{name}'. Available tools: {', '.join(sorted(self.names()))}"
+        return f"{TOOL_ERROR_PREFIX}Unknown tool '{name}'. Available tools: {', '.join(sorted(self.names()))}"
 
     def to_openai_tools(self) -> list[dict[str, Any]]:
         return [tool.to_openai_schema() for tool in self._tools.values()]
