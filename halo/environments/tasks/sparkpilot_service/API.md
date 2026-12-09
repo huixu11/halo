@@ -15,7 +15,7 @@ a demo and the real-Spark tests.
 
 ## 1. `job_id`
 
-`job_id` is the **`record_id` of a failed starting run** in the replay table, e.g. `agg_skew|9bb72eafd5|r0`
+`job_id` is the **`record_id` of a starting run** in the replay table, a failed run or a slow one, e.g. `agg_skew|9bb72eafd5|r0`
 or, for a run with an injected fault, `agg_skew|29d1164737|fault:lose_shuffle_files|r0`, optionally followed by
 an **executor-memory budget**, `|budget:<512m|1g|2g>` (`client.scenario_id`, `client.parse_job_id`).
 
@@ -27,15 +27,20 @@ an **executor-memory budget**, `|budget:<512m|1g|2g>` (`client.scenario_id`, `cl
 
 - **Source**: `data/sparkpilot_train.jsonl` and `data/sparkpilot_train.eval.jsonl`, written by
   `python -m halo.environments.tasks.sparkpilot_service.dataset --replay <tables> --out <file>`: one row
-  `{"prompt", "spark_job_id", "job", "start_cell_id", "fault", "memory_budget"}` per starting run. Put `spark_job_id` in the
+  `{"prompt", "task", "spark_job_id", "job", "start_cell_id", "fault", "memory_budget"}` per starting run;
+  `task` is `failure` or `slow`. Put `spark_job_id` in the
   training config's `context_fields`.
 - **Two kinds of start**, both with the original code:
   - **config failures**: failed or timed-out runs in cells that fail in most of their repeats, so a plain
     rerun cannot fix the job by luck (`--include-flaky` keeps the others);
   - **fault failures**: failed runs with an injected fault (`kill_executors`, `lose_shuffle_files`) in cells
     whose clean runs mostly succeed. The fault is transient: a plain rerun is the right fix.
+- **Slow starts** (`task: slow`, a prompt of their own): runs of a cell whose every repeat gave the correct
+  result and whose median time is at least `dataset.SLOW_FACTOR` (1.5) × the best time within the row's
+  budget. The model has to make a correct job faster.
 - **Meaning**: the starting scenario: job + starting config + the error and metrics of that run. It never changes
-  during an episode. `--eval-frac` holds out whole cells.
+  during an episode. `--eval-frac` holds out whole cells, each task's on its own, so adding slow starts moved
+  no failure row between the splits.
 - **Seed and scale** are not in the job_id: a table holds one seed/scale per job (checked on load).
 - **Every rollout of a GRPO group shares the job_id**, on the same client, concurrently. Per-episode state is
   therefore keyed by `session_id` (§3), never by job_id.
@@ -75,6 +80,9 @@ Every rewrite is recorded over the whole grid, so any (rewrite, config) pair can
 | broadcast_join | `prune_dim_columns` | same | small enough to broadcast at 512m; fastest |
 | broadcast_join | `merge_join_hint` | same | sort-merge join at any threshold |
 | broadcast_join | `broadcast_hint` | same | broadcasts at any threshold, so fails |
+| shuffle_agg | `prepartition_by_key` | same | one shuffle for both aggregations; best cell 7.02 s vs 7.18 s for the original code, so the fix is mostly config |
+| small_dim_join | `broadcast_hint` | same | broadcasts at any threshold; best cell 4.91 s vs 5.02 s |
+| small_dim_join | `merge_join_hint` | same | sort-merge join at any threshold; best cell 7.67 s |
 
 "Wrong" rewrites are traps on purpose: `outcome()` marks them `final_correct = False`.
 
@@ -110,8 +118,8 @@ ReplaySparkToolsClient(table, *, backend="replay", replay_seed=0, live=None, max
 Raises `ValueError` for an unknown `backend`, a non-int `replay_seed` or a bad budget. `ReplayTable` raises
 `ValueError` when a job mixes seeds or scales, or the skew stats are for other data.
 
-`replay_paths` may be several files: pass `replay.jsonl`, `replay_rewrites.jsonl` and `replay_faults.jsonl`
-together. Runs with a fault are starting runs only; reruns never return one.
+`replay_paths` may be several files: pass `replay.jsonl`, `replay_rewrites.jsonl`, `replay_faults.jsonl` and
+`replay_benchmarks.jsonl` together. Runs with a fault are starting runs only; reruns never return one.
 
 **Replay is reproducible.**
 - Rerun number n of an episode returns the recorded repeat picked by
@@ -273,7 +281,9 @@ escalated. Error: `SparkToolError: escalate: reason must be a nonempty string`.
 | `reruns` | int | Completed reruns |
 | `config_changes`, `rewrite_changes` | int | `set_config` / `apply_rewrite` calls that changed something |
 | `spark_seconds` | float | Spark time charged to the budget |
-| `start_job_wall_s` | float\|None | Time of the starting failed run |
+| `task` | str | `slow` when the starting run succeeded with the correct result, else `failure` |
+| `start_job_wall_s` | float\|None | Time of the starting run |
+| `start_cell_job_wall_s` | float\|None | Median time of the starting cell when most of its runs were correct |
 | `final_status` | str\|None | `success` / `failure` / `timeout` of the last rerun; `None` with no rerun |
 | `final_correct` | bool | The last rerun succeeded with the job's reference checksum (from the original code) |
 | `final_job_wall_s` | float\|None | Time of the last rerun |
@@ -321,6 +331,11 @@ The episode is judged on the **last** rerun, not the best: the model must leave 
 | correct | 0.5 + 0.5 × min(1, `best_job_wall_s` / `final_job_wall_s`) |
 | correct, no best time to compare against | 0.5 |
 
+A slow start (`task: slow`) is graded on how much of the gap from its cell's median to the best time the last
+rerun closed: 0.5 × clip((`start_cell_job_wall_s` − `final_job_wall_s`) / (`start_cell_job_wall_s` −
+`best_job_wall_s`), 0, 1) when that rerun is correct, else 0, and an escalation scores 0. A job left as slow as
+it started scores 0.
+
 An episode that did not complete gets 0. An episode where a tool hit a `SparkInfraError`, or whose `outcome()` raises
 one, is graded invalid. `best_job_wall_s` comes from the whole table: the best time reachable with any config within
 the memory budget and any correct rewrite.
@@ -340,10 +355,12 @@ The client arguments can be set from the training config's `environment_kwargs`;
 set `environment_type: sparkpilot`, use `data/sparkpilot_train.jsonl` as the dataset (`TRAIN_PATH`, eval:
 `EVAL_PATH`) and put `spark_job_id` in `context_fields`.
 
-## 10. Status (2026-12-06)
+## 10. Status (2026-12-09)
 
 - **Recorded on Modal**: `replay` (2916 runs, original code), `replay_rewrites` (8 rewrites × 324 cells × 1 repeat),
-  `replay_faults` (2 faults × 3 jobs × 40 cells). Plans and skew stats recorded locally (no host details in them).
+  `replay_faults` (2 faults × 3 jobs × 40 cells), `replay_benchmarks` (`shuffle_agg` and `small_dim_join`, every
+  rewrite × 324 cells × 3 repeats, 4860 runs, all successful, one checksum per job; that recording ran on a Modal
+  host about 1.7x slower than the first, so compare times within a job only). Plans and skew stats recorded locally (no host details in them).
 - **Verified on real Spark** (macOS arm64, Java 17, pyspark 4.1.4) in spark-recorder: every "same result" rewrite
   reproduces the job's checksum; both faults make healthy jobs fail; the live backend fixes the 3 calibration jobs
   and runs rewrites.
