@@ -1,14 +1,14 @@
 """One end-to-end run of SparkPilot episodes, apart from Modal: the vLLM server's argument list, the command each
 policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the run,
-the acceptance check that reads the episodes back, the eval rows a served policy plays, and the backends and PySpark
-release the Spark service runs on."""
+the acceptance check that reads the episodes back, the eval rows a served policy plays, the scripted policies and the
+rows they may start from, and the backends and PySpark release the Spark service runs on."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 _SPARK_SERVICE_PACKAGE = "halo.environments.tasks.sparkpilot_service"
 # The eval rows the Spark service package ships, by their path from the repository root.
@@ -37,6 +37,11 @@ TUNABLE_SERVE_FLAGS = ("--max-num-seqs",)
 # vllm serve flags the command leaves out that would replace part of it: the server's key in place of $VLLM_API_KEY,
 # and the address it listens on, which the tunnel reaches.
 _REPLACING_SERVE_FLAGS = ("--api-key", "--host")
+
+# The scripted command's policies: rerun reruns the job unchanged, rules repairs its config by fixed rules.
+ScriptedPolicy = Literal["rerun", "rules"]
+# The rows the scripted command plays from: those that start from an injected fault, or any row.
+ScriptedStart = Literal["fault", "any"]
 
 
 def build_serve_command(
@@ -175,14 +180,20 @@ def reject_rewiring_serve_flags(extra_args: Sequence[str]) -> None:
 
 
 def build_scripted_command(
-    trajectories: PurePosixPath, *, env_kwargs: Mapping[str, Any], num_examples: int | None = None
+    trajectories: PurePosixPath,
+    *,
+    env_kwargs: Mapping[str, Any],
+    policy: ScriptedPolicy | None = None,
+    start: ScriptedStart | None = None,
+    num_examples: int | None = None,
 ) -> list[str]:
-    """The scripted policy's episodes on the first ``num_examples`` eval rows that start from an injected fault,
-    recorded in ``trajectories``, run from the repository root. An omitted ``num_examples`` keeps the command's
-    default."""
+    """The scripted ``policy``'s episodes on the first ``num_examples`` eval rows that ``start`` admits, or every one
+    at ``num_examples`` 0, recorded in ``trajectories``, run from the repository root. An omitted ``policy``,
+    ``start`` or ``num_examples`` keeps the command's default."""
     command = ["python", SCRIPTED_SCRIPT, "--env_kwargs", json.dumps(dict(env_kwargs))]
-    if num_examples is not None:
-        command += ["--num_examples", str(num_examples)]
+    for flag, value in (("--policy", policy), ("--start", start), ("--num_examples", num_examples)):
+        if value is not None:
+            command += [flag, str(value)]
     return [*command, "--save_trajectories", str(trajectories)]
 
 
