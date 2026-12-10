@@ -137,7 +137,7 @@ modal run -m scripts.environments.sparkpilot.modal_episodes --policy served --mo
 modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted --scripted_policy rules \
     --rows_per_job 1 --output_dir <rules dir>
 python -m scripts.environments.sparkpilot.compare_runs base=<base dir> sft=<sft dir> rules=<rules dir> \
-    --output_path <file>
+    --output_path <file> --dashboard_path <page>
 ```
 
 It refuses, naming both runs and what differs, runs that:
@@ -153,7 +153,9 @@ It also refuses a directory that holds no finished run with a report, and a run 
 
 Above the table each run's lines give its policy, model, chat template when served, and commit. The table has a column per run. It holds the run's totals, and for each job its fixed and its scored episodes, each out of its episodes, and its mean objective. An episode is scored when the environment judged it and did not mark it invalid, so a generation error or an invalid grade leaves it unscored. The last row, `versus <reference>`, takes the rows both runs scored in every sample and counts those the run fixed in more, as many and fewer samples than the reference. The rows either run left a sample of unscored are counted apart, as `unscored`.
 
-`--output_path` writes the same to a new file as JSON, with each run's commit, Volume, chat template and sampling settings. It adds the ids of the rows the run did better and worse on, and of those left unscored. The numbers are `acceptance.py`'s: the command recomputes none and imports no `halo` module, so it runs on the host. The launcher plays `--rows_per_job` rows of each job; [`evaluate.py`](#evaluation) grades a served policy on the whole eval split.
+`--output_path` writes the same to a new file as JSON, with each run's commit, Volume, chat template and sampling settings. It adds the ids of the rows the run did better and worse on, and of those left unscored. The table's and the JSON's numbers are `acceptance.py`'s, which neither recomputes, and the command imports no `halo` module, so it runs on the host. The launcher plays `--rows_per_job` rows of each job; [`evaluate.py`](#evaluation) grades a served policy on the whole eval split.
+
+`--dashboard_path` writes it to a new file as an HTML page as well, with each row's episodes from every run side by side. The page shows each run's mean objective, with how many of its episodes were scored when not all were, its change from the reference's, its fixed episodes and how its rows compare with the reference's; the table by job; the runs' settings and totals, and the environment and rollout settings they share; and the rows, with each run's mean objective of each and what left a sample unscored. The rows filter by job, to the rows the runs did not fix equally often, or to those where a scored episode was paid a reward above 0 at an objective of exactly 0. A selected row shows its task and each run's episode of it, one sample at a time: its grade or why it went unscored, its recorded outcome, and its turns with their tool calls and results. The page opens on the row `#row=<row id>` names in its address, else on the first row the runs did not fix equally often, else on the first. It holds no run directory and loads nothing from the network, so a browser opens it straight from disk. `dashboard.py` derives the page's scores, states and filter flags, and the page's script formats and lays them out. The template's content security policy runs that script alone, by its hash, so a change to the script changes the hash the policy names, which `test_sparkpilot_dashboard.py` prints when they differ.
 
 ## Another client
 

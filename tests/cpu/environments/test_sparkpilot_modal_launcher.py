@@ -31,25 +31,11 @@ from scripts.environments.sparkpilot.episode_run import (
     SCRIPTED_SCRIPT,
     build_scripted_command,
 )
-from tests.common.repo import REPO_ROOT, load_script_module, probe_findings
+from tests.common.import_probe import probe_imports
+from tests.common.repo import REPO_ROOT, load_script_module
 
 PACKAGE = "scripts.environments.sparkpilot"
 LAUNCHER = f"{PACKAGE}.modal_episodes"
-LOADED_MARKER = "LAUNCHER_LOADED:"
-# The modules importing the launcher adds beyond the standard library, with a stand-in bound to `modal` first.
-PROBE = textwrap.dedent(
-    f"""
-    import sys
-    from unittest import mock
-
-    before = set(sys.modules)
-    sys.modules["modal"] = mock.MagicMock()
-    import {LAUNCHER}
-    loaded = set(sys.modules) - before - {{"modal"}}
-    beyond = sorted(name for name in loaded if name.partition(".")[0] not in sys.stdlib_module_names)
-    print({LOADED_MARKER!r} + "|".join(beyond))
-    """
-)
 ROWS = [
     {"spark_job_id": "a|none|r0", "job": "a", "fault": "none", "prompt": "Fix a."},
     {"spark_job_id": "a|kill_executors|r0", "job": "a", "fault": "kill_executors", "prompt": "Fix a."},
@@ -106,7 +92,7 @@ def _imports_modal(path) -> bool:
 
 
 def test_importing_the_launcher_loads_its_own_package_beside_the_standard_library_and_never_halo():
-    loaded = probe_findings(PROBE, LOADED_MARKER)
+    loaded = probe_imports(LAUNCHER, stand_ins=["modal"])
     assert {LAUNCHER, f"{PACKAGE}.episode_run", f"{PACKAGE}.repository"} <= set(loaded), loaded
     foreign = [name for name in loaded if name != "scripts" and not name.startswith("scripts.")]
     assert not foreign, (

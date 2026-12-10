@@ -1,45 +1,33 @@
 #!/usr/bin/env python
 """The SparkPilot run comparison: importing it loads no Halo or Modal module. Run directories as the launcher leaves
 them are laid side by side with each report copied unchanged and each run's rows weighed against the first run's by
-their fixed samples among the rows both scored; a run directory the comparison cannot read, or runs that played from
-another commit, environment, sampling, server command, rows or prompts, are refused naming the runs and what differs."""
+their fixed samples among the rows both scored, and written as JSON and as a page only to new files of their own; a run
+directory the comparison cannot read, or runs that played from another commit, environment, sampling, server command,
+rows or prompts, are refused naming the runs and what differs."""
 
 import json
 import re
 import shlex
-import textwrap
 from pathlib import Path
 
 import pytest
 
-from scripts.environments.sparkpilot import compare_runs
+from scripts.environments.sparkpilot import compare_runs, dashboard
 from scripts.environments.sparkpilot.compare_runs import (
     build_comparison,
     format_comparison,
     read_run,
     reject_incomparable_runs,
 )
+from scripts.environments.sparkpilot.dashboard import build_dashboard, build_dashboard_data
 from scripts.environments.sparkpilot.episode_run import (
     ACCEPTANCE_SCRIPT,
     build_serve_command,
     resolve_serve_settings,
 )
-from tests.common.repo import probe_findings
+from tests.common.import_probe import probe_imports
 
 MODULE = "scripts.environments.sparkpilot.compare_runs"
-LOADED_MARKER = "COMPARE_LOADED:"
-# The modules importing the command adds beyond the standard library.
-PROBE = textwrap.dedent(
-    f"""
-    import sys
-
-    before = set(sys.modules)
-    import {MODULE}
-    loaded = set(sys.modules) - before
-    beyond = sorted(name for name in loaded if name.partition(".")[0] not in sys.stdlib_module_names)
-    print({LOADED_MARKER!r} + "|".join(beyond))
-    """
-)
 REMEDY = "play the runs again from one --commit with the same launcher flags, those naming the model aside"
 COMMITS_REMEDY = (
     "; --allow_different_commits accepts runs of other commits, though nothing then compares the environment's code "
@@ -59,8 +47,10 @@ REWRITE = (
 )
 REPLAY = "play the run again in a new directory"
 TOTALS = "report.json holds no totals with episodes, judged, invalid, fixed, mean_objective over the run and over each"
-EPISODES = "report.json holds no list of episodes, each with its id, sample_index, recorded, fixed and judged"
+EPISODES = "report.json holds no list of episodes, each with its id, group, sample_index, recorded, fixed and judged"
 OTHER_EPISODES = f"report.json reports other episodes than trajectories.jsonl holds: {REWRITE}"
+# The options naming a new file the command writes the comparison to as well.
+FILE_OPTIONS = ["--output_path", "--dashboard_path"]
 
 
 def _serve_command(model, served_name, *, chat_template=None, extra_args=()):
@@ -222,11 +212,12 @@ SFT = [
 
 
 def _refusal(capsys, *arguments):
-    """The error the command exits 2 with on ``arguments``."""
+    """The error the command exits 2 with on ``arguments``, having printed nothing."""
     with pytest.raises(SystemExit) as exited:
         compare_runs.main(list(arguments))
     assert exited.value.code == 2
-    error = capsys.readouterr().err
+    printed, error = capsys.readouterr()
+    assert printed == ""
     assert "Traceback" not in error
     return error
 
@@ -250,8 +241,9 @@ def _table(text):
 
 
 def test_importing_the_command_loads_only_the_standard_library_and_its_own_package():
-    loaded = probe_findings(PROBE, LOADED_MARKER)
-    assert {MODULE, "scripts.environments.sparkpilot.episode_run"} <= set(loaded), loaded
+    loaded = probe_imports(MODULE)
+    package = "scripts.environments.sparkpilot"
+    assert {MODULE, f"{package}.episode_run", f"{package}.run_facts", f"{package}.dashboard"} <= set(loaded), loaded
     foreign = [name for name in loaded if name != "scripts" and not name.startswith("scripts.")]
     assert not foreign, f"importing {MODULE} loads {foreign}: it runs on a host with no torch and no Modal"
 
@@ -669,55 +661,216 @@ def test_a_scripted_runs_header_names_no_template_and_a_template_only_a_served_r
     ]
 
 
-def test_the_table_holds_every_total_and_group_any_run_reports(tmp_path):
-    """A total or a group only a later run reports still gets its row, the runs without it n/a."""
+def test_the_table_holds_every_total_and_group_any_run_reports_in_sorted_order(tmp_path):
+    """A total or a group only a later run reports still gets its row, the runs without it n/a; broadcast_join, which
+    the later run reports last, sorts between the reference's two."""
     runs = [read_run("base", _write_run(tmp_path / "base", BASE)), read_run("sft", _write_run(tmp_path / "sft", SFT))]
     comparison = build_comparison(runs)
     later = comparison["runs"]["sft"]
     later["totals"]["unrecorded"] = 2
     later["by_group"]["shuffle_spill"] = _totals([_episode("d", True, group="shuffle_spill", objective=0.5)])
+    later["by_group"]["broadcast_join"] = _totals([_episode("e", False, group="broadcast_join")])
     table = _table(format_comparison(comparison))
     assert table["unrecorded"] == ["n/a", "2"]
     assert table["shuffle_spill fixed"] == ["n/a", "1/1"]
     assert table["shuffle_spill scored"] == ["n/a", "1/1"]
     assert table["shuffle_spill mean_objective"] == ["n/a", "0.5000"]
+    assert [name.removesuffix(" fixed") for name in table if name.endswith(" fixed")] == [
+        "agg_skew",
+        "broadcast_join",
+        "collect_big",
+        "shuffle_spill",
+    ]
 
 
-def test_the_comparison_is_written_only_to_a_new_file(tmp_path, capsys):
+def test_the_text_and_the_page_read_alike_which_episodes_were_scored_the_groups_and_whether_the_commits_differ(
+    tmp_path,
+):
+    """The second run's episode c was marked invalid, it alone reports broadcast_join, which sorts between the
+    reference's groups, and it ran from another commit."""
+    other = [*SFT[:2], _episode("c", False, group="collect_big", outcome="invalid")]
+    runs = [
+        read_run("base", _write_run(tmp_path / "base", BASE)),
+        read_run("sft", _write_run(tmp_path / "sft", other, record=_served_record(commit=OTHER_COMMIT))),
+    ]
+    comparison = build_comparison(runs)
+    comparison["runs"]["sft"]["by_group"]["broadcast_join"] = _totals([_episode("e", False, group="broadcast_join")])
+    text = format_comparison(comparison)
+    table = _table(text)
+    episodes = {run.label: list(zip(run.report["episodes"], run.episodes, strict=True)) for run in runs}
+    data = build_dashboard_data(comparison, episodes)
+    groups = [job["group"] for job in data["jobs"]]
+    assert groups == ["agg_skew", "broadcast_join", "collect_big"]
+    assert [table[f"{group} scored"] for group in groups] == [
+        [cell and f"{cell['scored']}/{cell['episodes']}" or "n/a" for cell in job["cells"]] for job in data["jobs"]
+    ]
+    assert table["collect_big scored"] == ["1/1", "0/1"]
+    assert [row["cells"][1]["scored"] for row in data["rows"]] == [1, 1, 0]
+    assert OTHER_COMMITS_LINE in text.splitlines()
+    assert data["commits_differ"] is True
+
+
+@pytest.mark.parametrize("option", FILE_OPTIONS)
+def test_the_comparison_is_written_only_to_a_new_file(tmp_path, capsys, option):
     base = _write_run(tmp_path / "base", BASE)
     sft = _write_run(tmp_path / "sft", SFT)
-    output = tmp_path / "comparison.json"
+    output = tmp_path / "comparison.out"
     output.write_text("another comparison\n", encoding="utf-8")
-    error = _refusal(capsys, f"base={base}", f"sft={sft}", "--output_path", str(output))
-    assert f"--output_path {output} already exists: name a new file" in error
+    error = _refusal(capsys, f"base={base}", f"sft={sft}", option, str(output))
+    assert f"{option} {output} already exists: name a new file" in error
     assert output.read_text(encoding="utf-8") == "another comparison\n"
 
 
-def test_a_comparison_file_written_there_after_the_check_is_kept(tmp_path, monkeypatch):
-    """Another command writes the file between the check and the write: this one fails rather than overwrite it."""
+@pytest.mark.parametrize("raced", FILE_OPTIONS)
+def test_a_file_another_command_wrote_there_after_the_check_is_kept_and_none_of_this_runs_is_left(
+    tmp_path, monkeypatch, raced
+):
+    """Another command writes the JSON's or the page's file between the check and the write: this one fails rather
+    than overwrite it, and removes the JSON it wrote before the page's turn came."""
     base = _write_run(tmp_path / "base", BASE)
     sft = _write_run(tmp_path / "sft", SFT)
-    output = tmp_path / "comparison.json"
+    paths = {"--output_path": tmp_path / "comparison.json", "--dashboard_path": tmp_path / "comparison.html"}
     parse_args = compare_runs.parse_args
 
     def parse_and_race(argv):
         args = parse_args(argv)
-        output.write_text("another comparison\n", encoding="utf-8")
+        paths[raced].write_text("another command's file\n", encoding="utf-8")
         return args
 
     monkeypatch.setattr(compare_runs, "parse_args", parse_and_race)
     with pytest.raises(FileExistsError):
-        compare_runs.main([f"base={base}", f"sft={sft}", "--output_path", str(output)])
-    assert output.read_text(encoding="utf-8") == "another comparison\n"
+        compare_runs.main([f"base={base}", f"sft={sft}", *(part for item in paths.items() for part in map(str, item))])
+    assert paths[raced].read_text(encoding="utf-8") == "another command's file\n"
+    assert [path.name for path in tmp_path.iterdir() if path.is_file()] == [paths[raced].name]
 
 
-def test_a_comparison_file_in_a_directory_that_does_not_exist_is_refused_before_anything_is_printed(tmp_path, capsys):
+class _FailingFile:
+    """A file each write to which raises ``error``."""
+
+    def __init__(self, file, error):
+        self.file = file
+        self.error = error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.file.close()
+
+    def write(self, text):
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    ("failing", "when", "error"),
+    [
+        ("comparison.html", "open", OSError(22, "Invalid argument")),
+        ("comparison.json", "write", OSError(28, "No space left on device")),
+        ("comparison.html", "write", KeyboardInterrupt()),
+    ],
+    ids=["the page's file cannot be created", "the JSON cannot be written", "the page's write is interrupted"],
+)
+def test_a_file_that_cannot_be_created_or_written_leaves_none_of_this_runs_files_and_raises(
+    tmp_path, monkeypatch, failing, when, error
+):
+    """Each failure comes once the JSON's file is created: the page's file cannot be created, as Windows refuses a name
+    such as page<.html; the disk fills while the JSON is written; or the keyboard interrupts the page's write."""
     base = _write_run(tmp_path / "base", BASE)
     sft = _write_run(tmp_path / "sft", SFT)
-    output = tmp_path / "missing" / "comparison.json"
-    error = _refusal(capsys, f"base={base}", f"sft={sft}", "--output_path", str(output))
-    assert f"--output_path {output}: its directory {output.parent} does not exist: name a file in a directory" in error
+    output = tmp_path / "comparison.json"
+    page = tmp_path / "comparison.html"
+    open_file = Path.open
+
+    def open_or_fail(path, *arguments, **options):
+        if path.name != failing:
+            return open_file(path, *arguments, **options)
+        if when == "open":
+            raise error
+        return _FailingFile(open_file(path, *arguments, **options), error)
+
+    monkeypatch.setattr(Path, "open", open_or_fail)
+    with pytest.raises(type(error)) as raised:
+        compare_runs.main([f"base={base}", f"sft={sft}", "--output_path", str(output), "--dashboard_path", str(page)])
+    assert raised.value is error
+    assert not output.exists()
+    assert not page.exists()
+
+
+@pytest.mark.parametrize("option", FILE_OPTIONS)
+def test_a_comparison_file_in_a_directory_that_does_not_exist_is_refused_before_anything_is_printed(
+    tmp_path, capsys, option
+):
+    base = _write_run(tmp_path / "base", BASE)
+    sft = _write_run(tmp_path / "sft", SFT)
+    output = tmp_path / "missing" / "comparison.out"
+    error = _refusal(capsys, f"base={base}", f"sft={sft}", option, str(output))
+    assert f"{option} {output}: its directory {output.parent} does not exist: name a file in a directory" in error
     assert not output.parent.exists()
+
+
+@pytest.mark.parametrize("spelling", ["the same", "relative"])
+def test_one_file_named_for_both_the_json_and_the_page_is_refused(tmp_path, capsys, monkeypatch, spelling):
+    """However the two options spell it: by the same path, or one by a path relative to the working directory."""
+    base = _write_run(tmp_path / "base", BASE)
+    sft = _write_run(tmp_path / "sft", SFT)
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "comparison.out"
+    page = output if spelling == "the same" else Path(output.name)
+    error = _refusal(capsys, f"base={base}", f"sft={sft}", "--output_path", str(output), "--dashboard_path", str(page))
+    assert f"--output_path {output} and --dashboard_path {page} name the same file: give each a file of" in error
+    assert not output.exists()
+
+
+def test_the_page_holds_the_comparison_and_each_runs_episodes_and_names_no_run_directory(tmp_path, capsys):
+    """The page is built from the comparison the JSON holds and each run's episodes as its report and its trajectories
+    give them, in their files' order."""
+    base = _write_run(tmp_path / "base", BASE)
+    sft = _write_run(tmp_path / "sft", SFT)
+    output = tmp_path / "comparison.json"
+    page = tmp_path / "comparison.html"
+    arguments = [f"base={base}", f"sft={sft}", "--output_path", str(output), "--dashboard_path", str(page)]
+    assert compare_runs.main(arguments) == 0
+    comparison = json.loads(output.read_text(encoding="utf-8"))
+    assert capsys.readouterr().out == f"{format_comparison(comparison)}\n"
+    episodes = {}
+    for run in (base, sft):
+        reported = json.loads((run / "report.json").read_text(encoding="utf-8"))["episodes"]
+        trajectories = (run / "trajectories.jsonl").read_text(encoding="utf-8").splitlines()
+        _, *lines = (json.loads(line) for line in trajectories)
+        episodes[run.name] = list(zip(reported, lines, strict=True))
+    text = page.read_text(encoding="utf-8")
+    assert text == build_dashboard(comparison, episodes)
+    assert "sft reran row b." in text
+    assert tmp_path.name not in text
+
+
+@pytest.mark.parametrize(("option", "written"), [("--output_path", "comparison.json"), ("--dashboard_path", "page")])
+def test_each_file_is_written_under_its_own_option_alone(tmp_path, monkeypatch, option, written):
+    """The JSON alone, or the page alone, is all the command writes."""
+    base = _write_run(tmp_path / "base", BASE)
+    sft = _write_run(tmp_path / "sft", SFT)
+    monkeypatch.chdir(tmp_path)
+    assert compare_runs.main([f"base={base}", f"sft={sft}", option, written]) == 0
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["base", written, "sft"]
+    for run in (base, sft):
+        assert sorted(path.name for path in run.iterdir()) == ["report.json", "run.json", "trajectories.jsonl"]
+    text = (tmp_path / written).read_text(encoding="utf-8")
+    assert text.startswith("<!DOCTYPE html>") is (option == "--dashboard_path")
+
+
+def test_a_page_that_cannot_be_built_leaves_neither_file(tmp_path, monkeypatch):
+    """The page is built before either file is created, so a template it cannot be built from creates neither."""
+    base = _write_run(tmp_path / "base", BASE)
+    sft = _write_run(tmp_path / "sft", SFT)
+    template = tmp_path / "dashboard.html"
+    template.write_text("<!DOCTYPE html>\n", encoding="utf-8")
+    monkeypatch.setattr(dashboard, "_TEMPLATE", template)
+    output = tmp_path / "comparison.json"
+    page = tmp_path / "comparison.html"
+    with pytest.raises(ValueError, match=f"holds {dashboard._DATA_PLACEHOLDER} 0 times"):
+        compare_runs.main([f"base={base}", f"sft={sft}", "--output_path", str(output), "--dashboard_path", str(page)])
+    assert not output.exists()
+    assert not page.exists()
 
 
 def _write_record(**fields):
@@ -852,6 +1005,7 @@ def _swap_reported_samples(report):
         (_edit_report(lambda report: report["by_group"]["agg_skew"].update(mean_objective="0.5")), TOTALS),
         (_edit_report(lambda report: report.update(episodes=None)), EPISODES),
         (_edit_report(lambda report: report["episodes"][1].pop("id")), EPISODES),
+        (_edit_report(lambda report: report["episodes"][1].pop("group")), EPISODES),
         (_edit_report(lambda report: report["episodes"][1].pop("sample_index")), EPISODES),
         (_edit_report(lambda report: report["episodes"][1].pop("judged")), EPISODES),
         (_edit_report(lambda report: report["episodes"][1].pop("fixed")), EPISODES),
@@ -859,6 +1013,7 @@ def _swap_reported_samples(report):
         (_set_in_reported_episode(1, recorded=None), EPISODES),
         (_set_in_reported_episode(1, judged={"objective": 0.0, "reward": 0.0}), EPISODES),
         (_set_in_reported_episode(1, judged={"invalid": None, "objective": 0.0}), EPISODES),
+        (_set_in_reported_episode(1, judged={"invalid": None, "reward": 0.0}), EPISODES),
         (_set_in_reported_episode(1, judged="no"), EPISODES),
         (_edit_report(lambda report: report["episodes"].__setitem__(1, [])), EPISODES),
         (_truncate("trajectories.jsonl"), "trajectories.jsonl line 3 is not valid JSON ("),
@@ -921,6 +1076,7 @@ def _swap_reported_samples(report):
         "group mean_objective a string",
         "episodes null",
         "episode with no id",
+        "episode with no group",
         "episode with no sample_index",
         "episode with no judged",
         "episode with no fixed",
@@ -928,6 +1084,7 @@ def _swap_reported_samples(report):
         "recorded null",
         "judged with no invalid",
         "judged with no reward",
+        "judged with no objective",
         "judged a string",
         "episode a list",
         "truncated trajectories",
@@ -1037,6 +1194,13 @@ def test_a_run_record_that_explains_a_missing_report_is_what_the_refusal_names(t
 def test_a_scripted_run_needs_no_rollout_config_or_server_command(tmp_path):
     rules = _write_run(tmp_path / "rules", BASE, meta=_scripted_meta(), record=_scripted_record())
     assert read_run("rules", rules).meta["policy"] == "scripted"
+
+
+def test_a_reported_episode_of_no_group_is_read(tmp_path):
+    """acceptance.py reports the group a row names, and None for a row that names none."""
+    sft = _write_run(tmp_path / "sft", SFT)
+    _set_in_reported_episode(1, group=None)(sft)
+    assert read_run("sft", sft).report["episodes"][1]["group"] is None
 
 
 def test_a_run_directory_the_host_cannot_open_is_refused_through_the_parser(tmp_path, capsys, monkeypatch):

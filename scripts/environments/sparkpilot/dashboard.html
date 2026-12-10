@@ -1,0 +1,1540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-sYkGi+37dP3tp6CBQWtwWKFj0g0/GRMrBG/e++qJbhs='; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SparkPilot runs side by side</title>
+<style>
+:root {
+  --plane: #f9f9f9;
+  --surface: #ffffff;
+  --recessed: #f4f4f4;
+  --ink: #191919;
+  --ink-secondary: #666666;
+  --hairline: rgba(11, 11, 11, 0.1);
+  --rule: #e7e7e7;
+  --accent: #257de0;
+  /* The accent for text on the tint, where the accent itself reads under 4.5:1. */
+  --accent-ink: #1a66c7;
+  --track: #cce3fd;
+  --tint: rgba(37, 125, 224, 0.12);
+  --hover: rgba(37, 125, 224, 0.04);
+  --good: #006c10;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --plane: #0b0b0b;
+    --surface: #191919;
+    --recessed: #222222;
+    --ink: #efefef;
+    --ink-secondary: #9c9c9c;
+    --hairline: rgba(255, 255, 255, 0.1);
+    --rule: #303030;
+    --accent: #338ced;
+    --accent-ink: #4a9af0;
+    --track: #0e3d7e;
+    --tint: rgba(51, 140, 237, 0.12);
+    --hover: rgba(51, 140, 237, 0.04);
+    --good: #53c556;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--plane);
+  color: var(--ink);
+  font: 15px/1.5 var(--sans);
+}
+
+main {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 48px 32px 72px;
+}
+
+.many-runs main {
+  max-width: 1520px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+h2 {
+  margin: 0 0 16px;
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+h3,
+h4 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+p {
+  margin: 0;
+}
+
+section {
+  margin-top: 40px;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+summary {
+  cursor: pointer;
+}
+
+.secondary,
+.muted {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+.prose {
+  max-width: 760px;
+}
+
+.lead {
+  margin-top: 8px;
+}
+
+.overview {
+  margin-top: 4px;
+  color: var(--ink-secondary);
+}
+
+.notice {
+  margin-top: 4px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 20px 24px;
+}
+
+.tiles {
+  container: tiles / inline-size;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tile-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tag {
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+
+.hero {
+  font-size: 32px;
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: proportional-nums;
+}
+
+.delta {
+  /* Held in a tile with no delta too, so the meters of tiles side by side line up. */
+  min-height: 1.5em;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.delta.changed {
+  color: var(--ink);
+}
+
+.delta .glyph {
+  color: inherit;
+}
+
+/* Tiles stacked in one column, under two 200px tracks and their gap, have no meters to line up. */
+@container tiles (width < 416px) {
+  .delta:empty {
+    display: none;
+  }
+}
+
+.meter {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.meter.thin {
+  height: 4px;
+  width: 96px;
+  margin: 6px 0 0 auto;
+}
+
+.meter.wide {
+  margin: 8px 0 10px;
+}
+
+.meter.placeholder {
+  visibility: hidden;
+}
+
+.definitions {
+  margin-top: 16px;
+}
+
+.table-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.table-card + .table-card {
+  margin-top: 12px;
+}
+
+.table-card.fit {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.table-card.fit caption {
+  white-space: nowrap;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.table-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
+.rows-scroll {
+  max-height: 420px;
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+caption {
+  padding: 12px 24px 4px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+th,
+td {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+th:first-child,
+td:first-child {
+  padding-left: 24px;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 24px;
+}
+
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+tbody tr + tr > *,
+tfoot tr > * {
+  border-top: 1px solid var(--rule);
+}
+
+tbody th,
+tfoot th {
+  font-weight: 400;
+}
+
+tfoot th {
+  font-weight: 600;
+}
+
+.num {
+  text-align: right;
+}
+
+.value {
+  white-space: nowrap;
+}
+
+/* The first column of a table of runs stays in view while the table scrolls sideways. */
+.pinned th[scope="row"],
+.pinned thead th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  box-shadow: inset -1px 0 0 var(--hairline);
+}
+
+.pinned thead th:first-child {
+  z-index: 2;
+}
+
+/* A pinned name takes at most half its table's scroller, which leaves room beside a long one for the runs' cells. */
+.table-scroll:has(> .pinned) {
+  container-type: inline-size;
+}
+
+.pinned th[scope="row"] > * {
+  display: inline-block;
+  max-width: 50cqi;
+  /* Not "anywhere", under which a table wider than its scroller squeezes the column to a few characters. */
+  overflow-wrap: break-word;
+}
+
+.rows tr.selectable {
+  cursor: pointer;
+}
+
+.rows tr.selectable > td {
+  transition: background-color 120ms;
+}
+
+.rows tr.selectable:hover > td {
+  background: var(--hover);
+}
+
+.rows tr.selectable:hover > th {
+  background: linear-gradient(var(--hover), var(--hover)), var(--surface);
+}
+
+.rows tr.selected > td,
+.rows tr.selected:hover > td {
+  background: var(--tint);
+}
+
+.rows tr.selected > th,
+.rows tr.selected:hover > th {
+  background: linear-gradient(var(--tint), var(--tint)), var(--surface);
+  box-shadow:
+    inset 3px 0 0 var(--accent),
+    inset -1px 0 0 var(--hairline);
+}
+
+.row-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 32px;
+  margin-bottom: 12px;
+}
+
+.filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.filter-label {
+  margin-right: 8px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.count {
+  margin-left: auto;
+}
+
+.control {
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+
+.control:hover {
+  background: var(--hover);
+}
+
+.control[aria-pressed="true"] {
+  border-color: var(--accent-ink);
+  background: var(--tint);
+  color: var(--accent-ink);
+}
+
+.episode-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.episode-id {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.task {
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+
+.task > summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.prompt-part {
+  margin-top: 12px;
+}
+
+.episodes {
+  container: episodes / inline-size;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* Four or more runs that do not fit side by side, under four 280px columns and their gaps, go two to a line. */
+@container episodes (width < 1168px) {
+  .many-runs .columns {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(280px, 50% - 8px)), 1fr));
+  }
+}
+
+.column {
+  min-width: 0;
+  padding: 20px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.column-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip b {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.chip.status {
+  color: var(--ink);
+}
+
+.glyph {
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.glyph.good {
+  font-size: 12px;
+  color: var(--good);
+}
+
+.reason {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  --lines: 4;
+}
+
+.outcome {
+  margin-top: 12px;
+}
+
+.outcome > summary {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.pairs {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pairs dt {
+  /* A key breaks only where it shows a break, after "_", ".", "/" or "|". */
+  overflow-wrap: normal;
+  color: var(--ink-secondary);
+}
+
+.pairs dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.label {
+  margin-bottom: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.text {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.5;
+  --lines: 10;
+}
+
+.call {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--recessed);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  --lines: 6;
+}
+
+.tool {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--hairline);
+}
+
+.tool-text {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  --lines: 8;
+}
+
+.value-text {
+  white-space: pre-wrap;
+  --lines: 4;
+}
+
+.environment .text {
+  font-size: 13px;
+  font-style: italic;
+  color: var(--ink-secondary);
+}
+
+/* Set on an element of its own inside a text's box, so the box's padding hides none of the lines it counts. */
+.clamped {
+  max-height: calc(var(--lines) * 1.5em);
+  overflow: hidden;
+}
+
+.more {
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+
+.more:hover {
+  background: var(--hover);
+}
+
+.settings > summary {
+  margin-bottom: 16px;
+}
+
+.settings > summary h2 {
+  display: inline;
+}
+
+@media (max-width: 640px) {
+  main {
+    padding: 32px 16px 56px;
+  }
+
+  caption,
+  th:first-child,
+  td:first-child {
+    padding-left: 16px;
+  }
+
+  th:last-child,
+  td:last-child {
+    padding-right: 16px;
+  }
+}
+
+@media (width < 720px) {
+  .rows .job {
+    display: none;
+  }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>SparkPilot runs side by side</h1>
+    <p class="lead prose">
+      Each run played the same failed Spark jobs under the same settings. Select a row to read what each run did.
+    </p>
+    <p class="overview prose wrap" id="overview"></p>
+    <p class="secondary notice prose" id="commits" hidden>
+      These runs come from different commits, so the environment's code may differ between them.
+    </p>
+  </header>
+
+  <section aria-labelledby="runs-title">
+    <h2 id="runs-title">Runs</h2>
+    <div class="tiles" id="tiles"></div>
+    <p class="secondary definitions prose">
+      Objective, at the default reward settings, is the environment's grade of an episode: 0 unless the run ended the
+      episode with a reply of its own and its last rerun succeeded with the correct result; then 0.5, plus up to 0.5 for
+      how close that rerun's time comes to the best time known for the job. Reward is the objective plus every other
+      term the environment is configured with, such as shaping and penalties, so a reward above 0 at objective 0 was
+      paid for something other than the result. An episode is scored when no generation error cut it short and the
+      environment kept its outcome and did not mark it invalid. Fixed means a scored episode in which the run reran the
+      job, replied after a rerun and ended the episode itself, and the last rerun produced the job's correct result.
+      Rows are compared by how many of their samples were fixed, among the rows both runs scored in every sample.
+    </p>
+  </section>
+
+  <section aria-labelledby="jobs-title">
+    <h2 id="jobs-title">By job</h2>
+    <div class="card table-card">
+      <div class="table-scroll"><table class="pinned" id="jobs" aria-labelledby="jobs-title"></table></div>
+    </div>
+  </section>
+
+  <section>
+    <details class="settings">
+      <summary><h2 id="settings-title">Run settings</h2></summary>
+      <div class="card table-card">
+        <div class="table-scroll"><table class="pinned" id="settings" aria-labelledby="settings-title"></table></div>
+      </div>
+      <div class="card table-card">
+        <div class="table-scroll">
+          <table class="pinned" id="totals"><caption>Totals, as each run's report gives them</caption></table>
+        </div>
+      </div>
+      <div class="card table-card fit">
+        <div class="table-scroll">
+          <table id="environment"><caption>Environment, the same in every run</caption></table>
+        </div>
+      </div>
+      <div class="card table-card fit" id="sampling-card">
+        <div class="table-scroll">
+          <table id="sampling"><caption>Rollout settings, the same in every served run</caption></table>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <section aria-labelledby="rows-title">
+    <h2 id="rows-title">Rows</h2>
+    <div class="filters" id="filters"></div>
+    <div class="card table-card">
+      <div class="table-scroll rows-scroll" id="rows-scroll">
+        <table class="rows pinned" id="rows" aria-labelledby="rows-title"></table>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="episodes-title">
+    <h2 id="episodes-title">Episodes</h2>
+    <div class="episodes" id="episodes"></div>
+  </section>
+</main>
+<noscript><p>This page needs JavaScript to show the comparison.</p></noscript>
+<script type="application/json" id="sparkpilot-data">__SPARKPILOT_DASHBOARD_DATA__</script>
+<script>
+"use strict";
+
+// The view the page lays out, every value in it derived before the page was written. Each list with an entry per
+// run follows data.labels, the reference run first.
+const data = JSON.parse(document.getElementById("sparkpilot-data").textContent);
+const comparison = data.comparison;
+const labels = data.labels;
+const reference = comparison.reference;
+// Joins a number to the word it goes with, so that no line holds the number alone.
+const NBSP = "\u00a0";
+
+// Formatters.
+function formatScore(value) {
+  return typeof value === "number" ? value.toFixed(3) : "n/a";
+}
+
+function formatPlain(value) {
+  if (value === undefined) {
+    return "n/a";
+  }
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function capitalized(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function messageText(message) {
+  const content = message.content;
+  if (typeof content === "string") {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (part && typeof part.text === "string" ? part.text : JSON.stringify(part)))
+      .join("\n");
+  }
+  return content == null ? "" : JSON.stringify(content);
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// Whether a call's arguments are an empty object, recorded as one or as JSON text that parses to one.
+function isEmptyArguments(recorded) {
+  let value = recorded;
+  if (typeof recorded === "string") {
+    try {
+      value = JSON.parse(recorded);
+    } catch {
+      return false;
+    }
+  }
+  return isPlainObject(value) && Object.keys(value).length === 0;
+}
+
+// A call as its name and its arguments as recorded, with nothing between the parentheses for empty or no arguments.
+function callText(call) {
+  const named = call && call.function ? call.function : {};
+  const recorded = named.arguments ?? {};
+  let text = "";
+  if (!isEmptyArguments(recorded)) {
+    text = typeof recorded === "string" ? recorded : JSON.stringify(recorded);
+  }
+  return `${formatPlain(named.name ?? "unnamed")}(${text})`;
+}
+
+// An object as key and value pairs, a nested object's keys joined to its own with a dot.
+function flatten(key, value) {
+  if (isPlainObject(value) && Object.keys(value).length > 0) {
+    return Object.entries(value).flatMap(([inner, nested]) => flatten(`${key}.${inner}`, nested));
+  }
+  return [[key, value]];
+}
+
+// Builders.
+function el(tag, className, ...content) {
+  const node = document.createElement(tag);
+  if (className) {
+    node.className = className;
+  }
+  node.append(...content.filter((item) => item != null && item !== false));
+  return node;
+}
+
+// A text set apart from the text around it, so that a direction it sets reorders nothing outside it, which wraps
+// after "_", ".", "/" or "|" before it wraps inside a word.
+function breakable(text) {
+  const parts = String(text).split(/(?<=[._/|])/);
+  return el("bdi", null, ...parts.flatMap((part, index) => (index === 0 ? [part] : [el("wbr"), part])));
+}
+
+function meter(value, size) {
+  if (typeof value !== "number") {
+    return null;
+  }
+  const track = el("div", `meter ${size}`);
+  track.setAttribute("aria-hidden", "true");
+  const share = Math.min(Math.max(value, 0), 1);
+  if (share > 0) {
+    const fill = el("span");
+    fill.style.width = `${share * 100}%`;
+    track.append(fill);
+  }
+  return track;
+}
+
+function control(text, onPress) {
+  const button = el("button", "control", text);
+  button.type = "button";
+  button.setAttribute("aria-pressed", "false");
+  button.addEventListener("click", onPress);
+  return button;
+}
+
+function setPressed(button, pressed) {
+  button.setAttribute("aria-pressed", String(pressed));
+}
+
+function glyph(text, className) {
+  const span = el("span", className ? `glyph ${className}` : "glyph", text);
+  span.setAttribute("aria-hidden", "true");
+  return span;
+}
+
+function chip(name, value) {
+  return el("span", "chip", `${name} `, el("b", null, value));
+}
+
+function rowHeader(...content) {
+  const cell = el("th", null, ...content);
+  cell.scope = "row";
+  return cell;
+}
+
+function runHeaders(className) {
+  return labels.map((label) => el("th", className, breakable(label)));
+}
+
+// Settings by name as table rows, each a key and its value.
+function settingRows(settings) {
+  return Object.entries(settings)
+    .flatMap(([key, value]) => flatten(key, value))
+    .map(([key, value]) => el("tr", null, rowHeader(breakable(key)), el("td", "num", breakable(formatPlain(value)))));
+}
+
+// A long text shows its first lines until its button shows the rest; the button shows only while lines are hidden.
+const moreButtons = new WeakMap();
+const overflowWatch = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    if (target.classList.contains("clamped")) {
+      moreButtons.get(target).hidden = target.scrollHeight <= target.clientHeight + 1;
+    }
+  }
+});
+
+function clamped(text, className) {
+  const lines = el("div", "clamped", text);
+  const showAll = `Show all (${Array.from(text).length.toLocaleString("en-US")} characters)`;
+  const button = el("button", "more", showAll);
+  button.type = "button";
+  button.hidden = true;
+  button.setAttribute("aria-expanded", "false");
+  button.addEventListener("click", () => {
+    const expanded = !lines.classList.toggle("clamped");
+    button.setAttribute("aria-expanded", String(expanded));
+    button.textContent = expanded ? "Show less" : showAll;
+  });
+  moreButtons.set(lines, button);
+  overflowWatch.observe(lines);
+  return el("div", null, el("div", className, lines), button);
+}
+
+// Sections.
+function renderOverview() {
+  const environment = comparison.environment;
+  const parts = [
+    plural(comparison.rows.ids, "row"),
+    `${plural(comparison.rows.episodes_per_run, "episode")} per run`,
+    `up to ${plural(environment.max_turns, "turn")}`,
+    `${plural(environment.num_samples, "sample")} per row`,
+  ];
+  document.getElementById("overview").textContent = parts.join(" · ");
+  document.getElementById("commits").hidden = !data.commits_differ;
+}
+
+// A run's change of mean objective from the reference's; empty on the reference's tile and where a mean is missing.
+function deltaLine(change) {
+  const line = el("p", "delta wrap");
+  if (typeof change !== "number") {
+    return line;
+  }
+  const shown = change.toFixed(3).replace("-", "−");
+  if (change === 0) {
+    line.append("same as ", breakable(reference));
+  } else if (change > 0) {
+    line.classList.add("changed");
+    line.append(glyph("▲"), `${NBSP}+${shown} vs `, breakable(reference));
+  } else {
+    line.classList.add("changed");
+    line.append(glyph("▼"), `${NBSP}${shown} vs `, breakable(reference));
+  }
+  return line;
+}
+
+function versusLine(versus) {
+  if (!versus) {
+    return null;
+  }
+  const counts = [`better${NBSP}${versus.better}`, `same${NBSP}${versus.same}`, `worse${NBSP}${versus.worse}`];
+  if (versus.unscored > 0) {
+    counts.push(`unscored${NBSP}${versus.unscored}`);
+  }
+  return el("p", "secondary wrap", "Rows vs ", breakable(reference), `, by fixed samples: ${counts.join(" · ")}`);
+}
+
+function renderTiles() {
+  const tiles = document.getElementById("tiles");
+  labels.forEach((label, index) => {
+    const totals = data.totals[index];
+    const scored = totals.scored < totals.episodes ? ` · ${totals.scored} of ${totals.episodes} scored` : "";
+    tiles.append(
+      el(
+        "article",
+        "card tile",
+        el(
+          "div",
+          "tile-head",
+          el("h3", "wrap", breakable(label)),
+          label === reference ? el("span", "tag", "reference") : null,
+        ),
+        el("p", "secondary", `Mean objective${scored}`),
+        el("p", "hero", formatScore(totals.mean_objective)),
+        deltaLine(data.changes[index]),
+        meter(totals.mean_objective, "wide") ?? el("div", "meter wide placeholder"),
+        el("p", "secondary", `Fixed ${totals.fixed} of ${plural(totals.episodes, "episode")}`),
+        versusLine(comparison.runs[label].versus_reference),
+      ),
+    );
+  });
+}
+
+function scoreCell(score) {
+  if (!score) {
+    return el("td", "num muted", "n/a");
+  }
+  const counts = [`${score.fixed}/${score.episodes}${NBSP}fixed`];
+  if (score.scored < score.episodes) {
+    counts.push(`${score.scored}/${score.episodes}${NBSP}scored`);
+  }
+  return el(
+    "td",
+    "num",
+    el("div", "value", formatScore(score.mean_objective)),
+    meter(score.mean_objective, "thin"),
+    el("div", "secondary", counts.join(" · ")),
+  );
+}
+
+function renderJobs() {
+  document.getElementById("jobs").append(
+    el("thead", null, el("tr", null, el("th", null, "Job"), ...runHeaders("num"))),
+    el(
+      "tbody",
+      null,
+      ...data.jobs.map((job) => el("tr", null, rowHeader(breakable(job.group)), ...job.cells.map(scoreCell))),
+    ),
+    el("tfoot", null, el("tr", null, rowHeader("All jobs"), ...data.totals.map(scoreCell))),
+  );
+}
+
+function renderSettings() {
+  const runs = labels.map((label) => comparison.runs[label]);
+  const named = (name, cells) => el("tr", null, rowHeader(breakable(name)), ...cells);
+  const texts = (read) => runs.map((run) => el("td", null, breakable(read(run))));
+  document.getElementById("settings").append(
+    el("thead", null, el("tr", null, el("th", null, "Setting"), ...runHeaders(null))),
+    el(
+      "tbody",
+      null,
+      named("policy", texts((run) => run.policy)),
+      named("model", texts((run) => formatPlain(run.model ?? "n/a"))),
+      named(
+        "chat template",
+        texts((run) => (run.policy === "served" ? run.chat_template || "the model's own" : "n/a")),
+      ),
+      named(
+        "commit",
+        runs.map((run) => el("td", "mono wrap", run.commit)),
+      ),
+    ),
+  );
+  // The totals the tiles and the job table do not show, in the reports' own order.
+  const shown = new Set(["fixed", "mean_objective"]);
+  const keys = [...new Set(runs.flatMap((run) => Object.keys(run.totals)))].filter((key) => !shown.has(key));
+  const totals = (key) => runs.map((run) => el("td", "num", formatPlain(run.totals[key])));
+  document.getElementById("totals").append(
+    el("thead", null, el("tr", null, el("th", null, "Total"), ...runHeaders("num"))),
+    el("tbody", null, ...keys.map((key) => named(key, totals(key)))),
+  );
+  document.getElementById("environment").append(el("tbody", null, ...settingRows(comparison.environment)));
+  if (data.sampling) {
+    document.getElementById("sampling").append(el("tbody", null, ...settingRows(data.sampling)));
+  } else {
+    document.getElementById("sampling-card").hidden = true;
+  }
+}
+
+function rowCell(cell) {
+  if (cell.scored === 0) {
+    return el("td", "num muted", cell.lost.join(" · ") || "no episode");
+  }
+  const value = el("div", "value", formatScore(cell.mean_objective));
+  const counts = [];
+  if (cell.fixed > 0 && cell.fixed === cell.episodes) {
+    const mark = el("span", "glyph good", "✓");
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", "fixed");
+    value.append(" ", mark);
+  } else if (cell.episodes > 1) {
+    counts.push(`${cell.fixed}/${cell.episodes}${NBSP}fixed`);
+  }
+  if (cell.scored < cell.episodes) {
+    counts.push(`${cell.scored}/${cell.episodes}${NBSP}scored`, ...cell.lost);
+  }
+  const rewards = cell.paid.map(formatScore).join(`,${NBSP}`);
+  return el(
+    "td",
+    "num",
+    value,
+    meter(cell.mean_objective, "thin"),
+    counts.length > 0 ? el("div", "secondary", counts.join(" · ")) : null,
+    cell.paid.length > 0 ? el("div", "secondary", `reward${NBSP}${rewards} at objective${NBSP}0`) : null,
+  );
+}
+
+function chips(episode) {
+  const facts = episode.facts;
+  const list = el("div", "chips");
+  if (episode.state === "scored") {
+    list.append(
+      facts.fixed
+        ? el("span", "chip status", glyph("✓", "good"), "Fixed")
+        : el("span", "chip status", glyph("○"), "Not fixed"),
+      chip("objective", formatScore(facts.judged.objective)),
+      chip("reward", formatScore(facts.judged.reward)),
+    );
+  } else {
+    list.append(el("span", "chip status", capitalized(episode.state)));
+  }
+  list.append(
+    chip("tool calls", formatPlain(facts.tool_calls?.count)),
+    chip("Spark runs", formatPlain(facts.spark_runs?.count)),
+  );
+  return list;
+}
+
+// What an episode's info recorded, open or closed as the run's column last was.
+function outcome(info, index) {
+  const pairs = Object.entries(info)
+    .flatMap(([key, value]) => flatten(key, value))
+    .flatMap(([key, value]) => [
+      el("dt", null, breakable(key)),
+      el("dd", null, clamped(typeof value === "string" ? value : JSON.stringify(value), "value-text")),
+    ]);
+  const details = el("details", "outcome", el("summary", null, "Recorded outcome"), el("dl", "pairs", ...pairs));
+  details.open = state.outcomeOpen[index];
+  return details;
+}
+
+function transcript(turns) {
+  if (!Array.isArray(turns)) {
+    return el("p", "muted transcript", "This run recorded no transcript for the episode.");
+  }
+  const body = el("div", "transcript");
+  let turn = 0;
+  for (const message of turns) {
+    if (message.role === "assistant") {
+      turn += 1;
+      const text = messageText(message).trim();
+      const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      body.append(
+        el(
+          "div",
+          "turn",
+          el("div", "label", `Turn ${turn}`),
+          text ? clamped(text, "text") : null,
+          ...calls.map((call) => clamped(callText(call), "call")),
+          text || calls.length > 0 ? null : el("p", "muted", "(empty turn)"),
+        ),
+      );
+    } else if (message.role === "tool") {
+      const name = formatPlain(message.name ?? "tool");
+      const text = messageText(message);
+      const result = text.trim() ? clamped(text, "tool-text") : el("p", "muted", "(no output)");
+      body.append(el("div", "tool", el("div", "label", name), result));
+    } else if (message.role === "user") {
+      const reply = clamped(messageText(message).trim(), "text");
+      body.append(el("div", "environment", el("div", "label", "Environment"), reply));
+    } else {
+      const text = clamped(messageText(message).trim(), "text");
+      body.append(el("div", null, el("div", "label", formatPlain(message.role)), text));
+    }
+  }
+  if (body.childElementCount === 0) {
+    body.append(el("p", "muted", "The episode holds no turn after the task."));
+  }
+  return body;
+}
+
+function episodeColumn(label, episode, index) {
+  const head = el("div", "column-head", el("h4", null, breakable(label)));
+  const column = el("article", "card column", head);
+  if (!episode) {
+    head.append(el("p", "muted", "This run played no such sample."));
+    return column;
+  }
+  head.append(chips(episode));
+  if (episode.reason != null) {
+    head.append(clamped(formatPlain(episode.reason), "reason"));
+  }
+  if (isPlainObject(episode.info)) {
+    column.append(outcome(episode.info, index));
+  }
+  column.append(transcript(episode.turns));
+  return column;
+}
+
+// The prompt a row's episodes open with, open or closed as it last was.
+function taskBlock(task) {
+  if (!Array.isArray(task) || task.length === 0) {
+    return el("p", "muted task", "No run recorded the task of this row.");
+  }
+  const parts = task.map((message) => {
+    const name = message.role === "system" ? "System prompt" : formatPlain(message.role);
+    const label = message.role === "user" ? null : el("div", "label", name);
+    return el("div", "prompt-part", label, clamped(messageText(message).trim(), "text"));
+  });
+  const details = el("details", "card task", el("summary", null, "Task"), ...parts);
+  details.open = state.taskOpen;
+  return details;
+}
+
+// State and events. Each row has the table row that shows it and the button that selects it; whether the task and
+// each run's recorded outcome are open holds across rows and samples.
+const state = {
+  job: -1,
+  fixedDiffers: false,
+  paid: false,
+  selected: null,
+  sample: 0,
+  taskOpen: true,
+  outcomeOpen: labels.map(() => false),
+};
+const views = data.rows.map((row) => ({ row, element: null, button: null }));
+const viewOf = new Map();
+let visible = [];
+let sampleButtons = [];
+
+const rowsScroll = document.getElementById("rows-scroll");
+const rowsTable = document.getElementById("rows");
+const rowsBody = el("tbody");
+const episodesBox = document.getElementById("episodes");
+const episodesTitle = document.getElementById("episodes-title");
+const count = el("span", "secondary count");
+count.setAttribute("aria-live", "polite");
+const jobButtons = ["All", ...data.jobs.map((job) => job.group)].map((name, index) =>
+  control(name, () => {
+    state.job = index - 1;
+    applyFilters();
+  }),
+);
+const fixedDiffersButton = control("Fixed count differs", () => {
+  state.fixedDiffers = !state.fixedDiffers;
+  applyFilters();
+});
+const paidButton = control("Paid at objective 0", () => {
+  state.paid = !state.paid;
+  applyFilters();
+});
+
+function filterGroup(name, ...buttons) {
+  const label = el("span", "filter-label", name);
+  label.setAttribute("aria-hidden", "true");
+  const group = el("div", "filter-group", label, ...buttons);
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", name);
+  return group;
+}
+
+function matches(view) {
+  return (
+    (state.job === -1 || view.row.group === data.jobs[state.job].group) &&
+    (!state.fixedDiffers || view.row.fixed_differs) &&
+    (!state.paid || view.row.paid)
+  );
+}
+
+function buildRow(view) {
+  const button = el("button", "row-button", breakable(view.row.id));
+  button.type = "button";
+  button.tabIndex = -1;
+  view.button = button;
+  view.element = el(
+    "tr",
+    "selectable",
+    rowHeader(button),
+    el("td", "job", breakable(view.row.group)),
+    ...view.row.cells.map(rowCell),
+  );
+  view.element.addEventListener("click", () => select(view, { focus: true, hash: true }));
+  viewOf.set(button, view);
+}
+
+// One row button takes the Tab key's focus: the selected row's when it is shown, else the first shown.
+function setTabStop() {
+  for (const view of views) {
+    view.button.tabIndex = -1;
+  }
+  const stop = visible.includes(state.selected) ? state.selected : visible[0];
+  if (stop) {
+    stop.button.tabIndex = 0;
+  }
+}
+
+// Scrolls the rows table, not the page, so the row shows between the table's header and its horizontal scrollbar.
+function reveal(row) {
+  const box = rowsScroll.getBoundingClientRect();
+  const shown = row.getBoundingClientRect();
+  const inside = box.top + rowsScroll.clientTop;
+  const top = inside + rowsTable.tHead.offsetHeight;
+  const bottom = inside + rowsScroll.clientHeight;
+  if (shown.top < top) {
+    rowsScroll.scrollTop -= top - shown.top;
+  } else if (shown.bottom > bottom) {
+    rowsScroll.scrollTop += shown.bottom - bottom;
+  }
+}
+
+function renderRows() {
+  visible = views.filter(matches);
+  rowsBody.replaceChildren(...visible.map((view) => view.element));
+  if (visible.length === 0) {
+    const empty = el("td", "muted", views.length === 0 ? "No rows." : "No row matches these filters.");
+    empty.colSpan = labels.length + 2;
+    rowsBody.append(el("tr", null, empty));
+  }
+  count.textContent = `${visible.length} of ${plural(views.length, "row")}`;
+  jobButtons.forEach((button, index) => setPressed(button, state.job === index - 1));
+  setPressed(fixedDiffersButton, state.fixedDiffers);
+  setPressed(paidButton, state.paid);
+  setTabStop();
+}
+
+// Shows the rows the filters keep; a selected row they hide passes the selection to the first row shown, or to none.
+function applyFilters() {
+  renderRows();
+  if (!visible.includes(state.selected)) {
+    select(visible[0] ?? null, { hash: true });
+  }
+}
+
+function samplePicker(samples) {
+  const picker = el("div", "filter-group");
+  picker.setAttribute("role", "group");
+  picker.setAttribute("aria-label", "Sample");
+  sampleButtons = [];
+  for (let sample = 0; sample < samples; sample += 1) {
+    const button = control(`Sample ${sample + 1}`, () => {
+      if (sample !== state.sample) {
+        state.sample = sample;
+        renderEpisodes();
+        sampleButtons[sample].focus();
+      }
+    });
+    setPressed(button, sample === state.sample);
+    sampleButtons.push(button);
+    picker.append(button);
+  }
+  return picker;
+}
+
+// Reads whether the task and each run's recorded outcome shown are open into the page state, before they are replaced.
+function keepDisclosures() {
+  const task = episodesBox.querySelector("details.task");
+  if (task) {
+    state.taskOpen = task.open;
+  }
+  episodesBox.querySelectorAll(".columns > .column").forEach((column, index) => {
+    const recorded = column.querySelector("details.outcome");
+    if (recorded) {
+      state.outcomeOpen[index] = recorded.open;
+    }
+  });
+}
+
+function renderEpisodes() {
+  overflowWatch.disconnect();
+  keepDisclosures();
+  const view = state.selected;
+  if (!view) {
+    episodesBox.replaceChildren(el("p", "muted", "No row to show."));
+    return;
+  }
+  const row = view.row;
+  const samples = row.episodes[0].length;
+  if (state.sample >= samples) {
+    state.sample = 0;
+  }
+  const chosen = row.episodes.map((played) => played[state.sample] ?? null);
+  const head = el(
+    "div",
+    "episode-head",
+    el("div", null, el("h3", "episode-id wrap", breakable(row.id)), el("p", "secondary", breakable(row.group))),
+    samples > 1 ? samplePicker(samples) : null,
+  );
+  episodesBox.replaceChildren(
+    head,
+    taskBlock(row.task),
+    el("div", "columns", ...labels.map((label, index) => episodeColumn(label, chosen[index], index))),
+  );
+}
+
+// Names the row in the page's address, or no row for none or for a row whose id holds a lone surrogate.
+function writeHash(view) {
+  let hash = "";
+  if (view) {
+    try {
+      hash = `#row=${encodeURIComponent(String(view.row.id))}`;
+    } catch {
+      hash = "";
+    }
+  }
+  if (location.hash === hash) {
+    return;
+  }
+  try {
+    history.replaceState(null, "", hash || `${location.pathname}${location.search}`);
+  } catch {
+    location.replace(hash || "#");
+  }
+}
+
+// The row the page's address names: its view, null when it names a row the page does not hold, and undefined when
+// it names none.
+function viewFromHash() {
+  const match = /^#row=(.*)$/s.exec(location.hash);
+  if (!match) {
+    return undefined;
+  }
+  try {
+    const id = decodeURIComponent(match[1]);
+    return views.find((view) => String(view.row.id) === id) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Shows a row's episodes, or no row's for null; nothing changes when it is the row shown already. The row is one the
+// filters show. Under `hash` the address names it.
+function select(view, { focus = false, hash = false } = {}) {
+  if (view === state.selected) {
+    return;
+  }
+  if (state.selected) {
+    state.selected.element.classList.remove("selected");
+    state.selected.button.removeAttribute("aria-current");
+  }
+  state.selected = view;
+  if (view) {
+    view.element.classList.add("selected");
+    view.button.setAttribute("aria-current", "true");
+  }
+  setTabStop();
+  if (view) {
+    reveal(view.element);
+    if (focus) {
+      view.button.focus({ preventScroll: true });
+    }
+  }
+  renderEpisodes();
+  if (hash) {
+    writeHash(view);
+  }
+}
+
+rowsBody.addEventListener("keydown", (event) => {
+  const current = viewOf.get(event.target);
+  const at = visible.indexOf(current);
+  const targets = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: visible.length - 1 };
+  if (!current || !(event.key in targets)) {
+    return;
+  }
+  event.preventDefault();
+  const next = visible[Math.min(Math.max(targets[event.key], 0), visible.length - 1)];
+  if (next === state.selected) {
+    reveal(next.element);
+    next.button.focus({ preventScroll: true });
+  } else {
+    select(next, { focus: true, hash: true });
+  }
+});
+
+window.addEventListener("hashchange", () => {
+  const addressed = viewFromHash();
+  if (addressed) {
+    if (!visible.includes(addressed)) {
+      // The row the address names shows whatever the filters hid.
+      state.job = -1;
+      state.fixedDiffers = false;
+      state.paid = false;
+      renderRows();
+    }
+    select(addressed);
+    episodesTitle.scrollIntoView();
+  } else if (addressed === null) {
+    writeHash(state.selected);
+  }
+});
+
+// The first render.
+document.body.classList.toggle("many-runs", labels.length >= 4);
+renderOverview();
+renderTiles();
+renderJobs();
+renderSettings();
+document
+  .getElementById("filters")
+  .append(filterGroup("Job", ...jobButtons), filterGroup("Show only", fixedDiffersButton, paidButton), count);
+views.forEach(buildRow);
+rowsTable.append(
+  el("thead", null, el("tr", null, el("th", null, "Row"), el("th", "job", "Job"), ...runHeaders("num"))),
+  rowsBody,
+);
+renderRows();
+const addressed = viewFromHash();
+const first = addressed ?? views.find((view) => view.row.fixed_differs) ?? views[0];
+if (first) {
+  // An address that names a row the page does not hold is corrected to the row shown.
+  select(first, { hash: addressed === null });
+} else {
+  renderEpisodes();
+}
+if (addressed) {
+  episodesTitle.scrollIntoView();
+}
+</script>
+</body>
+</html>
