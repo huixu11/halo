@@ -2,7 +2,8 @@
 """The SparkPilot acceptance check and the scripted policy it runs on: ``scripted_episodes.py`` plays a real eval row
 on the replay backend through the eval runner, which records it as it records a served model's episode, and the check
 reads it as closing the loop and fixing its job. Each link taken out of that record, and a record shaped as a served
-model writes one, decides the loop as the check states; the command's exit code follows."""
+model writes one, decides the loop as the check states; the command's exit code follows. The run comparison reads the
+reports the check writes, leaving out of its verdict the rows a generation error or an invalid grade left unscored."""
 
 import asyncio
 import copy
@@ -35,7 +36,7 @@ from halo.environments.tasks.sparkpilot_service.client import EVAL_PATH
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.rewards.terms import OBJECTIVE_REWARD_KEY
 from scripts.environments.inference import eval_env
-from scripts.environments.sparkpilot import acceptance, scripted_episodes
+from scripts.environments.sparkpilot import acceptance, compare_runs, scripted_episodes
 from scripts.environments.sparkpilot.acceptance import build_report, episode_facts
 from scripts.environments.sparkpilot.episode_run import build_episodes_command
 from scripts.environments.sparkpilot.scripted_episodes import (
@@ -117,6 +118,11 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert json.loads(capsys.readouterr().out) == report
     assert report["env_kwargs"] == REPLAY
+    _, (record,) = read_trajectories_jsonl(str(scripted_file))
+    components = record["info"][REWARD_COMPONENTS_KEY]
+    # Graded on the rerun's outcome, and reported with every term of its reward.
+    score = sparkpilot_score(record["info"][SPARK_OUTCOME_KEY])
+    assert components[OBJECTIVE_REWARD_KEY] == pytest.approx(score)
     assert report["totals"] == {
         "episodes": 1,
         "unrecorded": 0,
@@ -129,21 +135,21 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
         "invalid": 0,
         "closed_loop": 1,
         "fixed": 1,
+        "mean_objective": pytest.approx(score),
     }
+    row = select_scripted_rows(_eval_rows(), "fault", 1)[0]
+    assert report["by_group"] == {row["job"]: report["totals"]}
     (episode,) = report["episodes"]
-    _, (record,) = read_trajectories_jsonl(str(scripted_file))
-    components = record["info"][REWARD_COMPONENTS_KEY]
-    assert episode["id"] == select_scripted_rows(_eval_rows(), "fault", 1)[0]["spark_job_id"]
+    assert episode["id"] == row["spark_job_id"]
     assert episode["recorded"] and episode["generation_error"] is None
     assert episode["tool_calls"] == {"count": 2, "names": ["get_summary", "rerun"]}
     assert episode["spark_runs"] == {"count": 1, "answered": True, "outcome_reruns": 1}
     assert episode["observations"] == {"count": 2}
-    # Graded on the rerun's outcome, and reported with every term of its reward.
-    assert components[OBJECTIVE_REWARD_KEY] == pytest.approx(sparkpilot_score(record["info"][SPARK_OUTCOME_KEY]))
     assert episode["judged"] == {
         "completed": True,
         "invalid": None,
         "reward": pytest.approx(sum(components.values())),
+        "objective": pytest.approx(score),
         "final_status": "success",
         "final_correct": True,
     }
@@ -363,10 +369,13 @@ def test_an_episode_the_environment_graded_invalid_does_not_close_the_loop_and_i
         "completed": True,
         "invalid": reason,
         "reward": 0.0,
+        "objective": closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY],
         "final_status": None,
         "final_correct": None,
     }
     assert (report["totals"]["judged"], report["totals"]["invalid"], report["totals"]["closed_loop"]) == (2, 2, 0)
+    # Graded invalid, neither episode holds a grade of the policy.
+    assert report["totals"]["mean_objective"] is None
     # Marked invalid with no reason recorded: still counted invalid, with a reason of the check's own.
     del closed["info"][EPISODE_INVALID_REASON_KEY]
     facts = episode_facts(closed)
@@ -402,6 +411,54 @@ def test_a_last_rerun_that_failed_closes_the_loop_unfixed(closed):
     closed["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
     facts = episode_facts(closed)
     assert facts["closes_loop"] and not facts["fixed"]
+
+
+def test_an_episode_whose_line_records_no_reward_terms_carries_no_objective_and_leaves_the_mean_unknown(closed):
+    graded = copy.deepcopy(closed)
+    del closed["info"][REWARD_COMPONENTS_KEY]
+    facts = episode_facts(closed)
+    assert facts["judged"]["objective"] is None and facts["fixed"]
+    assert build_report({}, [graded, closed])["totals"]["mean_objective"] is None
+    objective = graded["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    assert build_report({}, [graded])["totals"]["mean_objective"] == pytest.approx(objective)
+
+
+def test_the_mean_objective_is_over_the_judged_episodes_the_environment_did_not_grade_invalid(closed):
+    """An unfinished episode counts at the 0 it scored; one graded invalid, or lost by its driver, not at all."""
+    objective = closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    unfinished = copy.deepcopy(closed)
+    unfinished["info"][COMPLETED_KEY] = False
+    unfinished["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.0
+    invalid = copy.deepcopy(closed)
+    invalid["info"] |= {EPISODE_INVALID_KEY: True, EPISODE_INVALID_REASON_KEY: "Spark service error: Unknown job"}
+    invalid["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.25
+    lost = copy.deepcopy(closed)
+    lost[GENERATION_ERROR_KEY] = "APIConnectionError: Connection error."
+    lost["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.5
+    totals = build_report({}, [closed, unfinished, invalid, lost])["totals"]
+    assert (totals["judged"], totals["invalid"], totals["generation_errors"]) == (3, 1, 1)
+    assert totals["mean_objective"] == pytest.approx(objective / 2)
+
+
+def test_the_report_totals_each_group_apart_under_its_name_and_the_groups_add_up_to_the_run(closed):
+    other = copy.deepcopy(closed)
+    other["group"] = f"{closed['group']}-other"
+    other["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
+    other["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.0
+    ungrouped = copy.deepcopy(closed)
+    ungrouped["group"] = None
+    report = build_report({}, [closed, other, copy.deepcopy(closed), ungrouped])
+    by_group = report["by_group"]
+    assert list(by_group) == sorted([closed["group"], other["group"], "None"])
+    assert by_group[other["group"]] == build_report({}, [other])["totals"]
+    assert (by_group[closed["group"]]["episodes"], by_group[closed["group"]]["fixed"]) == (2, 2)
+    assert by_group["None"]["episodes"] == 1
+    for key, total in report["totals"].items():
+        if key != "mean_objective":
+            assert sum(group[key] for group in by_group.values()) == total, key
+    objective = closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    assert by_group[closed["group"]]["mean_objective"] == pytest.approx(objective)
+    assert by_group[other["group"]]["mean_objective"] == 0.0
 
 
 def _call(call_id, name, arguments="{}"):
@@ -490,6 +547,65 @@ def test_the_command_exits_0_when_an_episode_closes_the_loop_and_1_when_none_doe
     del closed["info"][SPARK_OUTCOME_KEY]
     assert acceptance.main(["--trajectories", _write(tmp_path / "open.jsonl", [closed])]) == 1
     assert json.loads(capsys.readouterr().out)["totals"]["closed_loop"] == 0
+
+
+def _played(record, row, outcome):
+    """A copy of the fixed episode ``record`` as the episode of row ``row``, its outcome ``outcome``: fixed as it is,
+    failed, lost to a generation error or graded invalid."""
+    played = copy.deepcopy(record) | {"index": row, "id": f"{record['id']}#{row}"}
+    if outcome == "failed":
+        played["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
+    elif outcome == "lost":
+        played |= {GENERATION_ERROR_KEY: "APIConnectionError: Connection error.", "reward": None, "success": None}
+    elif outcome == "invalid":
+        played["info"] |= {EPISODE_INVALID_KEY: True, EPISODE_INVALID_REASON_KEY: "Spark service error"}
+    return played
+
+
+def _write_run_directory(directory, meta, records):
+    """A finished scripted run's directory: its run record, ``records`` after ``meta`` as its trajectories, and the
+    report the check makes of them."""
+    directory.mkdir()
+    lines = [meta, *records]
+    (directory / "trajectories.jsonl").write_text("".join(f"{json.dumps(line)}\n" for line in lines), encoding="utf-8")
+    (directory / "report.json").write_text(json.dumps(build_report(meta, records)), encoding="utf-8")
+    record = {"commit": "0" * 40, "policy": "scripted", "finished": True, "acceptance_error": None}
+    (directory / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    return directory
+
+
+def test_the_comparison_reads_the_checks_reports_and_leaves_rows_it_did_not_score_out_of_its_verdict(
+    scripted_file, tmp_path
+):
+    """Five rows of the scripted episode, the second run's fixed where the first's failed, failed where it fixed,
+    fixed as it did, lost to a generation error, and graded invalid."""
+    meta, (closed,) = read_trajectories_jsonl(str(scripted_file))
+    outcomes = {
+        "base": ["failed", "fixed", "fixed", "fixed", "failed"],
+        "sft": ["fixed", "failed", "fixed", "lost", "invalid"],
+    }
+    runs = []
+    for label, played in outcomes.items():
+        records = [_played(closed, row, outcome) for row, outcome in enumerate(played)]
+        runs.append(compare_runs.read_run(label, _write_run_directory(tmp_path / label, meta, records)))
+    compare_runs.reject_incomparable_runs(runs)
+    comparison = compare_runs.build_comparison(runs)
+    ids = [f"{closed['id']}#{row}" for row in range(5)]
+    assert comparison["runs"]["sft"]["versus_reference"] == {
+        "better": 1,
+        "same": 1,
+        "worse": 1,
+        "unscored": 2,
+        "better_ids": [ids[0]],
+        "worse_ids": [ids[1]],
+        "unscored_ids": [ids[3], ids[4]],
+    }
+    totals = comparison["runs"]["sft"]["totals"]
+    assert (totals["judged"], totals["invalid"], totals["generation_errors"], totals["fixed"]) == (4, 1, 1, 2)
+    table = compare_runs.format_comparison(comparison).split("\n\n")[-1].splitlines()
+    rows = {name: cells for name, *cells in (line.rsplit(maxsplit=2) for line in table[1:])}
+    assert rows[f"{closed['group']} fixed"] == ["3/5", "2/5"]
+    assert rows[f"{closed['group']} scored"] == ["5/5", "3/5"]
 
 
 def test_a_file_without_the_meta_line_is_refused(closed, tmp_path, monkeypatch):

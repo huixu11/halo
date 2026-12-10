@@ -4,12 +4,13 @@ plays it; under ``--policy scripted`` ``scripted_episodes.py`` plays without a m
 container of the Halo image with Java 17 and PySpark added, from one commit's files as the commit stores them. Usage,
 from the repository root:
 
-    modal run -m scripts.environments.sparkpilot.modal_episodes --policy served --model <hub id> \\
-        [--chat_template <path in the commit>] [--hf_secret <modal secret>] [--rows_per_job <n>] \\
-        [--server_minutes <n>] [--serve_args "<vllm serve flags>"] [--episodes_args "<eval_env.py flags>"] \\
-        [--backend live|replay] --output_dir <dir>
+    modal run -m scripts.environments.sparkpilot.modal_episodes --policy served --model <hub id or path> \\
+        [--model_volume <modal volume>] [--chat_template <path in the commit>] [--hf_secret <modal secret>] \\
+        [--rows_per_job <n>] [--server_minutes <n>] [--serve_args "<vllm serve flags>"] \\
+        [--episodes_args "<eval_env.py flags>"] [--backend live|replay] --output_dir <dir>
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--scripted_policy rerun|rules] \\
-        [--start fault|any] [--num_examples <n>] [--scripted_minutes <n>] [--backend live|replay] --output_dir <dir>
+        [[--start fault|any] [--num_examples <n>] | --rows_per_job <n>] [--scripted_minutes <n>] \\
+        [--backend live|replay] --output_dir <dir>
 
 claims run.json in the output directory once its own checks pass and, under --policy served, the episodes command
 parses, before the server starts or an episode runs; a --num_examples the scripted rows cannot fill, or a --gpu or
@@ -46,7 +47,10 @@ from scripts.environments.sparkpilot.episode_run import (
     EPISODES_SCRIPT,
     EVAL_ROWS,
     PYSPARK_VERSION,
+    REPORT_FILE,
+    RUN_FILE,
     SCRIPTED_SCRIPT,
+    TRAJECTORIES_FILE,
     TURN_MAX_TOKENS,
     ScriptedPolicy,
     ScriptedStart,
@@ -56,6 +60,9 @@ from scripts.environments.sparkpilot.episode_run import (
     build_serve_command,
     reject_rewiring_episode_flags,
     reject_rewiring_serve_flags,
+    reject_unservable_checkpoint,
+    resolve_served_model,
+    resolve_volume_path,
     select_rows,
 )
 from scripts.environments.sparkpilot.repository import (
@@ -99,14 +106,13 @@ PARSE_TIMEOUT_S = 10 * 60
 LOG_TAIL_LINES = 80
 HF_CACHE_VOLUME = "sparkpilot-hf-cache"
 HF_CACHE_MOUNT = PurePosixPath("/hf-cache")
+# Where the server's container mounts, read-only, the Modal Volume --model_volume names.
+MODEL_VOLUME_MOUNT = PurePosixPath("/model-volume")
 # Where the server's container holds the chat template a run ships.
 CHAT_TEMPLATE_PATH = PurePosixPath("/sparkpilot/chat_template.jinja")
 # Where the episodes container keeps a run's rows and results, apart from the workspace the commit replaces.
 RUN_DIR = PurePosixPath("/sparkpilot-run")
 ROWS_FILE = "rows.jsonl"
-TRAJECTORIES_FILE = "trajectories.jsonl"
-REPORT_FILE = "report.json"
-RUN_FILE = "run.json"
 # Runs the parse_args of the script after it on the arguments after that, its module loaded under a run name of its
 # own so the script's entry guard runs nothing else; a parse that exits, -h included, exits non-zero.
 _PARSE_ONLY = (
@@ -182,8 +188,8 @@ def run_episodes(
         raise RuntimeError(
             f"{shlex.join(command)} ran past its {timeout_s:.0f} s and was stopped. It writes its trajectories only "
             f"once every episode finished, so the run keeps none: raise --server_minutes or lower --rows_per_job "
-            f"(--policy served); raise --scripted_minutes or play fewer rows with a positive --num_examples "
-            f"(--policy scripted)"
+            f"(--policy served); raise --scripted_minutes or play fewer rows with a positive --num_examples or a "
+            f"lower --rows_per_job (--policy scripted)"
         ) from None
     if episodes.returncode != 0:
         raise RuntimeError(f"{shlex.join(command)} exited with {episodes.returncode}; its output is above")
@@ -243,26 +249,38 @@ def _wait_until_healthy(
     raise RuntimeError(f"the vLLM server exited with {server.returncode} before it was healthy:\n" + "\n".join(tail))
 
 
+def _build_rows_file(rows: Iterable[Mapping[str, Any]]) -> bytes:
+    """``rows`` as the JSONL rows file the episodes command reads at RUN_DIR / ROWS_FILE."""
+    return "".join(f"{json.dumps(row)}\n" for row in rows).encode("utf-8")
+
+
 def _play_served(
     options: argparse.Namespace,
+    model_path: str,
+    served_name: str,
     snapshot: bytes,
     rows: list[Mapping[str, Any]],
     template: bytes | None,
     serve_args: list[str],
     build_command: Callable[[str], list[str]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Serves ``options.model`` on a GPU Sandbox, with ``template`` as its chat template when given and ``serve_args``
-    after the launcher's flags, and plays ``rows`` against it with the episodes command ``build_command`` builds for
-    the server's URL. Returns what ``run_episodes`` returns and the fields this policy adds to the run record, among
-    them the server's exit code when it had exited by the time the episodes returned, None when it had not or the
-    Sandbox could not tell; the Sandbox is terminated however the run ends."""
+    """Serves ``model_path`` under ``served_name`` on a GPU Sandbox, with the Volume ``options.model_volume`` names
+    mounted read-only when it names one, ``template`` as its chat template when given and ``serve_args`` after the
+    launcher's flags, and plays ``rows`` against it with the episodes command ``build_command`` builds for the server's
+    URL. Returns what ``run_episodes`` returns and the fields this policy adds to the run record, among them the
+    server's exit code when it had exited by the time the episodes returned, None when it had not or the Sandbox could
+    not tell; the Sandbox is terminated however the run ends."""
     gpu = DEFAULT_GPU if options.gpu is None else options.gpu
     max_model_len = DEFAULT_MAX_MODEL_LEN if options.max_model_len is None else options.max_model_len
     server_minutes = DEFAULT_SERVER_MINUTES if options.server_minutes is None else options.server_minutes
+    volumes = {HF_CACHE_MOUNT.as_posix(): hf_cache}
+    if options.model_volume is not None:
+        model_volume = modal.Volume.from_name(options.model_volume)
+        volumes[MODEL_VOLUME_MOUNT.as_posix()] = model_volume.with_mount_options(read_only=True)
     # A fresh key per run, which only the server and the episodes command ever hold.
     api_key = secrets.token_urlsafe(32)
     print(
-        f"{options.model} on one {gpu} for at most {server_minutes} minutes, {len(rows)} rows on the "
+        f"{served_name} on one {gpu} for at most {server_minutes} minutes, {len(rows)} rows on the "
         f"{options.backend} backend",
         flush=True,
     )
@@ -274,8 +292,8 @@ def _play_served(
             image = vllm_image.add_local_file(local_template, CHAT_TEMPLATE_PATH.as_posix(), copy=True)
             chat_template = CHAT_TEMPLATE_PATH.as_posix()
         serve_command = build_serve_command(
-            options.model,
-            options.model,
+            model_path,
+            served_name,
             PORT,
             max_model_len=max_model_len,
             chat_template=chat_template,
@@ -289,7 +307,7 @@ def _play_served(
             app=app,
             image=image,
             gpu=gpu,
-            volumes={HF_CACHE_MOUNT.as_posix(): hf_cache},
+            volumes=volumes,
             # The image turns development mode on, whose routes take no key, and the tunnel is public.
             env={"HF_HOME": HF_CACHE_MOUNT.as_posix(), "VLLM_API_KEY": api_key, "VLLM_SERVER_DEV_MODE": "0"},
             secrets=[] if options.hf_secret is None else [modal.Secret.from_name(options.hf_secret)],
@@ -318,7 +336,7 @@ def _play_served(
                     f"--server_minutes {server_minutes}: raise --server_minutes"
                 )
             command = build_command(url)
-            rows_file = "".join(f"{json.dumps(row)}\n" for row in rows).encode("utf-8")
+            rows_file = _build_rows_file(rows)
             started = time.monotonic()
             result = run_episodes.remote(snapshot, command, rows_file, api_key, episodes_timeout)
             episodes_seconds = time.monotonic() - started
@@ -344,14 +362,41 @@ def _play_served(
 
 
 def _play_scripted(
-    snapshot: bytes, command: list[str], scripted_minutes: int
+    snapshot: bytes, command: list[str], rows: list[Mapping[str, Any]] | None, scripted_minutes: int
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Plays the scripted policy's episodes ``command`` for at most ``scripted_minutes`` minutes. Returns what
-    ``run_episodes`` returns and the field this policy adds to the run record once they end: the rows played, the
-    report's, since the scripted command selects them."""
-    result = run_episodes.remote(snapshot, command, None, None, scripted_minutes * 60)
+    """Plays the scripted policy's episodes ``command`` for at most ``scripted_minutes`` minutes, on ``rows`` as the
+    run's rows file when given. Returns what ``run_episodes`` returns and the field this policy adds to the run record
+    once they end: the rows played, ``rows`` or, when the scripted command selected them, the report's."""
+    rows_file = None if rows is None else _build_rows_file(rows)
+    result = run_episodes.remote(snapshot, command, rows_file, None, scripted_minutes * 60)
+    if rows is not None:
+        return result, {"spark_job_ids": [row["spark_job_id"] for row in rows]}
     report = result["report"]
     return result, {"spark_job_ids": None if report is None else [episode["id"] for episode in report["episodes"]]}
+
+
+def _list_checkpoint_files(volume: str, model: str) -> list[str]:
+    """The names of the files in the checkpoint directory ``model``, by its path from the root of the Modal Volume
+    ``volume``. Raises ValueError when ``resolve_volume_path`` refuses the path, Modal refuses the Volume's name or the
+    path, no Volume has that name, or the directory is missing from it or is a file."""
+    path = resolve_volume_path(model)
+    try:
+        entries = modal.Volume.from_name(volume).listdir(f"/{path}")
+    except (modal.exception.InvalidError, modal.exception.NotFoundError) as error:
+        # Modal ends some of its messages with a period of their own.
+        detail = str(error).rstrip().rstrip(".")
+        raise ValueError(
+            f"--model {model} in the Modal Volume {volume}: {detail}. Pass --model_volume a Volume that exists "
+            f"and --model the path of a checkpoint directory in it"
+        ) from None
+    paths = [PurePosixPath("/", entry.path) for entry in entries]
+    # A file lists as itself alone.
+    if paths == [PurePosixPath("/", path)]:
+        raise ValueError(
+            f"--model {model} is a file of the Modal Volume {volume}, not a directory: pass the path of the "
+            f"checkpoint directory"
+        )
+    return [listed.name for listed in paths]
 
 
 def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Action]]]:
@@ -378,14 +423,28 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
         "Spark (default: %(default)s).",
     )
     parser.add_argument("--commit", default="HEAD", help="Commit whose code runs the episodes (default: %(default)s).")
+    parser.add_argument(
+        "--rows_per_job",
+        type=int,
+        help=f"Eval rows played per job, the first that start from a config failure (default: {DEFAULT_ROWS_PER_JOB} "
+        f"under --policy served; under --policy scripted, the rows --start and --num_examples select, which this "
+        f"flag replaces).",
+    )
     served = parser.add_argument_group("--policy served")
     scripted = parser.add_argument_group("--policy scripted")
     flags = {
         "served": [
             served.add_argument(
                 "--model",
-                help="The Hub id of a Nemotron 3.5 model, which is also its served name: the server runs Nemotron "
-                "3.5's tool-call and reasoning parsers.",
+                help="A Nemotron 3.5 model, since the server runs Nemotron 3.5's tool-call and reasoning parsers: its "
+                "Hub id, which is also its served name, or under --model_volume its checkpoint directory there.",
+            ),
+            served.add_argument(
+                "--model_volume",
+                help="A Modal Volume that holds the model, mounted read-only on the server. --model is then the "
+                "checkpoint directory's path from the Volume's root, such as checkpoints/<run>/checkpoint-<step>, "
+                "and the model is served under the Volume's name followed by that path (default: none, --model is a "
+                "Hub id).",
             ),
             served.add_argument(
                 "--chat_template",
@@ -423,12 +482,6 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
                 "the launcher's; a flag the run is wired by is refused. One word starting with - is written "
                 "--episodes_args=<word>.",
             ),
-            served.add_argument(
-                "--rows_per_job",
-                type=int,
-                help=f"Eval rows played per job, the first that start from a config failure (default: "
-                f"{DEFAULT_ROWS_PER_JOB}).",
-            ),
         ],
         "scripted": [
             scripted.add_argument(
@@ -465,7 +518,7 @@ def main(*arguments: str) -> None:
     parser, flags = _build_parser()
     options = parser.parse_args(arguments)
     served = options.policy == "served"
-    rows = template = None
+    rows = template = model_path = served_name = None
     serve_args: list[str] = []
     episodes_args: list[str] = []
     try:
@@ -478,7 +531,20 @@ def main(*arguments: str) -> None:
         ]:
             raise ValueError(f"{', '.join(foreign)}: not a flag of --policy {options.policy}")
         if served and options.model is None:
-            raise ValueError("--policy served needs --model, the Hub id of the model to serve")
+            raise ValueError(
+                "--policy served needs --model, the Hub id of the model to serve or its checkpoint directory in "
+                "--model_volume"
+            )
+        if options.model_volume == HF_CACHE_VOLUME:
+            raise ValueError(
+                f"--model_volume {HF_CACHE_VOLUME} is the Volume the server keeps its Hub downloads in, mounted "
+                f"writable at {HF_CACHE_MOUNT}: keep checkpoints in a Volume of their own"
+            )
+        if not served and options.rows_per_job is not None and (options.start, options.num_examples) != (None, None):
+            raise ValueError(
+                "--rows_per_job selects the rows a scripted run plays, as it does a served run's, in place of --start "
+                "and --num_examples: pass it or them"
+            )
         if served and options.max_model_len is not None and options.max_model_len <= TURN_MAX_TOKENS:
             raise ValueError(
                 f"--max_model_len {options.max_model_len}: a turn may generate {TURN_MAX_TOKENS} tokens, so the "
@@ -513,16 +579,21 @@ def main(*arguments: str) -> None:
         reject_output_dir(
             options.output_dir, [options.output_dir / name for name in (TRAJECTORIES_FILE, REPORT_FILE, RUN_FILE)]
         )
+        if served or options.rows_per_job is not None:
+            eval_rows = read_committed_file(commit, EVAL_ROWS.as_posix()).decode("utf-8")
+            per_job = DEFAULT_ROWS_PER_JOB if options.rows_per_job is None else options.rows_per_job
+            rows = select_rows([json.loads(line) for line in eval_rows.splitlines() if line.strip()], per_job)
         if served:
+            model_path, served_name = resolve_served_model(options.model, options.model_volume, MODEL_VOLUME_MOUNT)
             serve_args = shlex.split(options.serve_args or "")
             episodes_args = shlex.split(options.episodes_args or "")
             reject_rewiring_serve_flags(serve_args)
             reject_rewiring_episode_flags(episodes_args)
-            eval_rows = read_committed_file(commit, EVAL_ROWS.as_posix()).decode("utf-8")
-            per_job = DEFAULT_ROWS_PER_JOB if options.rows_per_job is None else options.rows_per_job
-            rows = select_rows([json.loads(line) for line in eval_rows.splitlines() if line.strip()], per_job)
             if options.chat_template is not None:
                 template = read_committed_file(commit, options.chat_template)
+            if options.model_volume is not None:
+                checkpoint_files = _list_checkpoint_files(options.model_volume, options.model)
+                reject_unservable_checkpoint(options.model, options.model_volume, checkpoint_files)
         snapshot = build_snapshot(commit)
     except (ValueError, OSError) as error:
         parser.error(str(error))
@@ -531,7 +602,7 @@ def main(*arguments: str) -> None:
         build_command = functools.partial(
             build_episodes_command,
             RUN_DIR / ROWS_FILE,
-            options.model,
+            served_name,
             trajectories=RUN_DIR / TRAJECTORIES_FILE,
             env_kwargs=env_kwargs,
             extra_args=episodes_args,
@@ -539,24 +610,28 @@ def main(*arguments: str) -> None:
         # Parsed before the output directory is claimed, at a URL that only has to parse.
         if refusal := find_episodes_refusal.remote(snapshot, build_command("https://server.invalid")):
             parser.error(f"{EPISODES_SCRIPT} of commit {commit} refuses the episodes command:\n{refusal}")
-        play = functools.partial(_play_served, options, snapshot, rows, template, serve_args, build_command)
+        play = functools.partial(
+            _play_served, options, model_path, served_name, snapshot, rows, template, serve_args, build_command
+        )
         # Its episodes command holds the server's URL, known only once the server answers.
         claimed = {}
     else:
+        if rows is None:
+            selection = {"start": options.start, "num_examples": options.num_examples}
+        else:
+            # Every row the launcher selected, whatever it starts from.
+            selection = {"start": "any", "num_examples": 0, "dataset": RUN_DIR / ROWS_FILE}
         command = build_scripted_command(
-            RUN_DIR / TRAJECTORIES_FILE,
-            env_kwargs=env_kwargs,
-            policy=options.scripted_policy,
-            start=options.start,
-            num_examples=options.num_examples,
+            RUN_DIR / TRAJECTORIES_FILE, env_kwargs=env_kwargs, policy=options.scripted_policy, **selection
         )
         scripted_minutes = DEFAULT_SCRIPTED_MINUTES if options.scripted_minutes is None else options.scripted_minutes
-        play = functools.partial(_play_scripted, snapshot, command, scripted_minutes)
+        play = functools.partial(_play_scripted, snapshot, command, rows, scripted_minutes)
         claimed = {"scripted_minutes": scripted_minutes, "episodes_command": command}
     record = {
         "commit": commit,
         "policy": options.policy,
         "model": options.model,
+        "model_volume": options.model_volume,
         "chat_template": options.chat_template,
         "hf_secret": options.hf_secret,
         "backend": options.backend,
