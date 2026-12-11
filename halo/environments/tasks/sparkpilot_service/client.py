@@ -65,7 +65,7 @@ CONFIG_OPTIONS: dict[str, tuple[str, str, tuple]] = {
 }
 
 
-def _memory_rank(memory: str) -> int:
+def memory_rank(memory: str) -> int:
     """A grid memory value's place in ascending order; raises on a value off the grid."""
     return GRID[MEMORY_KEY].index(memory)
 
@@ -199,7 +199,7 @@ class ReplayTable:
             ]
             if len(ok) * 2 > len(recs):
                 m = self.correct_cell_job_wall_s[(job, rewrite, cid)] = statistics.median(ok)
-                rank = _memory_rank(recs[0]["config"][MEMORY_KEY])
+                rank = memory_rank(recs[0]["config"][MEMORY_KEY])
                 for budget in GRID[MEMORY_KEY][rank:]:
                     best = self.best_within_budget[(job, budget)]
                     self.best_within_budget[(job, budget)] = m if best is None else min(best, m)
@@ -350,7 +350,7 @@ class ReplaySparkToolsClient:
             start = self.table.by_record.get(record_id)
             if start is None:
                 raise SparkReplayMiss(f"Unknown Spark job {job_id!r}")
-            if budget is not None and _memory_rank(start["config"][MEMORY_KEY]) > _memory_rank(budget):
+            if budget is not None and memory_rank(start["config"][MEMORY_KEY]) > memory_rank(budget):
                 raise SparkReplayMiss(f"Spark job {job_id!r} starts above its own memory budget")
             rewrite = _variant(start)[0]
             s = self._sessions[sid] = _Session(
@@ -459,7 +459,7 @@ class ReplaySparkToolsClient:
     async def set_config(self, *, job_id: str, key: str, value: Any, session_id: Optional[str] = None) -> str:
         s = self._session(job_id, session_id)
         new, old = to_grid_value(key, value), s.config.get(key)
-        if key == MEMORY_KEY and s.memory_budget is not None and _memory_rank(new) > _memory_rank(s.memory_budget):
+        if key == MEMORY_KEY and s.memory_budget is not None and memory_rank(new) > memory_rank(s.memory_budget):
             raise SparkToolError(f"set_config: {key} = {new} is over this job's memory budget of {s.memory_budget}")
         if new == old:
             return f"{key} is already {new}. Nothing changed."
