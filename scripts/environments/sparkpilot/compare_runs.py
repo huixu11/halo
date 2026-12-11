@@ -1,18 +1,18 @@
 #!/usr/bin/env python
 """SparkPilot runs side by side: the acceptance reports of runs that played the same rows in the same environment, as
-one table and one JSON comparison, with each run's rows weighed against the first run's by their fixed samples. It
-reads the output directories modal_episodes.py leaves, recomputes no metric and imports no Halo module, so it runs on
-any host. Usage, from the repository root:
+one table and one JSON comparison, with each run's rows weighed against the first run's by their fixed samples, and as
+one HTML page with each row's episodes. It reads the directories modal_episodes.py leaves and imports no Halo module,
+so it runs on any host. The table and the JSON recompute no metric; dashboard.py builds the page. Usage, from the
+repository root:
 
     python -m scripts.environments.sparkpilot.compare_runs base=<run dir> sft=<run dir> [<label>=<run dir> ...] \\
-        [--output_path <file>] [--allow_different_commits]
+        [--output_path <file>] [--dashboard_path <file>] [--allow_different_commits]
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
-import itertools
 import json
 import shlex
 from collections.abc import Iterable, Mapping, Sequence
@@ -20,12 +20,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from scripts.environments.sparkpilot.dashboard import build_dashboard
 from scripts.environments.sparkpilot.episode_run import (
     ACCEPTANCE_SCRIPT,
     REPORT_FILE,
     RUN_FILE,
     TRAJECTORIES_FILE,
     resolve_serve_settings,
+)
+from scripts.environments.sparkpilot.run_facts import (
+    count_scored,
+    has_other_commits,
+    is_scored,
+    sorted_groups,
+    split_prompt,
 )
 
 # The meta-line fields of the environment every run must share with the first.
@@ -136,19 +144,19 @@ def read_run(label: str, directory: Path) -> Run:
     reported = report.get("episodes")
     if not isinstance(reported, list) or not all(
         isinstance(episode, dict)
-        and episode.keys() >= {"id", "sample_index", "judged"}
+        and episode.keys() >= {"id", "group", "sample_index", "judged"}
         and isinstance(episode.get("recorded"), bool)
         and isinstance(episode.get("fixed"), bool)
         and (
             episode["judged"] is None
             or isinstance(episode["judged"], dict)
-            and episode["judged"].keys() >= {"invalid", "reward"}
+            and episode["judged"].keys() >= {"invalid", "reward", "objective"}
         )
         for episode in reported
     ):
         raise ValueError(
-            f"{named}: {REPORT_FILE} holds no list of episodes, each with its id, sample_index, recorded, fixed and "
-            f"judged, as {ACCEPTANCE_SCRIPT} reports them: {rewrite}"
+            f"{named}: {REPORT_FILE} holds no list of episodes, each with its id, group, sample_index, recorded, "
+            f"fixed and judged, as {ACCEPTANCE_SCRIPT} reports them: {rewrite}"
         )
 
     lines = _read_text(named, directory / TRAJECTORIES_FILE, replay).splitlines()
@@ -215,11 +223,6 @@ def _sampling(meta: Mapping[str, Any]) -> dict[str, Any] | None:
     return {key: value for key, value in meta["rollout"].items() if key != "model_name"}
 
 
-def _prompt(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The messages an episode opens with, before its first assistant turn: the system prompt, if any, and the task."""
-    return list(itertools.takewhile(lambda message: message.get("role") != "assistant", messages))
-
-
 def _episode_differences(reference: Run, run: Run) -> list[str]:
     """How the episodes of ``run`` differ from those of ``reference``: in the rows and samples played, and in the
     prompt of an episode both recorded."""
@@ -233,7 +236,9 @@ def _episode_differences(reference: Run, run: Run) -> list[str]:
             f"episodes{_examples(only_ours)}; {run.label} alone {len(only_theirs)}{_examples(only_theirs)}"
         )
     recorded = [key for key in ours.keys() & theirs.keys() if "messages" in ours[key] and "messages" in theirs[key]]
-    if changed := [key for key in recorded if _prompt(ours[key]["messages"]) != _prompt(theirs[key]["messages"])]:
+    if changed := [
+        key for key in recorded if split_prompt(ours[key]["messages"])[0] != split_prompt(theirs[key]["messages"])[0]
+    ]:
         differences.append(
             f"the prompts of {reference.label} and {run.label} differ in {len(changed)} episodes{_examples(changed)}"
         )
@@ -298,10 +303,9 @@ def _fixed_per_row(run: Run) -> dict[Any, int | None]:
     unscored, one its report holds no judgment of or that the environment marked invalid."""
     fixed: dict[Any, int | None] = {}
     for episode in run.report["episodes"]:
-        row, judged = episode["id"], episode["judged"]
+        row = episode["id"]
         so_far = fixed.get(row, 0)
-        scored = judged is not None and judged["invalid"] is None
-        fixed[row] = so_far + episode["fixed"] if scored and so_far is not None else None
+        fixed[row] = so_far + episode["fixed"] if is_scored(episode) and so_far is not None else None
     return fixed
 
 
@@ -375,7 +379,7 @@ def format_comparison(comparison: Mapping[str, Any]) -> str:
         f"{rows['ids']} rows, {rows['episodes_per_run']} episodes per run: {environment}",
         f"reference: {reference}",
     ]
-    if len({run["commit"] for run in runs.values()}) > 1:
+    if has_other_commits(runs.values()):
         lines.append("the runs ran from other commits: nothing compares the environment's code between them")
     header = []
     for label, run in runs.items():
@@ -390,14 +394,11 @@ def format_comparison(comparison: Mapping[str, Any]) -> str:
     table = [("", list(runs))]
     for key in dict.fromkeys(key for run in runs.values() for key in run["totals"]):
         table.append((key, [_cell(run["totals"].get(key)) for run in runs.values()]))
-    for group in sorted({group for run in runs.values() for group in run["by_group"]}):
+    for group in sorted_groups(runs.values()):
         totals = [run["by_group"].get(group) for run in runs.values()]
         table += [
             (f"{group} fixed", [_cell(each and f"{each['fixed']}/{each['episodes']}") for each in totals]),
-            (
-                f"{group} scored",
-                [_cell(each and f"{each['judged'] - each['invalid']}/{each['episodes']}") for each in totals],
-            ),
+            (f"{group} scored", [_cell(each and f"{count_scored(each)}/{each['episodes']}") for each in totals]),
             (f"{group} mean_objective", [_cell(each and each["mean_objective"]) for each in totals]),
         ]
     counts = [
@@ -425,8 +426,9 @@ def _label_and_directory(text: str) -> tuple[str, Path]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """The command's arguments, its runs read from their directories. Exits through the parser's error on fewer than
-    two runs, a label given twice, one directory under two labels, an --output_path that exists or whose directory does
-    not, or a run ``read_run`` or runs ``reject_incomparable_runs`` refuses."""
+    two runs, a label given twice, one directory under two labels, an --output_path or --dashboard_path that exists or
+    whose directory does not, the two naming one file, or a run ``read_run`` or runs ``reject_incomparable_runs``
+    refuses."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "runs",
@@ -437,6 +439,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "reference the others are compared with.",
     )
     parser.add_argument("--output_path", type=Path, help="A new file to write the comparison to as JSON as well.")
+    parser.add_argument(
+        "--dashboard_path",
+        type=Path,
+        help="A new file to write the comparison to as an HTML page as well, with each row's episodes side by side.",
+    )
     parser.add_argument(
         "--allow_different_commits",
         action="store_true",
@@ -454,12 +461,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         label for label, directory in zip(labels, directories, strict=True) if directories.count(directory) > 1
     ]:
         parser.error(f"{', '.join(shared)} name the same run directory: give each label a run of its own")
-    if args.output_path is not None and args.output_path.exists():
-        parser.error(f"--output_path {args.output_path} already exists: name a new file")
-    if args.output_path is not None and not args.output_path.parent.is_dir():
+    for option, path in (("--output_path", args.output_path), ("--dashboard_path", args.dashboard_path)):
+        if path is not None and path.exists():
+            parser.error(f"{option} {path} already exists: name a new file")
+        if path is not None and not path.parent.is_dir():
+            parser.error(
+                f"{option} {path}: its directory {path.parent} does not exist: name a file in a directory that exists"
+            )
+    if (
+        args.output_path is not None
+        and args.dashboard_path is not None
+        and args.output_path.resolve() == args.dashboard_path.resolve()
+    ):
         parser.error(
-            f"--output_path {args.output_path}: its directory {args.output_path.parent} does not exist: name a file in "
-            f"a directory that exists"
+            f"--output_path {args.output_path} and --dashboard_path {args.dashboard_path} name the same file: give "
+            f"each a file of its own"
         )
     try:
         args.runs = [read_run(label, directory) for label, directory in args.runs]
@@ -470,14 +486,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """0 once the comparison of the runs named is printed and, under --output_path, written there as JSON."""
+    """0 once the comparison of the runs named is printed and, under --output_path, written there as JSON and, under
+    --dashboard_path, there as an HTML page. A file that cannot be built, created or written leaves none of the files
+    this call created behind, so that running it again is not refused them, and re-raises."""
     args = parse_args(argv)
     comparison = build_comparison(args.runs)
     print(format_comparison(comparison))
+    texts: dict[Path, str] = {}
     if args.output_path is not None:
-        # Created exclusively, so a file written there since the check above is never overwritten.
-        with args.output_path.open("x", encoding="utf-8") as file:
-            file.write(f"{json.dumps(comparison, indent=2)}\n")
+        texts[args.output_path] = f"{json.dumps(comparison, indent=2)}\n"
+    if args.dashboard_path is not None:
+        episodes = {run.label: list(zip(run.report["episodes"], run.episodes, strict=True)) for run in args.runs}
+        texts[args.dashboard_path] = build_dashboard(comparison, episodes)
+    created: list[Path] = []
+    try:
+        for path, text in texts.items():
+            # Created exclusively, so a file written there since the check above is never overwritten or removed.
+            with path.open("x", encoding="utf-8") as file:
+                created.append(path)
+                file.write(text)
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
     return 0
 
 
