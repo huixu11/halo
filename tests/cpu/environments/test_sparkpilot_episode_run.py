@@ -1,13 +1,15 @@
 #!/usr/bin/env python
-"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo: each command
-parses under the parser of the script it runs, a flag laid over the server's or the episodes' command that would rewire
-the run is refused, the served rows are each job's first config failures, and the values the launcher keeps apart from
-Halo match the ones Halo and the model's release hold."""
+"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo, checked
+against Halo: each command parses under the parser of the script it runs, a scripted run over the launcher's rows
+plays every one, a flag laid over the server's or the episodes' command that would rewire the run is refused, the
+served rows are each job's first config failures, and the values the launcher keeps apart from Halo match the ones
+Halo and the model's release hold."""
 
 import gzip
 import json
 import sys
 from pathlib import PurePosixPath
+from typing import get_args
 
 import pytest
 
@@ -25,6 +27,8 @@ from scripts.environments.sparkpilot.episode_run import (
     TUNABLE_EPISODE_FLAGS,
     TUNABLE_SERVE_FLAGS,
     TURN_MAX_TOKENS,
+    ScriptedPolicy,
+    ScriptedStart,
     build_acceptance_command,
     build_episodes_command,
     build_scripted_command,
@@ -173,16 +177,56 @@ def test_flags_that_tune_the_server_pass_and_a_prefix_of_a_wired_flag_is_refused
             reject_rewiring_serve_flags([prefix, "x"])
 
 
-@pytest.mark.parametrize("num_examples", [None, 3])
-def test_the_scripted_command_parses_under_its_parser_and_keeps_its_default_when_omitted(monkeypatch, num_examples):
-    command = build_scripted_command(TRAJECTORIES, env_kwargs={"backend": "replay"}, num_examples=num_examples)
+@pytest.mark.parametrize(
+    "given",
+    [
+        {},
+        {"policy": "rules"},
+        {"start": "any"},
+        {"num_examples": 3},
+        {"policy": "rules", "start": "any", "num_examples": 0},
+        {"start": "any", "num_examples": 0, "dataset": ROWS},
+    ],
+)
+def test_the_scripted_command_parses_under_its_parser_and_keeps_its_defaults_where_omitted(given):
+    command = build_scripted_command(TRAJECTORIES, env_kwargs={"backend": "replay"}, **given)
     assert command[:2] == ["python", SCRIPTED_SCRIPT]
-    assert ("--num_examples" in command) == (num_examples is not None)
+    args = vars(scripted_episodes.parse_args(command[2:]))
+    defaults = vars(scripted_episodes.parse_args(["--save_trajectories", "x"]))
+    for name in ("policy", "start", "num_examples"):
+        assert (f"--{name}" in command) == (name in given), name
+        assert args[name] == given.get(name, defaults[name]), name
+    assert ("--dataset" in command) == ("dataset" in given)
+    assert args["dataset"] == str(given.get("dataset", defaults["dataset"]))
+    assert json.loads(args["env_kwargs"]) == {"backend": "replay"}
+    assert args["save_trajectories"] == str(TRAJECTORIES)
+
+
+def test_a_scripted_command_over_the_launchers_rows_plays_every_one_whatever_it_starts_from():
+    """The rows a run selects by --rows_per_job each start from a config failure, which the scripted command's
+    default start admits none of."""
+    rows = [json.loads(line) for line in (REPO_ROOT / EVAL_ROWS).read_text(encoding="utf-8").splitlines() if line]
+    selected = select_rows(rows, 1)
+    command = build_scripted_command(TRAJECTORIES, env_kwargs={}, start="any", num_examples=0, dataset=ROWS)
     args = scripted_episodes.parse_args(command[2:])
-    default = scripted_episodes.parse_args(["--save_trajectories", "x"]).num_examples
-    assert args.num_examples == (default if num_examples is None else num_examples)
-    assert json.loads(args.env_kwargs) == {"backend": "replay"}
-    assert args.save_trajectories == str(TRAJECTORIES)
+    assert args.dataset == str(ROWS)
+    assert scripted_episodes.select_scripted_rows(selected, args.start, args.num_examples) == selected
+    default_start = scripted_episodes.parse_args(["--save_trajectories", "x"]).start
+    with pytest.raises(ValueError, match="admits none of the"):
+        scripted_episodes.select_scripted_rows(selected, default_start, 0)
+
+
+def test_the_scripted_policies_and_starts_are_the_ones_the_scripted_command_plays():
+    assert sorted(get_args(ScriptedPolicy)) == sorted(scripted_episodes.POLICY_TURNS)
+    assert sorted(get_args(ScriptedStart)) == sorted(scripted_episodes.START_FILTERS)
+
+
+@pytest.mark.parametrize(("flag", "value"), [("--policy", "model"), ("--start", "config")])
+def test_the_scripted_command_refuses_a_policy_or_start_it_does_not_play(flag, value, capsys):
+    with pytest.raises(SystemExit) as exited:
+        scripted_episodes.parse_args([flag, value, "--save_trajectories", "x"])
+    assert exited.value.code == 2
+    assert f"argument {flag}: invalid choice: '{value}'" in capsys.readouterr().err
 
 
 def test_the_acceptance_command_parses_under_its_parser():
