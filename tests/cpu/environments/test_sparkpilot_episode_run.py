@@ -272,7 +272,8 @@ def test_select_rows_refuses_a_count_some_job_and_task_cannot_fill():
 @pytest.mark.parametrize("column", ["job", "task", "fault"])
 def test_select_rows_refuses_a_row_that_names_no_job_task_or_fault(column):
     rows = [_row("a"), {key: value for key, value in _row("b").items() if key != column}]
-    with pytest.raises(ValueError, match=rf"eval row 'b\|failure\|none\|r0' holds no {column}: pass a --commit"):
+    refusal = rf"eval row 'b\|failure\|none\|r0' holds no {column}: the eval rows a run plays name each row's job"
+    with pytest.raises(ValueError, match=refusal):
         select_rows(rows, 1)
 
 
