@@ -1,13 +1,15 @@
 #!/usr/bin/env python
-"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo: each command
-parses under the parser of the script it runs, a flag laid over the server's or the episodes' command that would rewire
-the run is refused, the served rows are each job's first config failures, and the values the launcher keeps apart from
+"""The commands and inputs of a SparkPilot end-to-end run as the Modal launcher builds them without Halo, checked
+against Halo: each command parses under the parser of the script it runs, a scripted run over the launcher's rows
+plays every one, a flag laid over the server's or the episodes' command that would rewire the run is refused, the
+served rows are each job and task's first rows with no injected fault, and the values the launcher keeps apart from
 Halo match the ones Halo and the model's release hold."""
 
 import gzip
 import json
 import sys
 from pathlib import PurePosixPath
+from typing import get_args
 
 import pytest
 
@@ -25,6 +27,8 @@ from scripts.environments.sparkpilot.episode_run import (
     TUNABLE_EPISODE_FLAGS,
     TUNABLE_SERVE_FLAGS,
     TURN_MAX_TOKENS,
+    ScriptedPolicy,
+    ScriptedStart,
     build_acceptance_command,
     build_episodes_command,
     build_scripted_command,
@@ -173,16 +177,56 @@ def test_flags_that_tune_the_server_pass_and_a_prefix_of_a_wired_flag_is_refused
             reject_rewiring_serve_flags([prefix, "x"])
 
 
-@pytest.mark.parametrize("num_examples", [None, 3])
-def test_the_scripted_command_parses_under_its_parser_and_keeps_its_default_when_omitted(monkeypatch, num_examples):
-    command = build_scripted_command(TRAJECTORIES, env_kwargs={"backend": "replay"}, num_examples=num_examples)
+@pytest.mark.parametrize(
+    "given",
+    [
+        {},
+        {"policy": "rules"},
+        {"start": "any"},
+        {"num_examples": 3},
+        {"policy": "rules", "start": "any", "num_examples": 0},
+        {"start": "any", "num_examples": 0, "dataset": ROWS},
+    ],
+)
+def test_the_scripted_command_parses_under_its_parser_and_keeps_its_defaults_where_omitted(given):
+    command = build_scripted_command(TRAJECTORIES, env_kwargs={"backend": "replay"}, **given)
     assert command[:2] == ["python", SCRIPTED_SCRIPT]
-    assert ("--num_examples" in command) == (num_examples is not None)
+    args = vars(scripted_episodes.parse_args(command[2:]))
+    defaults = vars(scripted_episodes.parse_args(["--save_trajectories", "x"]))
+    for name in ("policy", "start", "num_examples"):
+        assert (f"--{name}" in command) == (name in given), name
+        assert args[name] == given.get(name, defaults[name]), name
+    assert ("--dataset" in command) == ("dataset" in given)
+    assert args["dataset"] == str(given.get("dataset", defaults["dataset"]))
+    assert json.loads(args["env_kwargs"]) == {"backend": "replay"}
+    assert args["save_trajectories"] == str(TRAJECTORIES)
+
+
+def test_a_scripted_command_over_the_launchers_rows_plays_every_one_whatever_it_starts_from():
+    """The rows a run selects by --rows_per_job each start with no injected fault, which the scripted command's
+    default start admits none of."""
+    rows = [json.loads(line) for line in (REPO_ROOT / EVAL_ROWS).read_text(encoding="utf-8").splitlines() if line]
+    selected = select_rows(rows, 1)
+    command = build_scripted_command(TRAJECTORIES, env_kwargs={}, start="any", num_examples=0, dataset=ROWS)
     args = scripted_episodes.parse_args(command[2:])
-    default = scripted_episodes.parse_args(["--save_trajectories", "x"]).num_examples
-    assert args.num_examples == (default if num_examples is None else num_examples)
-    assert json.loads(args.env_kwargs) == {"backend": "replay"}
-    assert args.save_trajectories == str(TRAJECTORIES)
+    assert args.dataset == str(ROWS)
+    assert scripted_episodes.select_scripted_rows(selected, args.start, args.num_examples) == selected
+    default_start = scripted_episodes.parse_args(["--save_trajectories", "x"]).start
+    with pytest.raises(ValueError, match="admits none of the"):
+        scripted_episodes.select_scripted_rows(selected, default_start, 0)
+
+
+def test_the_scripted_policies_and_starts_are_the_ones_the_scripted_command_plays():
+    assert sorted(get_args(ScriptedPolicy)) == sorted(scripted_episodes.POLICY_TURNS)
+    assert sorted(get_args(ScriptedStart)) == sorted(scripted_episodes.START_FILTERS)
+
+
+@pytest.mark.parametrize(("flag", "value"), [("--policy", "model"), ("--start", "config")])
+def test_the_scripted_command_refuses_a_policy_or_start_it_does_not_play(flag, value, capsys):
+    with pytest.raises(SystemExit) as exited:
+        scripted_episodes.parse_args([flag, value, "--save_trajectories", "x"])
+    assert exited.value.code == 2
+    assert f"argument {flag}: invalid choice: '{value}'" in capsys.readouterr().err
 
 
 def test_the_acceptance_command_parses_under_its_parser():
@@ -197,44 +241,52 @@ def test_each_command_runs_a_script_of_the_repository():
         assert (REPO_ROOT / script).is_file(), script
 
 
-def _row(job, fault="none", n=0):
-    return {"spark_job_id": f"{job}|{fault}|r{n}", "job": job, "fault": fault}
+def _row(job, fault="none", n=0, task="failure"):
+    return {"spark_job_id": f"{job}|{task}|{fault}|r{n}", "job": job, "task": task, "fault": fault}
 
 
-def test_select_rows_takes_each_jobs_first_config_failures_in_file_order():
+def test_select_rows_takes_each_job_and_tasks_first_rows_with_no_injected_fault_in_file_order():
     rows = [
         _row("a", "kill_executors"),
         _row("b", n=0),
         _row("a", n=1),
+        _row("a", n=2, task="slow"),
         _row("b", n=1),
-        _row("a", n=2),
+        _row("a", n=3),
         _row("b", n=2),
+        _row("a", n=4, task="slow"),
     ]
-    assert select_rows(rows, 1) == [rows[1], rows[2]]
-    assert select_rows(rows, 2) == [rows[1], rows[2], rows[3], rows[4]]
+    assert select_rows(rows, 1) == [rows[1], rows[2], rows[3]]
+    assert select_rows(rows, 2) == [rows[1], rows[2], rows[3], rows[4], rows[5], rows[7]]
 
 
-def test_select_rows_refuses_a_count_some_job_cannot_fill():
-    rows = [_row("a"), _row("a", n=1), _row("b"), _row("c", "lose_shuffle_files")]
-    with pytest.raises(ValueError, match=r"fewer rows that start from a config failure for b, c; pass a smaller"):
+def test_select_rows_refuses_a_count_some_job_and_task_cannot_fill():
+    rows = [_row("a"), _row("a", n=1), _row("a", task="slow"), _row("b"), _row("c", "lose_shuffle_files")]
+    refusal = r"fewer rows with no injected fault for a \(slow\), b \(failure\), c \(failure\); pass a smaller"
+    with pytest.raises(ValueError, match=refusal):
         select_rows(rows, 2)
     with pytest.raises(ValueError, match="at least one row of each job"):
         select_rows(rows, 0)
 
 
-@pytest.mark.parametrize("column", ["job", "fault"])
-def test_select_rows_refuses_a_row_that_names_no_job_or_fault(column):
+@pytest.mark.parametrize("column", ["job", "task", "fault"])
+def test_select_rows_refuses_a_row_that_names_no_job_task_or_fault(column):
     rows = [_row("a"), {key: value for key, value in _row("b").items() if key != column}]
-    with pytest.raises(ValueError, match=rf"eval row 'b\|none\|r0' holds no {column}: pass a --commit"):
+    with pytest.raises(ValueError, match=rf"eval row 'b\|failure\|none\|r0' holds no {column}: pass a --commit"):
         select_rows(rows, 1)
 
 
-def test_one_row_per_job_of_the_eval_rows_is_each_jobs_first_config_failure():
+def test_one_row_per_job_and_task_of_the_eval_rows_is_its_first_with_no_injected_fault():
     rows = [json.loads(line) for line in (REPO_ROOT / EVAL_ROWS).read_text(encoding="utf-8").splitlines() if line]
     selected = select_rows(rows, 1)
-    assert sorted(row["job"] for row in selected) == sorted({row["job"] for row in rows})
+    assert sorted((row["job"], row["task"]) for row in selected) == sorted({(row["job"], row["task"]) for row in rows})
+    assert {row["task"] for row in selected} == {"failure", "slow"}
     for row in selected:
-        assert row is next(other for other in rows if other["job"] == row["job"] and other["fault"] == "none")
+        assert row is next(
+            other
+            for other in rows
+            if (other["job"], other["task"]) == (row["job"], row["task"]) and other["fault"] == "none"
+        )
 
 
 def test_the_eval_rows_are_the_file_the_spark_service_ships():

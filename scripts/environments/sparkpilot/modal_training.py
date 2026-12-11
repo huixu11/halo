@@ -1,6 +1,6 @@
 """SparkPilot post-training on Modal, one stage per call, from one commit's files: collect offline rows from a served
-policy, evaluate one, or train the SFT or offline GRPO recipe on a collection. Every file lands under /<run>/ on the
-Modal Volume sparkpilot-runs. Usage, from the repository root:
+policy, evaluate one, train the SFT or offline GRPO recipe on a collection, or record real Spark runs for the replay
+table. Every file lands under /<run>/ on the Modal Volume sparkpilot-runs. Usage, from the repository root:
 
     modal run -m scripts.environments.sparkpilot.modal_training collect --run <run> --model <hub id or /runs path> ...
     modal run -m scripts.environments.sparkpilot.modal_training sft --run <run> --data <collection run>"""
@@ -11,6 +11,8 @@ import argparse
 import collections
 import contextlib
 import http.client
+import itertools
+import json
 import os
 import secrets
 import shlex
@@ -35,11 +37,16 @@ from scripts.environments.sparkpilot.repository import (
 )
 from scripts.environments.sparkpilot.training_run import (
     RECIPES,
+    RECORD_FILE,
+    RECORD_SNAPSHOT,
     RUNS_MOUNT,
     STAGE_DATA,
     build_collect_command,
     build_evaluate_command,
     build_open_swe_command,
+    build_plans_command,
+    build_record_run_command,
+    build_record_specs_command,
     build_spark_check_command,
     build_train_command,
     fill_recipe_dataset,
@@ -80,6 +87,11 @@ OPEN_SWE_TIMEOUT_S = 2 * 3600
 SPARK_CHECK_TIMEOUT_S = 3600
 TRAIN_TIMEOUT_S = MAX_MINUTES * 60
 LOG_TAIL_LINES = 80
+# Spark runs recorded at once, one per container: more crowd Modal's hosts and widen the spread of one cell's repeats.
+RECORD_CONTAINERS = 10
+# The runner's own 300 s limit on a run, plus the JVMs' start and stop.
+RECORD_RUN_TIMEOUT_S = 600
+RECORD_HOST = "modal"
 
 os.environ.setdefault("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
 
@@ -107,6 +119,8 @@ vllm_image = modal.Image.from_registry(VLLM_IMAGE).entrypoint([])
 runs = modal.Volume.from_name(RUNS_VOLUME, create_if_missing=True, version=2)
 hf_cache = modal.Volume.from_name(HF_CACHE_VOLUME, create_if_missing=True, version=2)
 app = modal.App("sparkpilot-training", include_source=False)
+# The record runs whose snapshot this container has unpacked over the workspace.
+unpacked_record_runs: set[str] = set()
 
 
 def _commit_every(interval_s: float, stop: threading.Event) -> None:
@@ -142,6 +156,84 @@ def run_client(snapshot: bytes, run: str, command: list[str], api_key: str, time
         stop.set()
         committer.join()
         runs.commit()
+
+
+@app.function(
+    image=client_image,
+    cpu=4.0,
+    memory=16 * 1024,
+    volumes={RUNS_MOUNT.as_posix(): runs},
+    timeout=RECORD_RUN_TIMEOUT_S,
+    max_containers=RECORD_CONTAINERS,
+)
+def record_one(run: str, spec: dict) -> dict:
+    """Runs the job of one runner ``specs`` line on real Spark from the commit ``record_grid`` saved under ``/<run>/``
+    and returns its record, with the cell's index. Raises CalledProcessError when the runner fails."""
+    if run not in unpacked_record_runs:
+        runs.reload()
+        unpack_snapshot((Path(run_dir(run)) / RECORD_SNAPSHOT).read_bytes(), WORKSPACE)
+        unpacked_record_runs.add(run)
+    done = subprocess.run(
+        build_record_run_command(spec, RECORD_HOST),
+        cwd=WORKSPACE,
+        env=build_workspace_env(WORKSPACE),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(done.stdout.splitlines()[-1]) | {"cell_index": spec["cell_index"]}
+
+
+def _recorded_ids(path: Path) -> set[str]:
+    """The record ids ``path`` holds, after cutting off a last line a crash tore."""
+    if not path.exists():
+        return set()
+    text = path.read_text()
+    whole = text[: text.rfind("\n") + 1]
+    if whole != text:
+        path.write_text(whole)
+    return {json.loads(line)["record_id"] for line in whole.splitlines()}
+
+
+@app.function(image=client_image, volumes={RUNS_MOUNT.as_posix(): runs}, timeout=MAX_MINUTES * 60)
+def record_grid(snapshot: bytes, run: str, jobs: list[str], repeats: int) -> int:
+    """Records ``repeats`` runs of every code variant and grid cell of ``jobs`` on real Spark into ``replay.jsonl``
+    under ``/<run>/``, skipping the record ids already there, then every job's plans and key-skew stats. Returns the
+    number of runs the runner failed to record; rerunning the stage records just those."""
+    unpack_snapshot(snapshot, WORKSPACE)
+    runs.reload()
+    out = Path(run_dir(run))
+    out.mkdir(parents=True, exist_ok=True)
+    (out / RECORD_SNAPSHOT).write_bytes(snapshot)
+    runs.commit()
+    env = build_workspace_env(WORKSPACE)
+    listed = subprocess.run(
+        build_record_specs_command(jobs, repeats), cwd=WORKSPACE, env=env, capture_output=True, text=True, check=True
+    )
+    specs = [json.loads(line) for line in listed.stdout.splitlines()]
+    done = _recorded_ids(out / RECORD_FILE)
+    todo = [spec for spec in specs if spec["record_id"] not in done]
+    print(f"{len(specs)} runs of {', '.join(jobs)}: {len(todo)} to record", flush=True)
+    stop = threading.Event()
+    committer = threading.Thread(target=_commit_every, args=(COMMIT_INTERVAL_S, stop), daemon=True)
+    committer.start()
+    unrecorded = 0
+    try:
+        with (out / RECORD_FILE).open("a") as f:
+            results = record_one.map(itertools.repeat(run), todo, order_outputs=False, return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException):
+                    unrecorded += 1
+                    print(f"a run was not recorded: {result!r}", flush=True)
+                    continue
+                f.write(json.dumps(result, ensure_ascii=False) + "\n")
+                f.flush()
+        subprocess.run(build_plans_command(run_dir(run)), cwd=WORKSPACE, env=env, check=True)
+    finally:
+        stop.set()
+        committer.join()
+        runs.commit()
+    return unrecorded
 
 
 def _train(snapshot: bytes, stage: str, data: str, run: str, model: str | None, extra_args: list[str]) -> int:
@@ -260,7 +352,7 @@ def _serve_and_run(options: argparse.Namespace, snapshot: bytes, template: bytes
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=("collect", "evaluate", "open-swe", "spark-check", "sft", "grpo"))
+    parser.add_argument("stage", choices=("collect", "evaluate", "open-swe", "spark-check", "record", "sft", "grpo"))
     parser.add_argument("--run", required=True, help=f"The run's directory on the {RUNS_VOLUME} volume.")
     parser.add_argument("--commit", default="HEAD", help="Commit whose code runs the stage (default: %(default)s).")
     served = parser.add_argument_group("collect and evaluate")
@@ -279,6 +371,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="More offline.py, evaluate.py, (open-swe) open_swe_traces.py or (spark-check) spark_check.py flags as "
         "one string, e.g. '--limit 50'.",
     )
+    recorded = parser.add_argument_group("record (launch with modal run --detach: it runs for hours)")
+    recorded.add_argument("--jobs", nargs="+", help="The jobs whose every variant and grid cell to record.")
+    recorded.add_argument("--repeats", type=int, default=3, help="Runs per cell (default: %(default)s).")
     trained = parser.add_argument_group("sft and grpo")
     trained.add_argument("--data", help="The collection run whose sft.jsonl (sft) or rows.jsonl (grpo) trains.")
     trained.add_argument(
@@ -310,6 +405,8 @@ def main(*arguments: str) -> None:
             raise ValueError(f"{options.stage} needs --data, the collection run it trains on")
         if options.stage == "grpo" and options.init is None:
             raise ValueError("grpo needs --init, the SFT checkpoint it starts from")
+        if options.stage == "record" and not options.jobs:
+            raise ValueError("record needs --jobs")
         if options.stage != "collect" and options.sft:
             raise ValueError("--sft is a collect flag")
         commit = resolve_commit(options.commit)
@@ -328,6 +425,8 @@ def main(*arguments: str) -> None:
     elif options.stage == "spark-check":
         command = build_spark_check_command(run_dir(options.run), shlex.split(options.client_args or ""))
         code = run_client.remote(snapshot, options.run, command, "", SPARK_CHECK_TIMEOUT_S)
+    elif options.stage == "record":
+        code = record_grid.remote(snapshot, options.run, options.jobs, options.repeats)
     else:
         train = TRAIN_FUNCTIONS[TRAIN_GPU_ARCH[options.train_gpu]].with_options(
             gpu=f"{options.train_gpu}:{TRAIN_GPUS}"

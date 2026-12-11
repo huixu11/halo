@@ -2,11 +2,13 @@
 """The SparkPilot acceptance check and the scripted policy it runs on: ``scripted_episodes.py`` plays a real eval row
 on the replay backend through the eval runner, which records it as it records a served model's episode, and the check
 reads it as closing the loop and fixing its job. Each link taken out of that record, and a record shaped as a served
-model writes one, decides the loop as the check states; the command's exit code follows."""
+model writes one, decides the loop as the check states; the command's exit code follows. The run comparison reads the
+reports the check writes, leaving out of its verdict the rows a generation error or an invalid grade left unscored."""
 
 import asyncio
 import copy
 import json
+import re
 import sys
 import types
 from pathlib import PurePosixPath
@@ -31,17 +33,19 @@ from halo.environments.rollouts.eval_runner import (
 )
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY, sparkpilot_score
 from halo.environments.tasks.sparkpilot_service.client import EVAL_PATH
+from halo.environments.tasks.sparkpilot_service.evaluate import SLOW_FIXED_FACTOR
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.rewards.terms import OBJECTIVE_REWARD_KEY
 from scripts.environments.inference import eval_env
-from scripts.environments.sparkpilot import acceptance, scripted_episodes
+from scripts.environments.sparkpilot import acceptance, compare_runs, scripted_episodes
 from scripts.environments.sparkpilot.acceptance import build_report, episode_facts
 from scripts.environments.sparkpilot.episode_run import build_episodes_command
 from scripts.environments.sparkpilot.scripted_episodes import (
     SCRIPTED_TURNS,
     build_examples,
+    resolve_rerun_turn,
     scripted_completion,
-    select_fault_rows,
+    select_scripted_rows,
 )
 from tests.common.fake_chat_client import chat_reply, scripted_chat
 
@@ -115,6 +119,11 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert json.loads(capsys.readouterr().out) == report
     assert report["env_kwargs"] == REPLAY
+    _, (record,) = read_trajectories_jsonl(str(scripted_file))
+    components = record["info"][REWARD_COMPONENTS_KEY]
+    # Graded on the rerun's outcome, and reported with every term of its reward.
+    score = sparkpilot_score(record["info"][SPARK_OUTCOME_KEY])
+    assert components[OBJECTIVE_REWARD_KEY] == pytest.approx(score)
     assert report["totals"] == {
         "episodes": 1,
         "unrecorded": 0,
@@ -127,21 +136,21 @@ def test_the_scripted_policy_on_the_replay_backend_closes_the_loop_and_fixes_its
         "invalid": 0,
         "closed_loop": 1,
         "fixed": 1,
+        "mean_objective": pytest.approx(score),
     }
+    row = select_scripted_rows(_eval_rows(), "fault", 1)[0]
+    assert report["by_group"] == {row["job"]: report["totals"]}
     (episode,) = report["episodes"]
-    _, (record,) = read_trajectories_jsonl(str(scripted_file))
-    components = record["info"][REWARD_COMPONENTS_KEY]
-    assert episode["id"] == select_fault_rows(_eval_rows(), 1)[0]["spark_job_id"]
+    assert episode["id"] == row["spark_job_id"]
     assert episode["recorded"] and episode["generation_error"] is None
     assert episode["tool_calls"] == {"count": 2, "names": ["get_summary", "rerun"]}
     assert episode["spark_runs"] == {"count": 1, "answered": True, "outcome_reruns": 1}
     assert episode["observations"] == {"count": 2}
-    # Graded on the rerun's outcome, and reported with every term of its reward.
-    assert components[OBJECTIVE_REWARD_KEY] == pytest.approx(sparkpilot_score(record["info"][SPARK_OUTCOME_KEY]))
     assert episode["judged"] == {
         "completed": True,
         "invalid": None,
         "reward": pytest.approx(sum(components.values())),
+        "objective": pytest.approx(score),
         "final_status": "success",
         "final_correct": True,
     }
@@ -163,7 +172,7 @@ def test_the_scripted_record_is_the_one_the_eval_writes_for_a_served_model_makin
         )
         for text, calls in SCRIPTED_TURNS
     ]
-    examples = build_examples(select_fault_rows(_eval_rows(), 1))
+    examples = build_examples(select_scripted_rows(_eval_rows(), "fault", 1))
     (served,) = _recorded(tmp_path / "served.jsonl", _collect(examples, replies))
     _, (scripted,) = read_trajectories_jsonl(str(scripted_file))
     assert set(scripted) == set(served)
@@ -175,7 +184,7 @@ def test_the_scripted_record_is_the_one_the_eval_writes_for_a_served_model_makin
 
 
 def test_the_scripted_examples_are_the_ones_the_served_episodes_command_builds_from_the_same_rows(monkeypatch):
-    rows = select_fault_rows(_eval_rows(), 2)
+    rows = select_scripted_rows(_eval_rows(), "fault", 2)
     command = build_episodes_command(
         PurePosixPath("rows.jsonl"), "policy", "https://server", PurePosixPath("t.jsonl"), env_kwargs=REPLAY
     )
@@ -184,14 +193,53 @@ def test_the_scripted_examples_are_the_ones_the_served_episodes_command_builds_f
     assert build_examples(rows) == generic_env_eval.build_column_examples(eval_env.parse_args())
 
 
-def test_the_scripted_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script():
-    done = [{"role": "user", "content": "task"}]
+@pytest.mark.parametrize(
+    "task",
+    [
+        [{"role": "user", "content": "task"}],
+        [{"role": "system", "content": "You fix Spark jobs."}, {"role": "user", "content": "task"}],
+    ],
+    ids=["task", "system message then task"],
+)
+def test_the_rerun_policy_answers_the_turn_after_the_requests_assistant_turns_and_no_turn_past_its_script(task):
+    done = list(task)
     for turn, (text, calls) in enumerate(SCRIPTED_TURNS):
-        message = asyncio.run(scripted_completion(messages=done)).model_dump()["choices"][0]["message"]
-        assert (message["content"], message["tool_calls"] or []) == (text, calls), turn
+        completion = asyncio.run(scripted_completion(resolve_rerun_turn, messages=done)).model_dump()
+        (choice,) = completion["choices"]
+        assert (choice["message"]["content"], choice["message"]["tool_calls"] or []) == (text, calls), turn
+        assert choice["finish_reason"] == ("tool_calls" if calls else "stop"), turn
         done += [{"role": "assistant", "content": text}, {"role": "tool", "content": "result"}]
     with pytest.raises(IndexError, match=f"plays {len(SCRIPTED_TURNS)} turns"):
-        asyncio.run(scripted_completion(messages=done))
+        asyncio.run(scripted_completion(resolve_rerun_turn, messages=done))
+
+
+def _play_rerun_policy(refused, refusal):
+    """The rerun policy's episode, its messages the task first, with each call answered by a result of its own but a
+    call of ``refused``, answered by ``refusal``."""
+    messages = [{"role": "user", "content": "task"}]
+    while True:
+        (choice,) = asyncio.run(scripted_completion(resolve_rerun_turn, messages=messages)).model_dump()["choices"]
+        text, calls = choice["message"]["content"], choice["message"]["tool_calls"] or []
+        messages.append({"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})})
+        if not calls:
+            return messages
+        for call in calls:
+            name = call["function"]["name"]
+            result = refusal if name == refused else f"{name} result"
+            messages.append({"role": "tool", "content": result, "tool_call_id": call["id"], "name": name})
+
+
+@pytest.mark.parametrize("refused", ["get_summary", "rerun"])
+def test_the_rerun_policy_answers_a_refused_rerun_with_the_refusal_and_plays_its_script_past_any_other(refused):
+    refusal = f"{TOOL_ERROR_PREFIX}the Spark service refused this {refused} call"
+    messages = _play_rerun_policy(refused, refusal)
+    expected = list(SCRIPTED_TURNS)
+    if refused == "rerun":
+        expected[-1] = (f'No rerun has succeeded: the rerun call returned "{refusal}".', [])
+    turns = [
+        (message["content"], message.get("tool_calls", [])) for message in messages if message["role"] == "assistant"
+    ]
+    assert turns == expected
 
 
 def test_a_scripted_success_is_the_evals_reward_threshold_not_the_fix(scripted_file):
@@ -209,6 +257,7 @@ def test_the_scripted_meta_line_names_the_policy_and_records_no_sampling_setting
     assert set(meta) == {
         "type",
         "policy",
+        "scripted_policy",
         "env_type",
         "dataset",
         "max_turns",
@@ -217,7 +266,12 @@ def test_the_scripted_meta_line_names_the_policy_and_records_no_sampling_setting
         "tools",
         "env_kwargs",
     }
-    assert (meta["policy"], meta["env_type"], meta["env_kwargs"]) == ("scripted", "sparkpilot", REPLAY)
+    assert (meta["policy"], meta["scripted_policy"], meta["env_type"], meta["env_kwargs"]) == (
+        "scripted",
+        "rerun",
+        "sparkpilot",
+        REPLAY,
+    )
     # One row played, so each of its samples is one episode line.
     assert meta["num_samples"] == len(records) == 1
     assert [tool["function"]["name"] for tool in meta["tools"]].count("rerun") == 1
@@ -316,10 +370,13 @@ def test_an_episode_the_environment_graded_invalid_does_not_close_the_loop_and_i
         "completed": True,
         "invalid": reason,
         "reward": 0.0,
+        "objective": closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY],
         "final_status": None,
         "final_correct": None,
     }
     assert (report["totals"]["judged"], report["totals"]["invalid"], report["totals"]["closed_loop"]) == (2, 2, 0)
+    # Graded invalid, neither episode holds a grade of the policy.
+    assert report["totals"]["mean_objective"] is None
     # Marked invalid with no reason recorded: still counted invalid, with a reason of the check's own.
     del closed["info"][EPISODE_INVALID_REASON_KEY]
     facts = episode_facts(closed)
@@ -355,6 +412,89 @@ def test_a_last_rerun_that_failed_closes_the_loop_unfixed(closed):
     closed["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
     facts = episode_facts(closed)
     assert facts["closes_loop"] and not facts["fixed"]
+
+
+def test_a_slow_start_is_fixed_only_within_the_slow_factor_of_the_best_time(closed):
+    """A slow start runs correctly already, so a correct last rerun fixes it only as fast as the grader asks."""
+    outcome = closed["info"][SPARK_OUTCOME_KEY]
+    outcome |= {"task": "slow", "best_job_wall_s": 10.0, "final_job_wall_s": 10.0 * SLOW_FIXED_FACTOR}
+    assert episode_facts(closed)["fixed"]
+    outcome["final_job_wall_s"] += 0.1
+    facts = episode_facts(closed)
+    assert facts["closes_loop"] and facts["judged"]["final_correct"] and not facts["fixed"]
+
+
+def test_an_unchanged_rerun_of_a_slow_start_closes_the_loop_and_fixes_nothing(tmp_path, monkeypatch):
+    slow = next(row for row in _eval_rows() if row["task"] == "slow")
+    rows = tmp_path / "rows.jsonl"
+    rows.write_text(f"{json.dumps(slow)}\n", encoding="utf-8")
+    path = tmp_path / "trajectories.jsonl"
+    monkeypatch.setattr(scripted_episodes, "configure_cli_logging", lambda: None)
+    scripted_episodes.main(
+        [
+            "--env_kwargs",
+            json.dumps(REPLAY),
+            "--dataset",
+            str(rows),
+            "--start",
+            "any",
+            "--save_trajectories",
+            str(path),
+        ]
+    )
+    _, (record,) = read_trajectories_jsonl(str(path))
+    facts = episode_facts(record)
+    assert record["id"] == slow["spark_job_id"] and record["info"][SPARK_OUTCOME_KEY]["task"] == "slow"
+    assert facts["closes_loop"] and facts["judged"]["completed"] and facts["judged"]["final_correct"]
+    assert not facts["fixed"]
+
+
+def test_an_episode_whose_line_records_no_reward_terms_carries_no_objective_and_leaves_the_mean_unknown(closed):
+    graded = copy.deepcopy(closed)
+    del closed["info"][REWARD_COMPONENTS_KEY]
+    facts = episode_facts(closed)
+    assert facts["judged"]["objective"] is None and facts["fixed"]
+    assert build_report({}, [graded, closed])["totals"]["mean_objective"] is None
+    objective = graded["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    assert build_report({}, [graded])["totals"]["mean_objective"] == pytest.approx(objective)
+
+
+def test_the_mean_objective_is_over_the_judged_episodes_the_environment_did_not_grade_invalid(closed):
+    """An unfinished episode counts at the 0 it scored; one graded invalid, or lost by its driver, not at all."""
+    objective = closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    unfinished = copy.deepcopy(closed)
+    unfinished["info"][COMPLETED_KEY] = False
+    unfinished["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.0
+    invalid = copy.deepcopy(closed)
+    invalid["info"] |= {EPISODE_INVALID_KEY: True, EPISODE_INVALID_REASON_KEY: "Spark service error: Unknown job"}
+    invalid["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.25
+    lost = copy.deepcopy(closed)
+    lost[GENERATION_ERROR_KEY] = "APIConnectionError: Connection error."
+    lost["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.5
+    totals = build_report({}, [closed, unfinished, invalid, lost])["totals"]
+    assert (totals["judged"], totals["invalid"], totals["generation_errors"]) == (3, 1, 1)
+    assert totals["mean_objective"] == pytest.approx(objective / 2)
+
+
+def test_the_report_totals_each_group_apart_under_its_name_and_the_groups_add_up_to_the_run(closed):
+    other = copy.deepcopy(closed)
+    other["group"] = f"{closed['group']}-other"
+    other["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
+    other["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] = 0.0
+    ungrouped = copy.deepcopy(closed)
+    ungrouped["group"] = None
+    report = build_report({}, [closed, other, copy.deepcopy(closed), ungrouped])
+    by_group = report["by_group"]
+    assert list(by_group) == sorted([closed["group"], other["group"], "None"])
+    assert by_group[other["group"]] == build_report({}, [other])["totals"]
+    assert (by_group[closed["group"]]["episodes"], by_group[closed["group"]]["fixed"]) == (2, 2)
+    assert by_group["None"]["episodes"] == 1
+    for key, total in report["totals"].items():
+        if key != "mean_objective":
+            assert sum(group[key] for group in by_group.values()) == total, key
+    objective = closed["info"][REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY]
+    assert by_group[closed["group"]]["mean_objective"] == pytest.approx(objective)
+    assert by_group[other["group"]]["mean_objective"] == 0.0
 
 
 def _call(call_id, name, arguments="{}"):
@@ -445,6 +585,65 @@ def test_the_command_exits_0_when_an_episode_closes_the_loop_and_1_when_none_doe
     assert json.loads(capsys.readouterr().out)["totals"]["closed_loop"] == 0
 
 
+def _played(record, row, outcome):
+    """A copy of the fixed episode ``record`` as the episode of row ``row``, its outcome ``outcome``: fixed as it is,
+    failed, lost to a generation error or graded invalid."""
+    played = copy.deepcopy(record) | {"index": row, "id": f"{record['id']}#{row}"}
+    if outcome == "failed":
+        played["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
+    elif outcome == "lost":
+        played |= {GENERATION_ERROR_KEY: "APIConnectionError: Connection error.", "reward": None, "success": None}
+    elif outcome == "invalid":
+        played["info"] |= {EPISODE_INVALID_KEY: True, EPISODE_INVALID_REASON_KEY: "Spark service error"}
+    return played
+
+
+def _write_run_directory(directory, meta, records):
+    """A finished scripted run's directory: its run record, ``records`` after ``meta`` as its trajectories, and the
+    report the check makes of them."""
+    directory.mkdir()
+    lines = [meta, *records]
+    (directory / "trajectories.jsonl").write_text("".join(f"{json.dumps(line)}\n" for line in lines), encoding="utf-8")
+    (directory / "report.json").write_text(json.dumps(build_report(meta, records)), encoding="utf-8")
+    record = {"commit": "0" * 40, "policy": "scripted", "finished": True, "acceptance_error": None}
+    (directory / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    return directory
+
+
+def test_the_comparison_reads_the_checks_reports_and_leaves_rows_it_did_not_score_out_of_its_verdict(
+    scripted_file, tmp_path
+):
+    """Five rows of the scripted episode, the second run's fixed where the first's failed, failed where it fixed,
+    fixed as it did, lost to a generation error, and graded invalid."""
+    meta, (closed,) = read_trajectories_jsonl(str(scripted_file))
+    outcomes = {
+        "base": ["failed", "fixed", "fixed", "fixed", "failed"],
+        "sft": ["fixed", "failed", "fixed", "lost", "invalid"],
+    }
+    runs = []
+    for label, played in outcomes.items():
+        records = [_played(closed, row, outcome) for row, outcome in enumerate(played)]
+        runs.append(compare_runs.read_run(label, _write_run_directory(tmp_path / label, meta, records)))
+    compare_runs.reject_incomparable_runs(runs)
+    comparison = compare_runs.build_comparison(runs)
+    ids = [f"{closed['id']}#{row}" for row in range(5)]
+    assert comparison["runs"]["sft"]["versus_reference"] == {
+        "better": 1,
+        "same": 1,
+        "worse": 1,
+        "unscored": 2,
+        "better_ids": [ids[0]],
+        "worse_ids": [ids[1]],
+        "unscored_ids": [ids[3], ids[4]],
+    }
+    totals = comparison["runs"]["sft"]["totals"]
+    assert (totals["judged"], totals["invalid"], totals["generation_errors"], totals["fixed"]) == (4, 1, 1, 2)
+    table = compare_runs.format_comparison(comparison).split("\n\n")[-1].splitlines()
+    rows = {name: cells for name, *cells in (line.rsplit(maxsplit=2) for line in table[1:])}
+    assert rows[f"{closed['group']} fixed"] == ["3/5", "2/5"]
+    assert rows[f"{closed['group']} scored"] == ["5/5", "3/5"]
+
+
 def test_a_file_without_the_meta_line_is_refused(closed, tmp_path, monkeypatch):
     monkeypatch.setattr(acceptance, "configure_cli_logging", lambda: None)
     path = tmp_path / "episodes.jsonl"
@@ -453,13 +652,38 @@ def test_a_file_without_the_meta_line_is_refused(closed, tmp_path, monkeypatch):
         acceptance.main(["--trajectories", str(path)])
 
 
-def test_the_scripted_rows_are_the_first_fault_starts_and_too_many_is_refused():
+def test_the_scripted_rows_are_the_first_the_start_admits_in_file_order_and_0_takes_every_one():
     rows = _eval_rows()
-    starts = [row for row in rows if row["fault"] != "none"]
-    assert select_fault_rows(rows, 2) == starts[:2]
-    for count in (0, len(starts) + 1):
-        with pytest.raises(ValueError, match=f"--num_examples {count}"):
-            select_fault_rows(rows, count)
+    faults = [row for row in rows if row["fault"] != "none"]
+    assert 0 < len(faults) < len(rows)
+    assert select_scripted_rows(rows, "fault", 2) == faults[:2]
+    assert select_scripted_rows(rows, "fault", 0) == faults
+    assert select_scripted_rows(rows, "any", 3) == rows[:3]
+    assert select_scripted_rows(rows, "any", 0) == rows
+
+
+@pytest.mark.parametrize("start", ["fault", "any"])
+def test_every_row_the_start_admits_is_played_and_one_more_or_a_negative_count_is_refused(start):
+    rows = _eval_rows()
+    admitted = [row for row in rows if start == "any" or row["fault"] != "none"]
+    assert select_scripted_rows(rows, start, len(admitted)) == admitted
+    refusal = (
+        f"--num_examples {len(admitted) + 1}: --start {start} admits {len(admitted)} of the {len(rows)} rows; pass "
+        f"--num_examples {len(admitted)} or fewer, or 0 to play every one"
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        select_scripted_rows(rows, start, len(admitted) + 1)
+    with pytest.raises(ValueError, match="--num_examples -1: pass how many rows to play"):
+        select_scripted_rows(rows, start, -1)
+
+
+def test_rows_none_of_which_the_start_admits_are_refused_whatever_the_count():
+    configs = [row for row in _eval_rows() if row["fault"] == "none"]
+    refusal = f"--start fault admits none of the {len(configs)} rows: pass another --start, or a --dataset"
+    for count in (0, 1):
+        with pytest.raises(ValueError, match=re.escape(refusal)) as refused:
+            select_scripted_rows(configs, "fault", count)
+        assert "--num_examples" not in str(refused.value)
 
 
 if __name__ == "__main__":

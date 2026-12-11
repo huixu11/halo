@@ -1,8 +1,8 @@
 #!/usr/bin/env python
-"""SparkPilot episodes with no model: a scripted policy reads the job's summary, reruns it unchanged and answers, on
-the first rows that start from an injected fault, which a plain rerun fixes. Its replies stand in for a served model's
-in the eval runner ``eval_env.py`` drives, so it checks the tool loop and the Spark service end to end and records the
-episodes as ``eval_env.py --save_trajectories`` does.
+"""SparkPilot episodes with no model, played by a scripted policy: ``rerun`` reads the job's summary, reruns it
+unchanged and answers, and ``rules`` repairs the job's config by the fixed rules of ``repair_rules.py``. Its replies
+stand in for a served model's in the eval runner ``eval_env.py`` drives, so it checks the tool loop and the Spark
+service end to end and records the episodes as ``eval_env.py --save_trajectories`` does.
 
     python scripts/environments/sparkpilot/scripted_episodes.py --num_examples 2 \\
         --env_kwargs '{"backend": "replay"}' --save_trajectories <run>/trajectories.jsonl
@@ -10,10 +10,12 @@ episodes as ``eval_env.py --save_trajectories`` does.
 
 import argparse
 import asyncio
+import functools
 import json
 import logging
 import types
-from typing import Any
+from collections.abc import Callable
+from typing import Any, get_args
 
 from openai.types.chat import ChatCompletion
 
@@ -21,31 +23,65 @@ from halo.environments.registry import build_environment
 from halo.environments.rollout_config import RolloutConfig
 from halo.environments.rollouts.eval_runner import collect_results, write_trajectories_jsonl
 from halo.environments.tasks.sparkpilot_service.client import EVAL_PATH
+from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.log import configure_cli_logging
+from scripts.environments.sparkpilot.episode_run import ScriptedPolicy, ScriptedStart
+from scripts.environments.sparkpilot.repair_rules import resolve_repair_turn
 
 logger = logging.getLogger(__name__)
 
 _ENV_TYPE = "sparkpilot"
-# Each turn as a served model's reply carries it: the text the model wrote and the tool calls parsed from it.
+# The rerun policy's rerun call, whose result its answer reads.
+_RERUN_CALL = {"id": "call-rerun", "type": "function", "function": {"name": "rerun", "arguments": "{}"}}
+# Each turn of the rerun policy as a served model's reply carries it: the text the model wrote and the tool calls
+# parsed from it.
 SCRIPTED_TURNS = (
     ("", [{"id": "call-summary", "type": "function", "function": {"name": "get_summary", "arguments": "{}"}}]),
-    ("", [{"id": "call-rerun", "type": "function", "function": {"name": "rerun", "arguments": "{}"}}]),
-    ("The first run failed on an injected fault, not on its config, so a rerun of the same job fixed it.", []),
+    ("", [_RERUN_CALL]),
+    ("The job was rerun once with no change to its config or its code.", []),
 )
+START_FILTERS: dict[ScriptedStart, Callable[[dict[str, Any]], bool]] = {
+    "fault": lambda row: row["fault"] != "none",
+    "any": lambda row: True,
+}
+
+# A policy's turn after a chat-completions request's messages: its text and its tool calls.
+TurnResolver = Callable[[list[dict[str, Any]]], tuple[str, list[dict[str, Any]]]]
 
 
-def select_fault_rows(rows: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
-    """The first ``count`` rows that start from an injected fault. Raises ValueError unless ``count`` is positive and
-    the rows hold that many."""
-    if count < 1:
-        raise ValueError(f"--num_examples {count}: play at least one row")
-    selected = [row for row in rows if row["fault"] != "none"][:count]
-    if len(selected) < count:
+def resolve_rerun_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """The rerun policy's turn after the assistant turns ``messages`` holds: its text and its tool calls, or, once its
+    rerun came back as a tool error, the answer that quotes the error. Raises IndexError once the script holds no turn
+    left."""
+    turn = sum(message.get("role") == "assistant" for message in messages)
+    if turn >= len(SCRIPTED_TURNS):
+        raise IndexError(f"the rerun policy plays {len(SCRIPTED_TURNS)} turns; the episode asked for turn {turn + 1}")
+    result = next((message["content"] for message in messages if message.get("tool_call_id") == _RERUN_CALL["id"]), "")
+    if result.startswith(TOOL_ERROR_PREFIX):
+        return f'No rerun has succeeded: the rerun call returned "{result}".', []
+    return SCRIPTED_TURNS[turn]
+
+
+POLICY_TURNS: dict[ScriptedPolicy, TurnResolver] = {"rerun": resolve_rerun_turn, "rules": resolve_repair_turn}
+
+
+def select_scripted_rows(rows: list[dict[str, Any]], start: ScriptedStart, count: int) -> list[dict[str, Any]]:
+    """The first ``count`` rows that ``start`` admits, or every one at ``count`` 0. Raises ValueError when ``count``
+    is negative, when ``start`` admits none of the rows, or when it admits fewer than ``count``."""
+    if count < 0:
+        raise ValueError(f"--num_examples {count}: pass how many rows to play, or 0 to play every one")
+    admitted = [row for row in rows if START_FILTERS[start](row)]
+    if not admitted:
         raise ValueError(
-            f"--num_examples {count}: the rows hold {len(selected)} that start from an injected fault; pass a "
-            f"smaller --num_examples"
+            f"--start {start} admits none of the {len(rows)} rows: pass another --start, or a --dataset holding rows "
+            f"it admits"
         )
-    return selected
+    if count > len(admitted):
+        raise ValueError(
+            f"--num_examples {count}: --start {start} admits {len(admitted)} of the {len(rows)} rows; pass "
+            f"--num_examples {len(admitted)} or fewer, or 0 to play every one"
+        )
+    return admitted[:count] if count else admitted
 
 
 def build_examples(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -62,18 +98,14 @@ def build_examples(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-async def scripted_completion(**request: Any) -> ChatCompletion:
-    """The scripted turn a chat-completions request asks for, the one after the assistant turns its messages hold, as
-    the chat completion a served model replies with. Raises IndexError once the script holds no turn left."""
-    turn = sum(message.get("role") == "assistant" for message in request["messages"])
-    if turn >= len(SCRIPTED_TURNS):
-        raise IndexError(
-            f"the scripted policy plays {len(SCRIPTED_TURNS)} turns; the episode asked for turn {turn + 1}"
-        )
-    text, tool_calls = SCRIPTED_TURNS[turn]
+async def scripted_completion(resolve_turn: TurnResolver, **request: Any) -> ChatCompletion:
+    """The turn ``resolve_turn`` takes after a chat-completions request's messages, as the chat completion a served
+    model replies with."""
+    messages = request["messages"]
+    text, tool_calls = resolve_turn(messages)
     return ChatCompletion.model_validate(
         {
-            "id": f"scripted-{turn}",
+            "id": f"scripted-{len(messages)}",
             "object": "chat.completion",
             "created": 0,
             "model": "scripted",
@@ -96,10 +128,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="SparkPilot rows as a local JSONL file (default: the eval rows the Spark service package ships).",
     )
     parser.add_argument(
+        "--policy",
+        choices=get_args(ScriptedPolicy),
+        default="rerun",
+        help="rerun reads the job's summary, reruns it unchanged and answers; rules repairs its config by the fixed "
+        "rules of repair_rules.py (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--start",
+        choices=get_args(ScriptedStart),
+        default="fault",
+        help="The rows to play from: fault, those that start from an injected fault; any, every row (default: "
+        "%(default)s).",
+    )
+    parser.add_argument(
         "--num_examples",
         type=int,
         default=1,
-        help="How many rows to play, the first that start from an injected fault (default: %(default)s).",
+        help="How many rows to play, the first that --start admits; 0 plays every one (default: %(default)s).",
     )
     parser.add_argument(
         "--env_kwargs",
@@ -118,11 +164,12 @@ def main(argv: list[str] | None = None) -> None:
     configure_cli_logging()
     args = parse_args(argv)
     with open(args.dataset, encoding="utf-8") as file:
-        rows = select_fault_rows([json.loads(line) for line in file if line.strip()], args.num_examples)
+        rows = [json.loads(line) for line in file if line.strip()]
+    rows = select_scripted_rows(rows, args.start, args.num_examples)
     env_kwargs = json.loads(args.env_kwargs)
     env = build_environment(_ENV_TYPE, env_kwargs)
     num_samples = 1
-    completions = types.SimpleNamespace(create=scripted_completion)
+    completions = types.SimpleNamespace(create=functools.partial(scripted_completion, POLICY_TURNS[args.policy]))
     client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=completions))
     try:
         results = asyncio.run(
@@ -140,6 +187,7 @@ def main(argv: list[str] | None = None) -> None:
     # No sampling setting reaches a scripted turn, so the line records none.
     meta = {
         "policy": "scripted",
+        "scripted_policy": args.policy,
         "env_type": _ENV_TYPE,
         "dataset": args.dataset,
         "max_turns": env.max_turns,
@@ -149,7 +197,7 @@ def main(argv: list[str] | None = None) -> None:
         "env_kwargs": env_kwargs,
     }
     count = write_trajectories_jsonl(args.save_trajectories, meta, results)
-    logger.info("Wrote %d scripted episodes to %s", count, args.save_trajectories)
+    logger.info("Wrote %d episodes of the %s policy to %s", count, args.policy, args.save_trajectories)
 
 
 if __name__ == "__main__":
