@@ -1,6 +1,6 @@
 """SparkPilot tools for an Async GRPO environment."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from math import isfinite
@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, CONTEXT_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
-from halo.environments.episodes.messages import Trajectory
+from halo.environments.episodes.messages import StepOutcome, Trajectory
 from halo.environments.protocols.native_tool_use import AsyncNativeToolUseEnvironment
 from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, ToolArgumentError, ToolParameter
 
@@ -21,6 +21,8 @@ _SPARK_JOB_ID_KEY = "spark_job_id"
 _SPARK_SESSION_ID_KEY = "spark_session_id"
 # Set when a tool call hit a SparkInfraError: the episode is graded invalid, not 0.
 _SPARK_INFRA_ERROR_KEY = "spark_infra_error"
+# Set when escalate succeeded: the turn's step ends the episode as completed.
+_SPARK_ESCALATED_KEY = "spark_escalated"
 # The client's outcome() of an ended episode; its name has no leading ``_``, so grading keeps it on the trajectory.
 SPARK_OUTCOME_KEY = "spark_outcome"
 
@@ -47,13 +49,15 @@ class SparkToolsClient(Protocol):
 
     async def rerun(self, *, job_id: str, session_id: str, idempotency_key: str) -> str: ...
 
+    async def escalate(self, *, job_id: str, session_id: str, reason: str) -> str: ...
+
     async def release(self, *, session_id: str) -> None: ...
 
     async def aclose(self) -> None: ...
 
     def outcome(self, *, job_id: str, session_id: str) -> Mapping[str, Any]:
         """The episode's result for the reward: at least ``final_correct`` (bool), ``final_job_wall_s`` and
-        ``best_job_wall_s`` (seconds or None)."""
+        ``best_job_wall_s`` (seconds or None); ``escalated`` and ``fixable`` (bool) when escalation is graded."""
         ...
 
 
@@ -67,8 +71,21 @@ class SparkInfraError(SparkToolError):
 
 
 def sparkpilot_score(outcome: Mapping[str, Any]) -> float:
-    """0 unless the last rerun succeeded with the correct result; then 0.5, plus up to 0.5 for its speed
-    relative to the best time any correct code and config reaches on this job."""
+    """A failed start: an escalation scores 1 when no code and config within the job's budget fixes it, else 0;
+    otherwise 0 unless the last rerun succeeded with the correct result, then 0.5 plus up to 0.5 for its speed
+    relative to the best time any correct code and config within the budget reaches. A slow start (``task`` is
+    ``"slow"``) already runs correctly, so only the time gained counts: 0.5 times the share of the gap between
+    the start cell's median time and the best that the last correct rerun closed, and 0 for an escalation."""
+    if outcome.get("task") == "slow":
+        start, best = outcome["start_cell_job_wall_s"], outcome["best_job_wall_s"]
+        if not start > best:
+            raise ValueError(f"a slow start must take longer than the best time, got {start} and {best}")
+        final = outcome.get("final_job_wall_s")
+        if outcome.get("escalated") or not outcome.get("final_correct") or not final:
+            return 0.0
+        return 0.5 * min(1.0, max(0.0, (start - final) / (start - best)))
+    if outcome.get("escalated"):
+        return 0.0 if outcome.get("fixable", True) else 1.0
     if not outcome.get("final_correct"):
         return 0.0
     best, final = outcome.get("best_job_wall_s"), outcome.get("final_job_wall_s")
@@ -127,6 +144,17 @@ def _validate_config_options(
     return validated
 
 
+def _validate_rewrite_options(rewrite_options: Sequence[str]) -> list[str]:
+    """Returns the names in order with duplicates dropped."""
+    names = list(dict.fromkeys(rewrite_options))
+    if "none" not in names:
+        raise ValueError("SparkPilot rewrite_options must include 'none', the original code")
+    for name in names:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"SparkPilot rewrite names must be nonempty strings, got {name!r}")
+    return names
+
+
 def _describe_config_option(key: str, option: SparkConfigOption) -> str:
     details = [option.description, f"type {option.value_type}"]
     if option.minimum is not None:
@@ -144,11 +172,15 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
         *,
         client_factory: Callable[[], SparkToolsClient],
         config_options: Mapping[str, SparkConfigOption],
+        rewrite_options: Sequence[str],
         **kwargs,
     ):
+        """``rewrite_options`` is every rewrite name of every job, ``'none'`` included; the client still refuses a
+        name off the active job's own menu."""
         if not callable(client_factory):
             raise TypeError("SparkPilot client_factory must be callable")
         self.config_options = _validate_config_options(config_options)
+        self.rewrite_options = _validate_rewrite_options(rewrite_options)
         super().__init__(tool_registry=self._build_tool_registry(), **kwargs)
         self.client = client_factory()
         missing_methods = [
@@ -160,6 +192,7 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
                 "set_config",
                 "apply_rewrite",
                 "rerun",
+                "escalate",
                 "release",
                 "aclose",
                 "outcome",
@@ -224,6 +257,7 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
                             name="rewrite",
                             type="string",
                             description="A rewrite name listed by get_summary, or 'none'.",
+                            enum=self.rewrite_options,
                         ),
                     ],
                     async_handler=self._apply_rewrite,
@@ -234,6 +268,21 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
                     name="rerun",
                     description="Rerun the current Spark job.",
                     async_handler=self._rerun,
+                )
+            )
+            .register(
+                NativeTool(
+                    name="escalate",
+                    description="Hand the job to a person and end the episode, when no change within the job's "
+                    "budget can make it produce its correct result.",
+                    parameters=[
+                        ToolParameter(
+                            name="reason",
+                            type="string",
+                            description="Why no fix within the budget exists, from the evidence gathered.",
+                        ),
+                    ],
+                    async_handler=self._escalate,
                 )
             )
         )
@@ -280,6 +329,16 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
                 trajectory.info[_SPARK_INFRA_ERROR_KEY] = str(e)
             raise
 
+    async def _step_single_async(
+        self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None
+    ) -> StepOutcome:
+        """Also ends the episode, completed, once escalate succeeded."""
+        outcome = await super()._step_single_async(trajectory, action, context)
+        if not outcome.done and outcome.trajectory.info.get(_SPARK_ESCALATED_KEY):
+            outcome.trajectory.info[COMPLETED_KEY] = True
+            return outcome._replace(done=True)
+        return outcome
+
     def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
         """Graded on the last rerun (sparkpilot_score); runs before the episode is released, so the client still
         holds its session. Every episode keeps the outcome the client gives under SPARK_OUTCOME_KEY, an unfinished
@@ -315,8 +374,6 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
         return await self._call(self.client.inspect_skew)
 
     async def _apply_rewrite(self, *, rewrite: str) -> str:
-        if not isinstance(rewrite, str) or not rewrite.strip():
-            raise ToolArgumentError("apply_rewrite: rewrite must be a nonempty string")
         return await self._call(self.client.apply_rewrite, rewrite=rewrite)
 
     async def _set_config(self, *, key: str, value: Any) -> str:
@@ -328,6 +385,13 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
 
     async def _rerun(self) -> str:
         return await self._call(self.client.rerun, idempotency_key=str(uuid4()))
+
+    async def _escalate(self, *, reason: str) -> str:
+        if not isinstance(reason, str) or not reason.strip():
+            raise ToolArgumentError("escalate: reason must be a nonempty string")
+        text = await self._call(self.client.escalate, reason=reason)
+        self.active_trajectory().info[_SPARK_ESCALATED_KEY] = True
+        return text
 
     def close(self) -> None:
         self._run_or_schedule(self.client.aclose())

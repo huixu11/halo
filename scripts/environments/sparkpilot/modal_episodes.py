@@ -47,6 +47,7 @@ from scripts.environments.sparkpilot.episode_run import (
     BACKENDS,
     EPISODES_SCRIPT,
     EVAL_ROWS,
+    JAVA_PACKAGE,
     PYSPARK_VERSION,
     REPORT_FILE,
     RUN_FILE,
@@ -82,8 +83,6 @@ from scripts.environments.sparkpilot.repository import (
 # The episodes need no GPU, so the Blackwell image runs them on a CPU-only container.
 HALO_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
-# The Java release the replay table was recorded on, which a live rerun's PySpark runs on.
-JAVA_PACKAGE = "openjdk-17-jre-headless"
 # This launcher's package, which Modal ships from the working tree.
 PACKAGE = "scripts.environments.sparkpilot"
 DEFAULT_GPU = "H100"
@@ -446,7 +445,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
     parser.add_argument(
         "--rows_per_job",
         type=int,
-        help=f"Eval rows played per job, the first that start from a config failure (default: {DEFAULT_ROWS_PER_JOB} "
+        help=f"Eval rows played per job and task, the first with no injected fault (default: {DEFAULT_ROWS_PER_JOB} "
         f"under --policy served; under --policy scripted, the rows --start and --num_examples select, which this "
         f"flag replaces).",
     )

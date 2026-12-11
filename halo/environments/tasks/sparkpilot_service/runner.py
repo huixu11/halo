@@ -7,6 +7,7 @@ CLI:
   python runner.py run --job agg_skew --config '{"spark.executor.memory":"512m"}' [--run-idx 0 --seed 0]
                        [--rewrite salt_keys] [--fault kill_executors]
   python runner.py local-grid --job agg_skew --limit 5 --out results/local.jsonl
+  python runner.py specs --job shuffle_agg --reps 3   # one JSON line per run of every variant and cell
 """
 
 import argparse
@@ -26,11 +27,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if __package__:  # imported from Halo
     from .eventlog import find_event_log, parse_event_log
-    from .grid import FAULTS, FIXED_CONF, GRID, REWRITES, all_cells, cell_id, record_id
+    from .grid import FAULTS, FIXED_CONF, GRID, REWRITES, all_cells, cell_id, record_id, variants
 else:  # run as a script
     sys.path.insert(0, HERE)
     from eventlog import find_event_log, parse_event_log
-    from grid import FAULTS, FIXED_CONF, GRID, REWRITES, all_cells, cell_id, record_id
+    from grid import FAULTS, FIXED_CONF, GRID, REWRITES, all_cells, cell_id, record_id, variants
 
 SCHEMA_VERSION = "0.2"
 MAX_ERR_CHARS = 1500
@@ -343,6 +344,10 @@ def main():
     r.add_argument("--keep-tmp", action="store_true")
     r.add_argument("--rewrite", default="none", help="a rewrite of the job from grid.REWRITES")
     r.add_argument("--fault", default="none", choices=("none", *FAULTS))
+    r.add_argument("--host", default="local", help="where the run ran, recorded in env.host")
+    sp = sub.add_parser("specs", help="print one JSON line per run of every variant and cell of the jobs")
+    sp.add_argument("--job", required=True, nargs="+")
+    sp.add_argument("--reps", type=int, default=3)
     g = sub.add_parser("local-grid", help="run part of the grid locally (sequential)")
     g.add_argument("--job", required=True)
     g.add_argument("--limit", type=int, default=5)
@@ -360,11 +365,20 @@ def main():
             a.scale,
             a.timeout,
             a.keep_tmp,
+            host=a.host,
             rewrite=a.rewrite,
             fault=a.fault,
         )
         _print_short(rec)
         print(json.dumps(rec, ensure_ascii=False))
+    elif a.cmd == "specs":
+        for job in a.job:
+            for rewrite in variants(job):
+                for cell in all_cells():
+                    for rep in range(a.reps):
+                        rid = record_id(job, cell["cell_id"], rep, rewrite)
+                        spec = {"job": job, "rewrite": rewrite, "run_idx": rep, "record_id": rid, **cell}
+                        print(json.dumps(spec))
     elif a.cmd == "local-grid":
         os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
         with open(a.out, "a") as f:

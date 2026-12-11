@@ -1,10 +1,13 @@
 """SparkToolsClient for Halo's SparkPilotEnvironment. Contract: API.md; record fields: SCHEMA.md.
 
-  job_id      a replay-table record_id of a failed run, "{job}|{cell_id}|r{run_idx}" (dataset column
-              `spark_job_id`): the immutable starting scenario, shared by every rollout of a GRPO group.
+  job_id      a replay-table record_id of a failed run, "{job}|{cell_id}|r{run_idx}", optionally followed by
+              "|budget:<executor memory>" (dataset column `spark_job_id`): the immutable starting scenario,
+              shared by every rollout of a GRPO group.
   session_id  one episode; all per-episode state is keyed by it.
   tools       get_summary, show_plan, inspect_skew, set_config, apply_rewrite (fixed menu,
-              grid.REWRITES), rerun.
+              grid.REWRITES), rerun, escalate.
+  budget      a cap on spark.executor.memory: set_config refuses more, and the best time and whether the job
+              can be fixed at all are taken within it; escalate is right exactly when it cannot.
   rerun       backend "replay": a recorded run of (job, current rewrite, current config), picked by
               (replay_seed, job_id, rerun number, rewrite, config) only -> reproducible.
               backend "live": runs Spark through runner.run_one.
@@ -39,6 +42,10 @@ class SparkReplayMiss(SparkInfraError):
     """Infra gap (unknown job, no recorded run or plan, Spark did not start), not the model's fault."""
 
 
+MEMORY_KEY = "spark.executor.memory"
+_BUDGET_MARK = "|budget:"
+
+
 # key -> (Halo value_type, description, choices). Exactly the grid: every reachable config is recorded.
 CONFIG_OPTIONS: dict[str, tuple[str, str, tuple]] = {
     "spark.executor.memory": ("string", "Heap of each executor JVM", ("512m", "1g", "2g")),
@@ -58,6 +65,26 @@ CONFIG_OPTIONS: dict[str, tuple[str, str, tuple]] = {
 }
 
 
+def memory_rank(memory: str) -> int:
+    """A grid memory value's place in ascending order; raises on a value off the grid."""
+    return GRID[MEMORY_KEY].index(memory)
+
+
+def scenario_id(record_id: str, memory_budget: Optional[str] = None) -> str:
+    """The job_id of a starting run under an executor-memory budget (None: no budget)."""
+    return record_id if memory_budget is None else f"{record_id}{_BUDGET_MARK}{memory_budget}"
+
+
+def parse_job_id(job_id: str) -> tuple[str, Optional[str]]:
+    """(record_id, memory budget or None) of a job_id; raises SparkReplayMiss on a budget off the grid."""
+    record_id, _, budget = job_id.partition(_BUDGET_MARK)
+    if not budget:
+        return record_id, None
+    if budget not in GRID[MEMORY_KEY]:
+        raise SparkReplayMiss(f"Unknown executor memory budget {budget!r} in Spark job {job_id!r}")
+    return record_id, budget
+
+
 def _as_grid(value: Any) -> str:
     return ("true" if value else "false") if type(value) is bool else str(value)
 
@@ -75,6 +102,10 @@ JOB_DESCRIPTIONS = {
     "collect_big": "Builds 1M rows (id + 128-char string) and collects them all back to the driver.",
     "broadcast_join": "Joins a 10M-row fact table with a 2M-row dimension table (two long string columns) "
     "on k, then counts and checksums the joined rows.",
+    "shuffle_agg": "Sums 8M events (key k, category c, value x) per (k, c), then per k, and checksums the "
+    "per-k totals.",
+    "small_dim_join": "Joins a 6M-row fact table (with a 64-char payload) with a 10k-row dimension table on k, "
+    "then counts and checksums the joined rows.",
 }
 
 
@@ -84,6 +115,11 @@ def halo_config_options() -> dict:
         k: SparkConfigOption(value_type=t, description=d, choices=() if t == "boolean" else c)
         for k, (t, d, c) in CONFIG_OPTIONS.items()
     }
+
+
+def halo_rewrite_options() -> list[str]:
+    """Every job's code variants, "none" first: the apply_rewrite enum."""
+    return list(dict.fromkeys(name for job in REWRITES for name in variants(job)))
 
 
 def to_rewrite(job: str, rewrite: Any) -> str:
@@ -148,17 +184,46 @@ class ReplayTable:
             if rewrite == "none":
                 sums[job].update(r["output_checksum"] for r in recs if r["status"] == "success")
         self.reference_checksum = {j: (c.most_common(1)[0][0] if c else None) for j, c in sums.items()}
-        self.best_job_wall_s: dict[str, Optional[float]] = dict.fromkeys(data)
-        for (job, _, _), recs in self.by_cell.items():
+        # Best median time of a cell that is correct in most of its runs, per job and executor-memory budget:
+        # None where no code and config within the budget fixes the job.
+        self.best_within_budget: dict[tuple[str, str], Optional[float]] = {
+            (job, budget): None for job in data for budget in GRID[MEMORY_KEY]
+        }
+        # Median time of each cell that is correct in most of its runs.
+        self.correct_cell_job_wall_s: dict[tuple[str, str, str], float] = {}
+        for (job, rewrite, cid), recs in self.by_cell.items():
             ok = [
                 r["job_wall_s"]
                 for r in recs
                 if r["status"] == "success" and r["output_checksum"] == self.reference_checksum[job]
             ]
-            if len(ok) * 2 > len(recs):  # the cell succeeds in most of its runs
-                m = statistics.median(ok)
-                best = self.best_job_wall_s[job]
-                self.best_job_wall_s[job] = m if best is None else min(best, m)
+            if len(ok) * 2 > len(recs):
+                m = self.correct_cell_job_wall_s[(job, rewrite, cid)] = statistics.median(ok)
+                rank = memory_rank(recs[0]["config"][MEMORY_KEY])
+                for budget in GRID[MEMORY_KEY][rank:]:
+                    best = self.best_within_budget[(job, budget)]
+                    self.best_within_budget[(job, budget)] = m if best is None else min(best, m)
+        self.best_job_wall_s: dict[str, Optional[float]] = {
+            job: self.best_within_budget[(job, GRID[MEMORY_KEY][-1])] for job in data
+        }
+
+    def start_task(self, start: dict) -> str:
+        """The start's task: slow when it ran correctly, failure otherwise."""
+        correct = start["status"] == "success" and start["output_checksum"] == self.reference_checksum[start["job"]]
+        return "slow" if correct else "failure"
+
+    def find_best_cell(self, job: str, budget: str) -> Optional[tuple[str, str]]:
+        """The (rewrite, cell id) of the first cell whose executor memory is within ``budget`` and whose median correct
+        time is ``job``'s ``best_within_budget`` there; None where no code and config within the budget fixes it.
+        Raises when no cell holds that time."""
+        best = self.best_within_budget[(job, budget)]
+        if best is None:
+            return None
+        for (cell_job, rewrite, cid), median in self.correct_cell_job_wall_s.items():
+            config = self.by_cell[(cell_job, rewrite, cid)][0]["config"]
+            if cell_job == job and median == best and memory_rank(config[MEMORY_KEY]) <= memory_rank(budget):
+                return rewrite, cid
+        raise RuntimeError(f"no cell of {job!r} within {budget} holds the best time {best} the replay table records")
 
     @classmethod
     def from_files(
@@ -240,6 +305,8 @@ class _Session:
     config_changes: int = 0
     rewrite_changes: int = 0
     spark_seconds: float = 0.0  # total_wall_s of the reruns, for max_spark_seconds
+    memory_budget: Optional[str] = None  # the highest spark.executor.memory set_config accepts
+    escalation: Optional[str] = None  # the reason escalate gave
 
     @property
     def job(self) -> str:
@@ -292,12 +359,22 @@ class ReplaySparkToolsClient:
         sid = session_id or _implicit_session_id(job_id)
         s = self._sessions.get(sid)
         if s is None:
-            start = self.table.by_record.get(job_id)
+            record_id, budget = parse_job_id(job_id)
+            start = self.table.by_record.get(record_id)
             if start is None:
                 raise SparkReplayMiss(f"Unknown Spark job {job_id!r}")
+            if budget is not None and memory_rank(start["config"][MEMORY_KEY]) > memory_rank(budget):
+                raise SparkReplayMiss(f"Spark job {job_id!r} starts above its own memory budget")
             rewrite = _variant(start)[0]
             s = self._sessions[sid] = _Session(
-                job_id, start, dict(start["config"]), rewrite, start, dict(start["config"]), rewrite
+                job_id,
+                start,
+                dict(start["config"]),
+                rewrite,
+                start,
+                dict(start["config"]),
+                rewrite,
+                memory_budget=budget,
             )
             if len(self._sessions) > self.MAX_SESSIONS:
                 self._sessions.popitem(last=False)
@@ -334,6 +411,11 @@ class ReplaySparkToolsClient:
         out, met = format_run(s.last_run)
         lines += ["  " + line for line in out + met]
         lines.append(self._budget_line(s))
+        if s.memory_budget is not None:
+            lines.append(
+                f"Memory budget: {MEMORY_KEY} at most {s.memory_budget}. If no code and config within it can make "
+                "the job produce its correct result, call escalate."
+            )
         lines.append("Rewrites (apply_rewrite):")
         lines.append("  none: the original code.")
         lines += [f"  {name}: {desc}" for name, desc in REWRITES[s.job].items()]
@@ -390,6 +472,8 @@ class ReplaySparkToolsClient:
     async def set_config(self, *, job_id: str, key: str, value: Any, session_id: Optional[str] = None) -> str:
         s = self._session(job_id, session_id)
         new, old = to_grid_value(key, value), s.config.get(key)
+        if key == MEMORY_KEY and s.memory_budget is not None and memory_rank(new) > memory_rank(s.memory_budget):
+            raise SparkToolError(f"set_config: {key} = {new} is over this job's memory budget of {s.memory_budget}")
         if new == old:
             return f"{key} is already {new}. Nothing changed."
         s.config[key] = new
@@ -441,6 +525,13 @@ class ReplaySparkToolsClient:
         tail = [] if rec["status"] == "success" else ["Call get_summary for the full metrics."]
         return "\n".join([head, *out, *tail])
 
+    async def escalate(self, *, job_id: str, reason: str, session_id: Optional[str] = None) -> str:
+        s = self._session(job_id, session_id)
+        if not isinstance(reason, str) or not reason.strip():
+            raise SparkToolError("escalate: reason must be a nonempty string")
+        s.escalation = reason.strip()
+        return "Escalated to the on-call engineer with your reason. The episode ends here."
+
     async def _run(self, s: _Session, config: dict[str, str], rewrite: str, n: int) -> dict:
         if self.backend == "live":
             return await self.live(s.job, config, rewrite, n, *self.table.data_params[s.job])
@@ -455,18 +546,23 @@ class ReplaySparkToolsClient:
         return recs[int(h, 16) % len(recs)]
 
     def outcome(self, *, job_id: str, session_id: Optional[str] = None) -> dict:
-        """Episode result for the reward; final_* describe the LAST rerun."""
+        """Episode result for the reward; final_* describe the LAST rerun, best_job_wall_s and fixable are taken
+        within the memory budget."""
         s = self._session(job_id, session_id)
         last = s.reruns[-1][1] if s.reruns else None
+        best = self.table.best_within_budget.get((s.job, s.memory_budget or GRID[MEMORY_KEY][-1]))
+        start_cell = (s.job, _variant(s.start)[0], s.start["cell_id"])
         return {
             "job_id": s.job_id,
             "job": s.job,
+            "task": self.table.start_task(s.start),
             "start_fault": _variant(s.start)[1],
             "reruns": len(s.reruns),
             "config_changes": s.config_changes,
             "rewrite_changes": s.rewrite_changes,
             "spark_seconds": round(s.spark_seconds, 3),
             "start_job_wall_s": s.start.get("job_wall_s"),
+            "start_cell_job_wall_s": self.table.correct_cell_job_wall_s.get(start_cell),
             "final_status": last and last["status"],
             "final_correct": bool(
                 last
@@ -476,7 +572,11 @@ class ReplaySparkToolsClient:
             "final_job_wall_s": last and last.get("job_wall_s"),
             "final_config": dict(s.last_run_config) if last else None,
             "final_rewrite": s.last_run_rewrite if last else None,
-            "best_job_wall_s": self.table.best_job_wall_s.get(s.job),
+            "best_job_wall_s": best,
+            "memory_budget": s.memory_budget,
+            "fixable": best is not None,
+            "escalated": s.escalation is not None,
+            "escalation_reason": s.escalation,
         }
 
     async def release(self, *, session_id: str) -> None:
@@ -547,7 +647,8 @@ def client_factory(
 # --------------------------------------------------------------------------- Halo registration
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 REPLAY_PATHS = tuple(
-    os.path.join(DATA_DIR, f"{name}.jsonl.gz") for name in ("replay", "replay_rewrites", "replay_faults")
+    os.path.join(DATA_DIR, f"{name}.jsonl.gz")
+    for name in ("replay", "replay_rewrites", "replay_faults", "replay_benchmarks")
 )
 PLANS_PATH = os.path.join(DATA_DIR, "plans.jsonl.gz")
 SKEW_PATH = os.path.join(DATA_DIR, "skew.jsonl")
@@ -579,4 +680,9 @@ def build_environment(
         max_reruns=max_reruns,
         max_spark_seconds=max_spark_seconds,
     )
-    return SparkPilotEnvironment(client_factory=factory, config_options=halo_config_options(), **env_config)
+    return SparkPilotEnvironment(
+        client_factory=factory,
+        config_options=halo_config_options(),
+        rewrite_options=halo_rewrite_options(),
+        **env_config,
+    )
