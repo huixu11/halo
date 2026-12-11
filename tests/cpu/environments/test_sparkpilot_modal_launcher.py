@@ -430,7 +430,16 @@ def test_the_backend_reaches_the_served_episodes_command_the_run_records(world, 
     world.run(*SERVED, "--backend", backend)
     for command in (world.call("parse")[0], world.call("episodes")[0]):
         assert json.loads(command[command.index("--env_kwargs") + 1]) == {"backend": backend}
-    assert world.record()["backend"] == backend
+    assert (world.record()["backend"], world.record()["replay_seed"]) == (backend, None)
+
+
+@pytest.mark.parametrize("flags", [SERVED, ("--policy", "scripted")], ids=["served", "scripted"])
+def test_a_replay_seed_reaches_the_episodes_env_kwargs_and_the_run_record(world, flags):
+    world.run(*flags, "--backend", "replay", "--replay_seed", "2")
+    commands = [world.call("episodes")[0], *([world.call("parse")[0]] if flags == SERVED else [])]
+    for command in commands:
+        assert json.loads(command[command.index("--env_kwargs") + 1]) == {"backend": "replay", "replay_seed": 2}
+    assert world.record()["replay_seed"] == 2
 
 
 def test_a_chat_template_ships_to_the_server_as_the_commit_stores_it(world):
@@ -788,6 +797,7 @@ def _hold_a_directory_whose_one_file_bears_its_name(world):
             "--scripted_minutes 241: the scripted episodes run from 1 to 240 minutes",
         ),
         (("--policy", "scripted", "--num_examples", "-1"), None, "--num_examples -1: pass how many eval rows to play"),
+        ((*SERVED, "--replay_seed", "1"), None, "--replay_seed 1: only --backend replay returns recorded runs"),
         (("--policy", "scripted", "--commit", "no-such-ref"), None, "--commit no-such-ref names no commit"),
         (SERVED, _drop_the_check, f"holds no {ACCEPTANCE_SCRIPT}: pass a --commit holding every script"),
         (SERVED, _change_the_launchers_directory, "differs from commit"),

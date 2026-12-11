@@ -1,0 +1,2 @@
+# SparkPilot rows check out with LF, the bytes whose SHA-256 a run records for its --dataset file.
+halo/environments/tasks/sparkpilot_service/data/*.jsonl text eol=lf

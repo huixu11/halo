@@ -452,6 +452,11 @@ def test_served_runs_beside_a_scripted_reference_are_held_to_the_first_served_ru
         ("system_prompt", "You fix Spark jobs.", ""),
         ("tools", TOOLS[:0], ""),
         ("env_kwargs", {"backend": "live"}, ': base {"backend": "replay"}, sft {"backend": "live"}'),
+        (
+            "env_kwargs",
+            {"backend": "replay", "replay_seed": 0},
+            ': base {"backend": "replay"}, sft {"backend": "replay", "replay_seed": 0}',
+        ),
     ],
 )
 def test_runs_of_another_environment_are_refused_naming_both_runs_and_the_field(tmp_path, capsys, field, value, shown):

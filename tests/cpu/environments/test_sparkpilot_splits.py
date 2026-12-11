@@ -1,14 +1,22 @@
 #!/usr/bin/env python
-"""SparkPilot splits that hold out whole jobs, faults or memory budgets, and the overlap report that measures how far
-eval rows repeat training rows, best fixes within each budget included, on the packaged replay table and rows."""
+"""SparkPilot splits that hold out whole jobs, faults or memory budgets, the frozen broadcast_join eval rows, and the
+overlap report that measures how far eval rows repeat training rows, best fixes within each budget included, on the
+packaged replay table and rows."""
 
+import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
 from halo.environments.tasks.sparkpilot_service import client as service
+from scripts.environments.sparkpilot.episode_run import select_rows
 from scripts.environments.sparkpilot_splits import holdout_split, overlap
 from scripts.environments.sparkpilot_splits.holdout_split import hold_out, parse_rule, read_rows
+from tests.common.repo import REPO_ROOT
+
+FROZEN_EVAL = Path(service.EVAL_PATH).with_name("sparkpilot_broadcast_join_heldout.eval.jsonl")
+SPARKPILOT_PAGE = REPO_ROOT / "agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md"
 
 
 @pytest.fixture(scope="module")
@@ -50,6 +58,23 @@ def test_a_rule_no_row_matches_and_a_row_in_both_splits_are_refused(packaged):
         hold_out(train, held_eval, [("job", "word_count")])
     with pytest.raises(ValueError, match="in both the training and the eval rows"):
         hold_out([*train, held_eval[0]], held_eval, [("job", "agg_skew")])
+
+
+def test_the_frozen_eval_rows_are_the_held_out_failed_starts_a_served_run_plays_and_the_page_names_their_hash(
+    packaged, tmp_path
+):
+    """The broadcast_join hold-out's failed starts with no injected fault, in the split's order and as the split writes
+    them, each of which a served run of the file plays: a change to the packaged rows, to the split or to the rows a
+    run selects fails here, as does a hash the SparkPilot page no longer names."""
+    _, held_eval = hold_out(*packaged, [("job", "broadcast_join")])
+    held = ("broadcast_join", "failure", "none")
+    played = [row for row in held_eval if (row["job"], row["task"], row["fault"]) == held]
+    assert len(played) == 324
+    written = tmp_path / "frozen.jsonl"
+    holdout_split.write_rows(str(written), played)
+    assert FROZEN_EVAL.read_bytes() == written.read_bytes()
+    assert select_rows(played, len(played)) == played
+    assert hashlib.sha256(FROZEN_EVAL.read_bytes()).hexdigest() in SPARKPILOT_PAGE.read_text(encoding="utf-8")
 
 
 def test_the_split_is_written_beside_the_packaged_file_names(tmp_path, capsys):

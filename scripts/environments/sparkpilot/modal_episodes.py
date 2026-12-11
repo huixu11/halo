@@ -7,10 +7,10 @@ from the repository root:
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy served --model <hub id or path> \\
         [--model_volume <modal volume>] [--chat_template <path in the commit>] [--hf_secret <modal secret>] \\
         [--dataset <jsonl>] [--rows_per_job <n>] [--server_minutes <n>] [--serve_args "<vllm serve flags>"] \\
-        [--episodes_args "<eval_env.py flags>"] [--backend live|replay] --output_dir <dir>
+        [--episodes_args "<eval_env.py flags>"] [--backend live|replay [--replay_seed <n>]] --output_dir <dir>
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--scripted_policy rerun|rules] \\
         [--dataset <jsonl>] [[--start fault|any] [--num_examples <n>] | --rows_per_job <n>] [--scripted_minutes <n>] \\
-        [--backend live|replay] --output_dir <dir>
+        [--backend live|replay [--replay_seed <n>]] --output_dir <dir>
 
 claims run.json in the output directory once its own checks pass and, under --policy served, the episodes command
 parses, before the server starts or an episode runs; a --num_examples the scripted rows cannot fill, or a --gpu or
@@ -441,6 +441,13 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
         help="The Spark service's backend: live runs Spark on every rerun, replay returns a run recorded on real "
         "Spark (default: %(default)s).",
     )
+    parser.add_argument(
+        "--replay_seed",
+        type=int,
+        help="Under --backend replay, the client's replay_seed, which picks the recorded run a rerun returns, passed "
+        "in the episodes' env_kwargs; runs that are compared pass the same one, or none (default: none, the client's "
+        "own).",
+    )
     parser.add_argument("--commit", default="HEAD", help="Commit whose code runs the episodes (default: %(default)s).")
     parser.add_argument(
         "--rows_per_job",
@@ -599,6 +606,12 @@ def main(*arguments: str) -> None:
                 f"--scripted_minutes {options.scripted_minutes}: the scripted episodes run from 1 to "
                 f"{MAX_SCRIPTED_MINUTES} minutes"
             )
+        if options.replay_seed is not None and options.backend != "replay":
+            raise ValueError(
+                f"--replay_seed {options.replay_seed}: only --backend replay returns recorded runs, which the seed "
+                f"picks among; --backend {options.backend} runs Spark on every rerun: pass --backend replay, or drop "
+                f"--replay_seed"
+            )
         commit = resolve_commit(options.commit)
         reject_missing_scripts(commit, [EPISODES_SCRIPT if served else SCRIPTED_SCRIPT, ACCEPTANCE_SCRIPT])
         reject_changed_files(commit, PurePosixPath(*PACKAGE.split(".")))
@@ -636,6 +649,8 @@ def main(*arguments: str) -> None:
     except (ValueError, OSError) as error:
         parser.error(str(error))
     env_kwargs = {"backend": options.backend}
+    if options.replay_seed is not None:
+        env_kwargs["replay_seed"] = options.replay_seed
     if served:
         build_command = functools.partial(
             build_episodes_command,
@@ -676,6 +691,7 @@ def main(*arguments: str) -> None:
         "chat_template": options.chat_template,
         "hf_secret": options.hf_secret,
         "backend": options.backend,
+        "replay_seed": options.replay_seed,
         "dataset": dataset,
         "episodes_image": {"base": HALO_IMAGE, "apt": [JAVA_PACKAGE], "pip": [f"pyspark=={PYSPARK_VERSION}"]},
         "server_image": VLLM_IMAGE if served else None,

@@ -28,7 +28,7 @@ def parse_rule(text: str) -> tuple[str, str]:
 
 
 def read_rows(path: str) -> list[dict[str, Any]]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
@@ -52,7 +52,8 @@ def hold_out(
 
 
 def write_rows(path: str, rows: Iterable[Mapping[str, Any]]) -> None:
-    with open(path, "w") as f:
+    # LF on every host, so a split's file hashes alike wherever it was written.
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
