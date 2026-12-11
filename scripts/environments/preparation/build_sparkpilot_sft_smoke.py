@@ -77,9 +77,13 @@ def append_call(messages, name, result, arguments=None):
 
 def main():
     train = read_rows(DATA / "sparkpilot_train.jsonl")
-    held = {(row["job"], row["start_cell_id"]) for row in read_rows(DATA / "sparkpilot_train.eval.jsonl")}
-    if held.intersection((row["job"], row["start_cell_id"]) for row in train):
-        raise ValueError("SparkPilot train and evaluation start cells overlap")
+    held = read_rows(DATA / "sparkpilot_train.eval.jsonl")
+    # The split holds out each task's start cells on their own, so one cell may start a failure in one split and a
+    # slow start in the other; a demo still never reruns onto any eval start cell.
+    held_starts = {(row["task"], row["job"], row["start_cell_id"]) for row in held}
+    if held_starts.intersection((row["task"], row["job"], row["start_cell_id"]) for row in train):
+        raise ValueError("SparkPilot train and evaluation start cells of one task overlap")
+    held_cells = {(row["job"], row["start_cell_id"]) for row in held}
     clean = defaultdict(list)
     records = {}
     for name in ("replay.jsonl.gz", "replay_faults.jsonl.gz"):
@@ -105,6 +109,8 @@ def main():
     random.Random(23).shuffle(train)
     counts, kinds, used, seen, output = Counter(), Counter(), set(), set(), []
     for scenario in train:
+        if scenario["task"] != "failure":
+            continue
         job, start_cell = scenario["job"], scenario["start_cell_id"]
         start = records[parse_job_id(scenario["spark_job_id"])[0]]
         failure = start["failure_type"]
@@ -122,7 +128,7 @@ def main():
         else:
             continue
         candidates = clean.get((job, tuple(sorted(config.items()))), [])
-        if not candidates or (job, candidates[0]["cell_id"]) in held:
+        if not candidates or (job, candidates[0]["cell_id"]) in held_cells:
             continue
         cell = candidates[0]["cell_id"]
         digest = hashlib.sha256(f"0|{start['record_id']}|1|{cell}".encode()).hexdigest()
