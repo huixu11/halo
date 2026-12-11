@@ -114,6 +114,12 @@ python scripts/environments/sparkpilot/scripted_episodes.py --policy rules --sta
 
 `--dataset` plays another split, such as `halo/environments/tasks/sparkpilot_service/data/sparkpilot_train.jsonl`.
 
+`scripts/environments/sparkpilot/rule_demonstrations.py` turns the rules' episodes on the training rows that start from a failure into SFT rows, with steps the rules never take where the budget stops them. Where the rules, read with no budget, would raise the executor memory past it, the episode raises the memory to the budget, then, with broadcast joins on, calls `show_plan` and turns them off when the plan shows a broadcast, then sets the most shuffle partitions and one core per executor, then applies each rewrite `get_summary` lists as giving the same result, rerunning after each change, and escalates once none is left. Each trainable assistant turn of an episode graded at least `--min_score` (0.5) becomes a row in `offline.py --sft-out`'s format, one file per job, beside a `summary.json` of the counts:
+
+```bash
+python scripts/environments/sparkpilot/rule_demonstrations.py --out_dir <new dir> [--limit <rows per job>]
+```
+
 ## End-to-end check
 
 The scripts in `scripts/environments/sparkpilot/` check the whole loop on Modal: the model calls a tool, the tool runs a Spark job, the result goes back to the model and the environment judges the episode. Run the launcher from the repository root on a host with git and a Modal client that is logged in; it imports no `halo` module, so the host needs no torch.
