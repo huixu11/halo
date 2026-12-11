@@ -32,7 +32,7 @@ count, model, sequence length, batch size, seed, repeats. Then one line per meas
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- [nvidia/Open-SWE-Traces](https://huggingface.co/datasets/nvidia/Open-SWE-Traces): general agent SFT rows, written by `scripts/environments/sparkpilot/open_swe_traces.py`.
 
 ## Limits
 
