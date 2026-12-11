@@ -1,6 +1,7 @@
 """Generate deterministic SparkPilot SFT smoke data from recorded train scenarios.
 
-Run from the repository root. The rule demos are for smoke tests, not evaluation.
+Run from the repository root. The rule demos are for smoke tests, not evaluation. A row carries its bare record id,
+so no memory budget limits its repair.
 """
 
 import gzip
@@ -9,6 +10,8 @@ import json
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from halo.environments.tasks.sparkpilot_service.client import parse_job_id
 
 # The Spark service package's data folder, by its path from the repository root.
 DATA = Path(*"halo.environments.tasks.sparkpilot_service".split("."), "data")
@@ -103,7 +106,7 @@ def main():
     counts, kinds, used, seen, output = Counter(), Counter(), set(), set(), []
     for scenario in train:
         job, start_cell = scenario["job"], scenario["start_cell_id"]
-        start = records[scenario["spark_job_id"]]
+        start = records[parse_job_id(scenario["spark_job_id"])[0]]
         failure = start["failure_type"]
         if counts[job] >= 85 or (job, start_cell) in used:
             continue

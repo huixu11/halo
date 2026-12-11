@@ -227,8 +227,8 @@ def replay(collect_holdout_pilot: bool = False) -> str:
     overall = json.loads(summary.read_text())["overall"]
     volume.commit()
     result = f"/{summary.relative_to(ROOT)}"
-    if overall["episodes"] != SCENARIOS or overall["graded"] != SCENARIOS or not overall["success_rate"]:
-        raise RuntimeError(f"Replay needs {SCENARIOS} graded episodes and at least one correct rerun. See {result}")
+    if overall["episodes"] != SCENARIOS or overall["graded"] != SCENARIOS or not overall["fixed_rate"]:
+        raise RuntimeError(f"Replay needs {SCENARIOS} graded episodes and at least one fixed. See {result}")
     return result
 
 

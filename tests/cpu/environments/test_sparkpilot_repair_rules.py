@@ -1,9 +1,11 @@
 #!/usr/bin/env python
 """SparkPilot's rule baseline: each rule sets a value set_config takes, ``find_repair`` takes the first rule whose
-signal its line of the report carries and whose value the config lacks, each turn and answer follows from the request's
-messages alone, and a cut tool result raises. On the replay backend the rules fix every training row with no code
-rewrite, first by the change its failure calls for or, when no rule names it, an unchanged rerun, and answer that no
-rerun has succeeded when one is refused; an unchanged rerun fixes no config failure whose cell records no success."""
+signal its line of the report carries and whose value the config lacks, an executor memory no higher than the budget,
+each turn and answer follows from the request's messages alone, and a cut tool result raises. On the replay backend the
+rules fix or escalate every training row within its memory budget with no code rewrite, first by the change its failure
+calls for or, when no rule has one, an unchanged rerun; they fix every row whose budget is the largest memory, escalate
+every row no change within its budget fixes, and answer that no rerun has succeeded when one is refused; an unchanged
+rerun fixes no config failure whose cell records no success."""
 
 import inspect
 import json
@@ -21,6 +23,7 @@ from halo.environments.tasks.sparkpilot_service.client import (
     TRAIN_PATH,
     ReplayTable,
     build_environment,
+    parse_job_id,
 )
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.rewards.terms import OBJECTIVE_REWARD_KEY
@@ -52,6 +55,8 @@ GET_SUMMARY = ("get_summary", {})
 RERUN = ("rerun", {})
 # The rules' answer once the last rerun failed and they have no change left to try.
 NOT_FIXED = "The job is not fixed: the last rerun still fails and the rules have no change left to try."
+# An executor-memory budget above OPEN's memory and below the memory rule's value.
+BUDGET = "1g"
 # The last resort's change as the rules' answer names it.
 LAST_RESORT_CHANGE = (
     f"{THRESHOLD} = -1, because the failure before this change left no rule a change to make and the episode's one "
@@ -101,8 +106,13 @@ def _rerun_result(*lines):
     return "\n".join(["Rerun #1 with code original, spark.executor.memory=512m, spark.executor.cores=4:", *lines])
 
 
-def _summary(config, *lines):
-    """get_summary's result as the Spark service words it: the job's ``config`` and its last run's ``lines``."""
+def _summary(config, *lines, budget=None):
+    """get_summary's result as the Spark service words it: the job's ``config``, its last run's ``lines`` and, when
+    ``budget`` is given, its executor-memory budget."""
+    stated = (
+        f"Memory budget: {MEMORY} at most {budget}. If no code and config within it can make the job produce its "
+        "correct result, call escalate."
+    )
     return "\n".join(
         [
             "Job: agg_skew. Groups 4M rows by k, then counts and checksums the result.",
@@ -112,6 +122,7 @@ def _summary(config, *lines):
             "Last run (initial run):",
             *(f"  {line}" for line in lines),
             "Reruns used: 0 of 8.",
+            *([stated] if budget else []),
         ]
     )
 
@@ -151,6 +162,18 @@ def test_find_repair_reads_the_last_run_get_summary_lists_indented():
     assert find_repair(_summary(OPEN, FAILED, LOST, HEAP), OPEN) == _rule_repair(MEMORY)
 
 
+@pytest.mark.parametrize("budget", CONFIG_OPTIONS[MEMORY][2][1:])
+def test_find_repair_raises_the_executor_memory_no_higher_than_the_budget(budget):
+    repair = find_repair(_rerun_result(FAILED, LOST, HEAP), OPEN, budget)
+    assert (repair.key, repair.value, repair.cause) == (MEMORY, budget, _rule_repair(MEMORY).cause)
+
+
+def test_find_repair_passes_over_the_memory_rule_once_the_config_holds_the_budget_and_no_other_rule_is_capped():
+    report = _rerun_result(FAILED, RESULTS, HEAP)
+    assert find_repair(report, OPEN, OPEN[MEMORY]) == _rule_repair(RESULT_SIZE)
+    assert find_repair(report, OPEN | {RESULT_SIZE: _rule_repair(RESULT_SIZE).value}, OPEN[MEMORY]) is None
+
+
 def _calls(messages):
     """Each tool call of ``messages`` as its name and arguments."""
     return [
@@ -165,8 +188,8 @@ def _play_rules(summary, runs, refusals=None, max_observation_chars=0):
     """The rules' episode against a Spark service whose get_summary returns ``summary``, whose set_config takes every
     value and whose reruns report the lines of ``runs`` in turn, but which answers each call of a tool ``refusals``
     names with the tool error it maps that tool to, each result cut to ``max_observation_chars`` as the environment
-    cuts it unless that is 0: its messages, the task first. Fails when the rules still call a tool at the environment's
-    turn limit."""
+    cuts it unless that is 0: its messages, the task first, up to the answer or an escalation, which ends the episode.
+    Fails when the rules still call a tool at the environment's turn limit."""
     messages = [{"role": "user", "content": "The Spark job failed. Fix it."}]
     runs, refusals = list(runs), refusals or {}
     for _ in range(SparkPilotEnvironment.DEFAULT_MAX_TURNS):
@@ -184,11 +207,15 @@ def _play_rules(summary, runs, refusals=None, max_observation_chars=0):
             result = f"Set {arguments['key']} = {arguments['value']}. It takes effect on the next rerun."
         elif name == "rerun":
             result = _rerun_result(*runs.pop(0))
+        elif name == "escalate":
+            result = "Escalated to the on-call engineer with your reason. The episode ends here."
         else:
             raise AssertionError(f"the rules called {name}")
         if max_observation_chars:
             result = truncate_text(result, max_observation_chars)
         messages.append({"role": "tool", "content": result, "name": name, "tool_call_id": call["id"]})
+        if name == "escalate":
+            return messages
     pytest.fail(
         f"the rules still call a tool after {SparkPilotEnvironment.DEFAULT_MAX_TURNS} turns: {_calls(messages)}"
     )
@@ -272,6 +299,22 @@ def test_the_job_is_given_up_once_the_last_resort_failed_too(lines):
     assert messages[-1]["content"] == NOT_FIXED
 
 
+def test_under_a_budget_the_memory_rule_raises_the_memory_to_the_budget_and_the_answer_names_it():
+    messages = _play_rules(_summary(OPEN, FAILED, LOST, HEAP, budget=BUDGET), [(SUCCEEDED,)])
+    assert _calls(messages) == [GET_SUMMARY, ("set_config", {"key": MEMORY, "value": BUDGET}), RERUN]
+    assert f"{MEMORY} = {BUDGET}, because {_rule_repair(MEMORY).cause}" in messages[-1]["content"]
+
+
+def test_under_a_budget_the_rules_escalate_where_they_would_answer_that_the_job_is_not_fixed():
+    """The memory at the budget leaves the memory rule no change, so the unchanged rerun and the last resort follow."""
+    messages = _play_rules(_summary(OPEN, FAILED, LOST, HEAP, budget=BUDGET), [(FAILED, LOST, HEAP)] * 3)
+    reason = f"Within the memory budget of {BUDGET}: {NOT_FIXED}"
+    raised = ("set_config", {"key": MEMORY, "value": BUDGET})
+    escalation = ("escalate", {"reason": reason})
+    assert _calls(messages) == [GET_SUMMARY, raised, RERUN, RERUN, _set_call(LAST_RESORT), RERUN, escalation]
+    assert messages[-2]["content"] == ""
+
+
 def test_the_last_resort_is_never_taken_when_the_config_already_holds_it():
     messages = _play_rules(_summary(OPEN | {THRESHOLD: LAST_RESORT.value}, FAILED, LOST), [(FAILED, LOST)])
     assert _calls(messages) == [GET_SUMMARY, RERUN]
@@ -347,10 +390,23 @@ def table():
     return ReplayTable.from_files(REPLAY_PATHS)
 
 
+def _start(table, row):
+    """The recorded run ``row`` starts from."""
+    return table.by_record[parse_job_id(row["spark_job_id"])[0]]
+
+
 @pytest.fixture(scope="module")
 def failures(train_rows, table):
     """The failure each training row's first run hit, as the replay table records it, by row id."""
-    return {row["spark_job_id"]: table.by_record[row["spark_job_id"]]["failure_type"] for row in train_rows}
+    return {row["spark_job_id"]: _start(table, row)["failure_type"] for row in train_rows}
+
+
+@pytest.fixture(scope="module")
+def budgets(train_rows):
+    """Each training row's executor-memory budget, by row id."""
+    budgets = {row["spark_job_id"]: parse_job_id(row["spark_job_id"])[1] for row in train_rows}
+    assert None not in budgets.values()
+    return budgets
 
 
 def _write_rows(path, rows):
@@ -377,36 +433,68 @@ def rules_episodes(tmp_path_factory):
     return _record_episodes(TRAIN_PATH, "rules", tmp_path_factory.mktemp("rules") / "trajectories.jsonl")
 
 
-def _assert_fixed_without_a_rewrite(record, failure):
-    """The rules' episode ended on their answer with its job fixed, and was graded on that fix, by calls that never
-    rewrite its code, the first after the summary the change ``failure`` calls for or, when no rule names ``failure``,
-    an unchanged rerun."""
+def _assert_fixed_or_escalated_without_a_rewrite(record, failure, memory_at_budget):
+    """The rules' episode ended with its job fixed or escalated, and was graded on that, by calls that never rewrite
+    its code and that the Spark service all took, so never set the memory past the budget; the first after the summary
+    is the change ``failure`` calls for or, when no rule names ``failure`` or the memory it calls for is at the budget
+    already, an unchanged rerun."""
     assert record[GENERATION_ERROR_KEY] is None
     info = record["info"]
     outcome = info[SPARK_OUTCOME_KEY]
-    assert info[COMPLETED_KEY] and outcome["final_correct"]
+    assert info[COMPLETED_KEY] and outcome["final_correct"] != outcome["escalated"]
     assert info[REWARD_COMPONENTS_KEY][OBJECTIVE_REWARD_KEY] == pytest.approx(sparkpilot_score(outcome))
+    results = [message["content"] for message in record["messages"] if message["role"] == "tool"]
+    assert not any(result.startswith(TOOL_ERROR_PREFIX) for result in results)
     calls = _calls(record["messages"])
-    assert {name for name, _ in calls} <= {"get_summary", "set_config", "rerun"}
+    assert {name for name, _ in calls} <= {"get_summary", "set_config", "rerun", "escalate"}
     first_change = FIRST_CHANGE.get(failure)
+    if first_change == MEMORY and memory_at_budget:
+        first_change = None
     name, arguments = calls[1]
     assert (name, arguments.get("key")) == (("rerun", None) if first_change is None else ("set_config", first_change))
 
 
-def test_the_rules_fix_every_training_row(train_rows, failures, rules_episodes, subtests):
+def test_the_rules_fix_or_escalate_every_training_row_within_its_budget(
+    train_rows, table, failures, budgets, rules_episodes, subtests
+):
     assert list(rules_episodes) == [row["spark_job_id"] for row in train_rows]
     # The rows hold every failure a rule names and at least one no rule names.
     assert set(FIRST_CHANGE) < set(failures.values())
-    for row_id, record in rules_episodes.items():
+    for row in train_rows:
+        row_id = row["spark_job_id"]
         with subtests.test(row_id):
-            _assert_fixed_without_a_rewrite(record, failures[row_id])
+            at_budget = _start(table, row)["config"][MEMORY] == budgets[row_id]
+            _assert_fixed_or_escalated_without_a_rewrite(rules_episodes[row_id], failures[row_id], at_budget)
+
+
+def test_the_rules_fix_every_training_row_whose_budget_is_the_largest_memory(budgets, rules_episodes):
+    largest = CONFIG_OPTIONS[MEMORY][2][-1]
+    outcomes = [rules_episodes[row_id]["info"][SPARK_OUTCOME_KEY] for row_id, b in budgets.items() if b == largest]
+    assert outcomes and all(outcome["final_correct"] for outcome in outcomes)
+
+
+def test_the_rules_escalate_every_row_no_change_within_its_budget_fixes_and_others_only_after_heap_failures(
+    failures, rules_episodes
+):
+    """An executor out of heap at the budget is the one failure the rules give up on that a change they never make,
+    such as fewer cores, more partitions or a rewrite, can fix."""
+    outcomes = {row_id: record["info"][SPARK_OUTCOME_KEY] for row_id, record in rules_episodes.items()}
+    unfixable = [outcome for outcome in outcomes.values() if not outcome["fixable"]]
+    assert unfixable and all(outcome["escalated"] for outcome in unfixable)
+    escalated = {row_id for row_id, outcome in outcomes.items() if outcome["escalated"]}
+    assert {failures[row_id] for row_id in escalated} == {"executor_oom"}
 
 
 def test_a_rerun_past_the_rerun_budget_ends_the_episode_on_the_answer_that_quotes_its_refusal(
     train_rows, rules_episodes, tmp_path, subtests
 ):
     """Under a budget of one rerun, the training rows the rules fix only on a later rerun."""
-    rows = [row for row in train_rows if rules_episodes[row["spark_job_id"]]["info"][SPARK_OUTCOME_KEY]["reruns"] > 1]
+    outcomes = {row_id: record["info"][SPARK_OUTCOME_KEY] for row_id, record in rules_episodes.items()}
+    rows = [
+        row
+        for row in train_rows
+        if outcomes[row["spark_job_id"]]["final_correct"] and outcomes[row["spark_job_id"]]["reruns"] > 1
+    ]
     assert rows
     dataset = _write_rows(tmp_path / "rows.jsonl", rows)
     episodes = _record_episodes(dataset, "rules", tmp_path / "budget.jsonl", REPLAY | {"max_reruns": 1})
@@ -446,7 +534,7 @@ def test_a_summary_cut_to_max_observation_chars_ends_the_episode_as_a_generation
 
 def _starting_cell(table, row):
     """The recorded runs of the code and config ``row``'s first run ran, which a rerun with no change replays."""
-    record = table.by_record[row["spark_job_id"]]
+    record = _start(table, row)
     return table.by_cell[(record["job"], record.get("rewrite") or "none", record["cell_id"])]
 
 

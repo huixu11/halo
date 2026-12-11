@@ -228,7 +228,7 @@ changes.
 | `jinja-templates/step3p7/step3.7-reasoning-effort.jinja` | `agent-docs/models/step3p7.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
 | `jinja-templates/laguna/laguna-reasoning-effort.jinja` | `agent-docs/models/laguna.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
 | `jinja-templates/lfm2/lfm2-reasoning-effort.jinja` | `agent-docs/models/lfm2.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
-| `jinja-templates/nemotron/nemotron-3.5-lightning.jinja`, `halo/environments/tasks/sparkpilot_service/offline.py`, `halo/environments/tasks/sparkpilot_service/evaluate.py` | `agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md` |
+| `jinja-templates/nemotron/nemotron-3.5-lightning.jinja`, `halo/environments/tasks/sparkpilot_service/offline.py`, `halo/environments/tasks/sparkpilot_service/evaluate.py`, `halo/environments/tasks/sparkpilot_service/spark_check.py` | `agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md` |
 | `jinja-templates/ling/ling-reasoning-effort.jinja` | `agent-docs/models/bailing.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
 | `examples/grpo/environmental/code-contests-judge/` | `agent-docs/training-methods/async-grpo/environments/tasks/code-contests/reward.md` |
 | `halo/environments/tools/web_search.py` | `agent-docs/training-methods/async-grpo/environments/tasks/qa-benchmarks.md`, `agent-docs/reference/configuration-reference.md` |

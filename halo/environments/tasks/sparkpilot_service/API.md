@@ -1,4 +1,4 @@
-# SparkPilot Spark service API (v0.4)
+# SparkPilot Spark service API (v0.5)
 
 Implements the `SparkToolsClient` protocol of `halo/environments/tasks/sparkpilot.py`. Copied from the
 spark-recorder project, which records the replay data on Modal; that project keeps the recorder (`modal_app.py`),
@@ -7,7 +7,7 @@ a demo and the real-Spark tests.
 - **Environment**: built-in type `sparkpilot` (§9), on the replay table packaged in `data/`.
 - **Client**: `client.ReplaySparkToolsClient`, two backends (§4): **replay** looks up the JSONL replay
   table (`SCHEMA.md`), no Spark needed; **live** runs Spark through `runner.run_one` on every rerun.
-- **Tools**: `get_summary`, `show_plan`, `inspect_skew`, `set_config`, `apply_rewrite`, `rerun` (§5).
+- **Tools**: `get_summary`, `show_plan`, `inspect_skew`, `set_config`, `apply_rewrite`, `rerun`, `escalate` (§5).
 - **Factory**: `client_factory(replay_paths, plans_path=None, skew_path=None, **client_kwargs)`; the table loads
   once per process, every environment actor gets its own client. Replay files may be gzipped (`.gz`).
 - **Reward**: `sparkpilot_score(client.outcome(...))` (§8).
@@ -16,11 +16,18 @@ a demo and the real-Spark tests.
 ## 1. `job_id`
 
 `job_id` is the **`record_id` of a failed starting run** in the replay table, e.g. `agg_skew|9bb72eafd5|r0`
-or, for a run with an injected fault, `agg_skew|29d1164737|fault:lose_shuffle_files|r0`.
+or, for a run with an injected fault, `agg_skew|29d1164737|fault:lose_shuffle_files|r0`, optionally followed by
+an **executor-memory budget**, `|budget:<512m|1g|2g>` (`client.scenario_id`, `client.parse_job_id`).
+
+- **Budget**: `set_config` refuses a `spark.executor.memory` above it, `get_summary` states it, and
+  `outcome()` takes `best_job_wall_s` and `fixable` within it. A start never sits above its own budget. No
+  budget is the same as the largest grid value. The dataset draws one budget per start by its record_id from
+  the grid values at or above its starting memory; `agg_skew` has no fix at 512m, so those starts are the ones
+  where `escalate` is right.
 
 - **Source**: `data/sparkpilot_train.jsonl` and `data/sparkpilot_train.eval.jsonl`, written by
   `python -m halo.environments.tasks.sparkpilot_service.dataset --replay <tables> --out <file>`: one row
-  `{"prompt", "spark_job_id", "job", "start_cell_id", "fault"}` per starting run. Put `spark_job_id` in the
+  `{"prompt", "spark_job_id", "job", "start_cell_id", "fault", "memory_budget"}` per starting run. Put `spark_job_id` in the
   training config's `context_fields`.
 - **Two kinds of start**, both with the original code:
   - **config failures**: failed or timed-out runs in cells that fail in most of their repeats, so a plain
@@ -79,7 +86,8 @@ All per-episode state (current config and rewrite, reruns, idempotency keys, bud
   - every episode gets `uuid4().hex` in `trajectory.info["spark_session_id"]`;
   - the 6 tool calls pass `session_id=`;
   - `_release_episode` calls `release(session_id=...)`;
-  - registers `inspect_skew` (no parameters) and `apply_rewrite` (parameter `rewrite: string`).
+  - registers `inspect_skew` (no parameters) and `apply_rewrite` (parameter `rewrite: string`, its enum every job's names and `none` from
+    `halo_rewrite_options()`).
 - **Without the patch**: `session_id` may be omitted. The client then stores an id on Halo's active
   trajectory under the same key. With no trajectory (scripts), the session is the job_id.
 - Sessions that are never released are evicted oldest-first beyond 100,000.
@@ -124,7 +132,7 @@ together. Runs with a fault are starting runs only; reruns never return one.
 
 ## 5. Methods
 
-The six tools are `async`, keyword-only, and return plain text that Halo passes to the model as the tool
+The seven tools are `async`, keyword-only, and return plain text that Halo passes to the model as the tool
 result. `session_id` is optional (§3).
 
 **Errors of every method** except `release` / `aclose`:
@@ -201,7 +209,8 @@ config; it takes effect on the next rerun. Returns `Set <key> = <new> (was <old>
 rerun.` or `<key> is already <value>. Nothing changed.` (not counted in `config_changes`).
 
 Errors (`SparkToolError`, shown to the model): `set_config: key '<key>' is not allowlisted`,
-`set_config: <key> must be <type>, got <type>`, `set_config: <key> must be one of (<values>)`.
+`set_config: <key> must be <type>, got <type>`, `set_config: <key> must be one of (<values>)`,
+`set_config: spark.executor.memory = <value> is over this job's memory budget of <budget>`.
 
 ### 5.5 `apply_rewrite(*, job_id, rewrite, session_id=None) -> str`
 
@@ -244,12 +253,18 @@ Errors:
 
 A job that fails, times out or gives a wrong result is a normal result, not an error.
 
-### 5.7 `release(*, session_id) -> None`, `aclose() -> None`
+### 5.7 `escalate(*, job_id, reason, session_id=None) -> str`
+
+`reason`: a non-empty string. Records the escalation for `outcome()` and returns `Escalated to the on-call engineer
+with your reason. The episode ends here.` The environment ends the episode, completed, after the turn that
+escalated. Error: `SparkToolError: escalate: reason must be a nonempty string`.
+
+### 5.8 `release(*, session_id) -> None`, `aclose() -> None`
 
 `release` drops a session (a missing one is fine). `aclose` closes the client; later calls raise
 `Spark service client is closed`. Neither raises.
 
-### 5.8 `outcome(*, job_id, session_id=None) -> dict` (sync, for the reward; not a tool)
+### 5.9 `outcome(*, job_id, session_id=None) -> dict` (sync, for the reward; not a tool)
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -263,7 +278,10 @@ A job that fails, times out or gives a wrong result is a normal result, not an e
 | `final_correct` | bool | The last rerun succeeded with the job's reference checksum (from the original code) |
 | `final_job_wall_s` | float\|None | Time of the last rerun |
 | `final_config`, `final_rewrite` | dict\|None, str\|None | Config and code of the last rerun |
-| `best_job_wall_s` | float\|None | Fastest median time over the job's correct cells (any rewrite) that succeed in most repeats |
+| `best_job_wall_s` | float\|None | Fastest median time over the job's correct cells (any rewrite) within the memory budget that succeed in most repeats |
+| `memory_budget` | str\|None | The job_id's budget |
+| `fixable` | bool | Some correct cell within the budget succeeds in most repeats (`best_job_wall_s` is not None) |
+| `escalated`, `escalation_reason` | bool, str\|None | `escalate` was called, and with what reason |
 
 The episode is judged on the **last** rerun, not the best: the model must leave the job on a working config.
 
@@ -295,15 +313,17 @@ The episode is judged on the **last** rerun, not the best: the model must leave 
 `SparkPilotEnvironment._grade_episode` reads `client.outcome(job_id=..., session_id=...)` of the finished episode
 (before the episode is released) and pays `sparkpilot_score(outcome)`:
 
-| Last rerun | Objective |
+| Ending | Objective |
 |---|---|
+| `escalate`, and no fix within the budget exists | 1 |
+| `escalate`, and a fix within the budget exists | 0 |
 | none, failed, or a wrong result (e.g. the `sample_rows` / `hash_values` traps) | 0 |
 | correct | 0.5 + 0.5 × min(1, `best_job_wall_s` / `final_job_wall_s`) |
 | correct, no best time to compare against | 0.5 |
 
 An episode that did not complete gets 0. An episode where a tool hit a `SparkInfraError`, or whose `outcome()` raises
-one, is graded invalid. `best_job_wall_s` comes from the whole table: the best time reachable with any config and
-correct rewrite.
+one, is graded invalid. `best_job_wall_s` comes from the whole table: the best time reachable with any config within
+the memory budget and any correct rewrite.
 
 ## 9. Registering in Halo
 

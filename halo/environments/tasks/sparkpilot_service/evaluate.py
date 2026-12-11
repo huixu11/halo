@@ -1,12 +1,7 @@
 """Evaluate a served policy on SparkPilot: run whole episodes on a dataset split, grade them as training does, and
-summarize correctness, score, Spark job time and tool use (calls, and the share that ran without an error), overall, per job and per starting fault.
-
-    python -m halo.environments.tasks.sparkpilot_service.evaluate --base-url http://localhost:8000/v1 \\
-        --model <served name> --out sparkpilot_eval.jsonl
-
-Each episode is one line of ``--out`` (appended; a rerun skips the episodes already there), and the summary goes to
-``<out>.summary.json`` and stdout. ``execution`` in the summary says what a rerun was: under the default ``replay``
-backend, a run recorded on real Spark, returned without running Spark; under ``live``, a real Spark run.
+summarize fixes, score, Spark job time, escalation and tool use, overall, per job and per starting fault. Records,
+resume and the summary's fields are described in
+agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md#evaluation.
 """
 
 import argparse
@@ -20,11 +15,20 @@ from statistics import mean
 from typing import Any
 
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY
+from halo.environments.episodes.messages import Trajectory
+from halo.environments.rollouts.episode_loop import describe_exception
 from halo.environments.tasks.sparkpilot import SparkInfraError, SparkPilotEnvironment, sparkpilot_score
 from halo.environments.tools.accounting import SUCCESSFUL_TOOL_CALLS_KEY, TOTAL_TOOL_CALLS_KEY
 
 from .client import EVAL_PATH, build_environment
-from .offline import Policy, openai_policy, require_distinct_job_ids
+from .offline import (
+    Policy,
+    is_request_fault,
+    openai_policy,
+    require_distinct_job_ids,
+    verify_run_settings,
+    watch_tool_parser,
+)
 
 EXECUTION = {
     "replay": "replay: each rerun returned a run recorded on real Spark; no Spark ran during the evaluation",
@@ -43,31 +47,14 @@ _OUTCOME_FIELDS = (
     "config_changes",
     "rewrite_changes",
     "spark_seconds",
+    "memory_budget",
+    "fixable",
+    "escalated",
 )
 
 
-async def run_episode(
-    env: SparkPilotEnvironment, row: dict[str, Any], policy: Policy, sample: int = 0
-) -> dict[str, Any]:
-    """One episode of ``row`` under ``policy``, graded as training grades it: ``score`` is the environment's grade
-    (``sparkpilot_score`` of a completed episode, else 0) and ``reward`` adds any shaping configured on it."""
-    record: dict[str, Any] = {
-        "spark_job_id": row["spark_job_id"],
-        "job": row.get("job"),
-        "fault": row.get("fault"),
-        "sample": sample,
-    }
-    tools = env.get_tools_schema()
-    (episode_id,), (step,) = await env.reset_async([row["prompt"]], [{"spark_job_id": row["spark_job_id"]}])
-    try:
-        while not step.done:
-            (turn,) = await policy(step.observation, tools, 1)
-            (step,) = await env.step_async([episode_id], [turn.content], [turn.step_context()])
-    except Exception as e:  # the policy server failed: record the episode as lost, keep evaluating
-        record["error"] = f"{type(e).__name__}: {e}"
-        env.cleanup([episode_id])
-        return record
-    trajectory = step.trajectory
+def _graded(env: SparkPilotEnvironment, trajectory: Trajectory, record: dict[str, Any]) -> dict[str, Any]:
+    """``record`` with the episode's counts, outcome fields and ``score``, as training grades the trajectory."""
     completed = bool(trajectory.info.get(COMPLETED_KEY))
     record.update(
         completed=completed,
@@ -85,9 +72,38 @@ async def run_episode(
     else:
         record.update({key: outcome.get(key) for key in _OUTCOME_FIELDS})
         record["score"] = sparkpilot_score(outcome) if completed and not record["invalid"] else 0.0
+    return record
+
+
+async def run_episode(
+    env: SparkPilotEnvironment, row: dict[str, Any], policy: Policy, sample: int = 0
+) -> dict[str, Any]:
+    """One episode of ``row`` under ``policy``, graded as training grades it: ``score`` is the environment's grade
+    (``sparkpilot_score`` of a completed episode, else 0) and ``reward`` adds any shaping configured on it. An episode
+    a request fault ended is graded unfinished and names the fault in ``request_fault``; one another policy error
+    ended holds only ``error``. An error the environment raises propagates."""
+    record: dict[str, Any] = {
+        "spark_job_id": row["spark_job_id"],
+        "job": row.get("job"),
+        "fault": row.get("fault"),
+        "sample": sample,
+    }
+    tools = env.get_tools_schema()
+    (episode_id,), (step,) = await env.reset_async([row["prompt"]], [{"spark_job_id": row["spark_job_id"]}])
+    try:
+        while not step.done:
+            try:
+                (turn,) = await policy(step.observation, tools, 1)
+            except Exception as e:  # the policy server failed: record the episode, keep evaluating
+                if not is_request_fault(e):
+                    record["error"] = describe_exception(e)
+                    return record
+                record["request_fault"] = describe_exception(e)
+                break
+            (step,) = await env.step_async([episode_id], [turn.content], [turn.step_context()])
+        return _graded(env, step.trajectory, record)
     finally:
         env.cleanup([episode_id])
-    return record
 
 
 def _mean(values: list[float]) -> float | None:
@@ -98,13 +114,21 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     graded = [r for r in records if "score" in r and not r.get("invalid")]
     correct = [r for r in graded if r.get("final_correct")]
     tool_calls = sum(r["tool_calls"] for r in graded)
+    fixable = [r for r in graded if r.get("fixable", True)]
+    unfixable = [r for r in graded if not r.get("fixable", True)]
     return {
         "episodes": len(records),
         "graded": len(graded),
         "lost": sum("error" in r and not r.get("invalid") for r in records),
         "invalid": sum(bool(r.get("invalid")) for r in records),
-        "success_rate": _mean([float(bool(r["final_correct"])) for r in graded]),
+        # Fixed: the last rerun was correct and the episode ended with a final answer, as the grade requires.
+        "fixed_rate": _mean([float(bool(r["final_correct"]) and r["completed"]) for r in graded]),
+        "request_faults": sum("request_fault" in r for r in graded),
         "completed_rate": _mean([float(r["completed"]) for r in graded]),
+        # Escalation is right exactly when no fix within the memory budget exists.
+        "unfixable": len(unfixable),
+        "escalation_recall": _mean([float(bool(r.get("escalated"))) for r in unfixable]),
+        "false_escalation_rate": _mean([float(bool(r.get("escalated"))) for r in fixable]),
         "mean_score": _mean([r["score"] for r in graded]),
         "mean_reward": _mean([r["reward"] for r in graded]),
         "mean_turns": _mean([r["turns"] for r in graded]),
@@ -123,7 +147,7 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 def summarize(records: Sequence[dict[str, Any]], *, backend: str = "replay") -> dict[str, Any]:
     """Overall, per-job and per-starting-fault summaries; rates and means are over graded episodes (neither lost to
-    a policy error nor graded invalid)."""
+    a policy error nor graded invalid). An episode a request fault ended is graded, unfinished."""
     by_job, by_fault = defaultdict(list), defaultdict(list)
     for record in records:
         by_job[record.get("job")].append(record)
@@ -153,10 +177,13 @@ async def evaluate(
     env: SparkPilotEnvironment | None = None,
     samples: int = 1,
     concurrency: int = 16,
+    settings: dict[str, Any],
 ) -> dict[str, Any]:
     """Run ``samples`` episodes per row, appending each to ``out_path`` and skipping those already there (a lost
-    episode is retried); writes and returns the summary of every episode in the file."""
+    episode is retried); writes and returns the summary of every episode in the file. ``settings`` describes the run
+    (``verify_run_settings``)."""
     require_distinct_job_ids(rows)
+    verify_run_settings(out_path, settings)
     env = env or build_environment()
     kept = [r for r in _read(out_path) if "score" in r or r.get("invalid")]
     if len(kept) != len(_read(out_path)):  # drop lost episodes so they rerun
@@ -195,6 +222,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--request-timeout", type=float, default=300.0, help="Seconds a policy request may take")
     parser.add_argument(
         "--env-kwargs", type=json.loads, default={}, help='JSON for build_environment, e.g. {"backend": "live"}'
     )
@@ -204,9 +232,20 @@ def main() -> None:
         rows = [json.loads(line) for line in f if line.strip()]
     if args.limit is not None:
         rows = random.Random(args.seed).sample(rows, min(args.limit, len(rows)))
-    policy = openai_policy(
-        args.base_url, args.model, api_key=args.api_key, temperature=args.temperature, max_tokens=args.max_tokens
+    policy = watch_tool_parser(
+        openai_policy(
+            args.base_url,
+            args.model,
+            api_key=args.api_key,
+            temperature=args.temperature,
+            max_tokens=args.max_tokens,
+            request_timeout=args.request_timeout,
+        )
     )
+    settings = {
+        key: getattr(args, key)
+        for key in ("model", "dataset", "limit", "seed", "temperature", "max_tokens", "env_kwargs")
+    }
     summary = asyncio.run(
         evaluate(
             rows,
@@ -215,6 +254,7 @@ def main() -> None:
             env=build_environment(**args.env_kwargs),
             samples=args.samples,
             concurrency=args.concurrency,
+            settings=settings,
         )
     )
     print(json.dumps(summary, indent=2))

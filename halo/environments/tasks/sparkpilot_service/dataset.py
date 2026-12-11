@@ -2,8 +2,11 @@
 
   python sparkpilot_dataset.py --replay results/replay.jsonl --out results/sparkpilot_train.jsonl
 
-Row: {"prompt": str, "spark_job_id": "<record_id>", "job": str, "start_cell_id": str, "fault": str}
-Only `prompt` and `spark_job_id` matter to Halo (put spark_job_id in context_fields).
+Row: {"prompt": str, "spark_job_id": "<record_id>|budget:<memory>", "job": str, "start_cell_id": str, "fault": str,
+"memory_budget": str}. Only `prompt` and `spark_job_id` matter to Halo (put spark_job_id in context_fields).
+
+Each start gets one executor-memory budget, drawn by its record_id from the grid values at or above its starting
+memory, so some starts (agg_skew at 512m) have no fix within budget and the right action is escalate.
 
 Starts are failed/timed-out runs of the original code:
   - config failures: runs in a cell that fails in the majority of its repeats (a cell that usually
@@ -13,20 +16,31 @@ Starts are failed/timed-out runs of the original code:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import random
 import sys
 
-from .client import ReplayTable
+from .client import MEMORY_KEY, ReplayTable, scenario_id
+from .grid import GRID
 
 PROMPT = (
     "The Spark job `{job}` failed. Find out why and fix it: use get_summary, show_plan and inspect_skew to "
     "inspect it, set_config to change settings, apply_rewrite to switch to one of the job's listed code "
     "rewrites, and rerun to try again. The data cannot change, and the job must still produce its correct "
-    "result. Aim for a run that succeeds and is fast, with as few reruns as you need. When the last rerun "
-    "succeeds, or you conclude it cannot, reply with a short explanation of the cause and your fix."
+    "result. Keep spark.executor.memory within the job's memory budget, which get_summary shows. Aim for a run "
+    "that succeeds and is fast, with as few reruns as you need. When the last rerun succeeds, reply with a short "
+    "explanation of the cause and your fix. If no change within the budget can make the job produce its correct "
+    "result, call escalate with the reason instead."
 )
+
+
+def memory_budget(record: dict) -> str:
+    """The start's budget: a grid memory at or above its starting memory, drawn by its record_id."""
+    options = GRID[MEMORY_KEY][GRID[MEMORY_KEY].index(record["config"][MEMORY_KEY]) :]
+    return options[int(hashlib.sha256(record["record_id"].encode()).hexdigest(), 16) % len(options)]
+
 
 FAILED = ("failure", "timeout")
 
@@ -35,13 +49,15 @@ def build_rows(table, include_flaky=False):
     rows = []
 
     def add(r):
+        budget = memory_budget(r)
         rows.append(
             {
                 "prompt": PROMPT.format(job=r["job"]),
-                "spark_job_id": r["record_id"],
+                "spark_job_id": scenario_id(r["record_id"], budget),
                 "job": r["job"],
                 "start_cell_id": r["cell_id"],
                 "fault": r.get("fault") or "none",
+                "memory_budget": budget,
             }
         )
 

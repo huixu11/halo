@@ -19,6 +19,8 @@ EVAL_ROWS = PurePosixPath(*_SPARK_SERVICE_PACKAGE.split("."), "data", "sparkpilo
 BACKENDS = ("live", "replay")
 # The release the replay table was recorded on, so a live rerun's time compares with the recorded best.
 PYSPARK_VERSION = "4.1.4"
+# The Java release the replay table was recorded on, which a live rerun's PySpark runs on.
+JAVA_PACKAGE = "openjdk-17-jre-headless"
 # A turn's generation cap. A request asking for more than the served context has left is refused, which ends the
 # episode there, so the cap stays well under the context the server holds.
 TURN_MAX_TOKENS = 4096

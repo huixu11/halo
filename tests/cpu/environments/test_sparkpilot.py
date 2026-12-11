@@ -56,6 +56,11 @@ class FakeSparkClient:
         self.sessions.append(session_id)
         return "rerun"
 
+    async def escalate(self, *, job_id, session_id, reason):
+        self.calls.append(("escalate", job_id, reason))
+        self.sessions.append(session_id)
+        return "escalated"
+
     async def release(self, *, session_id):
         self.released.append(session_id)
 
@@ -65,6 +70,9 @@ class FakeSparkClient:
     def outcome(self, *, job_id, session_id):
         self.calls.append(("outcome", job_id))
         return self.outcomes.get(session_id, {"final_correct": False})
+
+
+REWRITE_OPTIONS = ("none", "salt_keys")
 
 
 @pytest.fixture
@@ -93,15 +101,26 @@ def test_sparkpilot_tools_use_episode_job_and_validate_config(spark_config_optio
         env = SparkPilotEnvironment(
             client_factory=lambda: client,
             config_options=spark_config_options,
+            rewrite_options=REWRITE_OPTIONS,
         )
         episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
         tool_names = [tool["function"]["name"] for tool in env.get_tools_schema()]
         config_schema = next(tool for tool in env.get_tools_schema() if tool["function"]["name"] == "set_config")
         properties = config_schema["function"]["parameters"]["properties"]
 
-        assert tool_names == ["get_summary", "show_plan", "inspect_skew", "set_config", "apply_rewrite", "rerun"]
+        assert tool_names == [
+            "get_summary",
+            "show_plan",
+            "inspect_skew",
+            "set_config",
+            "apply_rewrite",
+            "rerun",
+            "escalate",
+        ]
         assert "job_id" not in properties
         assert properties["key"]["enum"] == ["batch_size"]
+        rewrite_schema = next(tool for tool in env.get_tools_schema() if tool["function"]["name"] == "apply_rewrite")
+        assert rewrite_schema["function"]["parameters"]["properties"]["rewrite"]["enum"] == ["none", "salt_keys"]
         assert "maximum 16" in properties["key"]["description"]
 
         async def invoke(name, arguments=None):
@@ -133,9 +152,9 @@ def test_sparkpilot_tools_use_episode_job_and_validate_config(spark_config_optio
         assert await invoke("inspect_skew") == "skew"
         assert await invoke("apply_rewrite", {"rewrite": "salt_keys"}) == "rewritten"
         assert client.calls[4:] == [("inspect_skew", "job-17"), ("apply_rewrite", "job-17", "salt_keys")]
-        await invoke("apply_rewrite", {"rewrite": ""})
+        await invoke("apply_rewrite", {"rewrite": "repartition_by_key"})
         assert len(client.calls) == 6
-        assert "nonempty string" in env.get_trajectories(episode_ids)[0].messages[-1].content
+        assert "must be one of none, salt_keys" in env.get_trajectories(episode_ids)[0].messages[-1].content
 
         env.close()
         await asyncio.sleep(0)
@@ -149,7 +168,9 @@ def test_sparkpilot_rollouts_of_one_row_get_their_own_sessions(spark_config_opti
 
     async def run():
         client = FakeSparkClient()
-        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+        env = SparkPilotEnvironment(
+            client_factory=lambda: client, config_options=spark_config_options, rewrite_options=REWRITE_OPTIONS
+        )
         episode_ids, _ = await env.reset_async(["Run this job"] * 2, [{"spark_job_id": "job-17"}] * 2)
         await env.step_async(
             episode_ids,
@@ -168,7 +189,9 @@ def test_sparkpilot_rollouts_of_one_row_get_their_own_sessions(spark_config_opti
 
 def test_sparkpilot_rejects_missing_job_id_and_invalid_client(spark_config_options):
     client = FakeSparkClient()
-    env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+    env = SparkPilotEnvironment(
+        client_factory=lambda: client, config_options=spark_config_options, rewrite_options=REWRITE_OPTIONS
+    )
     with pytest.raises(ValueError, match="spark_job_id"):
         env.reset(["Run this job"], [{}])
 
@@ -179,6 +202,14 @@ def test_sparkpilot_rejects_missing_job_id_and_invalid_client(spark_config_optio
         SparkPilotEnvironment(
             client_factory=InvalidClient,
             config_options=spark_config_options,
+            rewrite_options=REWRITE_OPTIONS,
+        )
+
+
+def test_sparkpilot_rewrite_options_must_name_the_original_code(spark_config_options):
+    with pytest.raises(ValueError, match="must include 'none'"):
+        SparkPilotEnvironment(
+            client_factory=FakeSparkClient, config_options=spark_config_options, rewrite_options=("salt_keys",)
         )
 
 
@@ -189,6 +220,7 @@ def test_sparkpilot_registration_builds_per_actor_environment(isolated_registry,
         lambda config: SparkPilotEnvironment(
             client_factory=lambda: client,
             config_options=spark_config_options,
+            rewrite_options=REWRITE_OPTIONS,
             **config,
         ),
         override=True,
@@ -207,6 +239,7 @@ def test_sparkpilot_api_errors_are_reported_as_tool_errors(spark_config_options)
         env = SparkPilotEnvironment(
             client_factory=FailingClient,
             config_options=spark_config_options,
+            rewrite_options=REWRITE_OPTIONS,
         )
         episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
         await env.step_async(
@@ -227,10 +260,44 @@ def test_sparkpilot_score_pays_a_correct_last_rerun_by_its_speed():
     assert sparkpilot_score({"final_correct": True, "final_job_wall_s": 6.0, "best_job_wall_s": None}) == 0.5
 
 
+def test_sparkpilot_score_pays_escalation_only_without_a_fix_within_budget():
+    assert sparkpilot_score({"escalated": True, "fixable": False, "final_correct": False}) == 1.0
+    assert sparkpilot_score({"escalated": True, "fixable": True, "final_correct": True, "final_job_wall_s": 3.0}) == 0
+    assert sparkpilot_score({"escalated": False, "fixable": False, "final_correct": False}) == 0.0
+
+
+def test_sparkpilot_escalate_ends_the_episode_completed(spark_config_options):
+    async def run():
+        client = FakeSparkClient()
+        env = SparkPilotEnvironment(
+            client_factory=lambda: client, config_options=spark_config_options, rewrite_options=REWRITE_OPTIONS
+        )
+        (episode_id,), _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-3"}])
+        session_id = env.get_trajectories([episode_id])[0].info["spark_session_id"]
+        client.outcomes[session_id] = {"escalated": True, "fixable": False, "final_correct": False}
+
+        (step,) = await env.step_async([episode_id], [""], [{"tool_calls": [_tool_call("escalate", {"reason": " "})]}])
+        assert not step.done, "an escalation without a reason is refused and the episode goes on"
+        assert ("escalate", "job-3", " ") not in client.calls
+
+        (step,) = await env.step_async(
+            [episode_id], [""], [{"tool_calls": [_tool_call("escalate", {"reason": "needs more memory"})]}]
+        )
+        assert step.done and step.trajectory.info[COMPLETED_KEY]
+        assert ("escalate", "job-3", "needs more memory") in client.calls
+        assert env._grade_episode(step.trajectory).objective == 1.0
+        env.close()
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+
+
 def test_sparkpilot_grades_each_episode_by_its_own_outcome(spark_config_options):
     async def run():
         client = FakeSparkClient()
-        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+        env = SparkPilotEnvironment(
+            client_factory=lambda: client, config_options=spark_config_options, rewrite_options=REWRITE_OPTIONS
+        )
         episode_ids, _ = await env.reset_async(["Run this job"] * 2, [{"spark_job_id": "job-17"}] * 2)
         fixed, unfixed = env.get_trajectories(episode_ids)
         client.outcomes[fixed.info["spark_session_id"]] = {
@@ -258,7 +325,9 @@ def test_sparkpilot_infra_error_makes_the_episode_invalid(spark_config_options):
             raise SparkInfraError("No recorded run for this job.")
 
     async def run():
-        env = SparkPilotEnvironment(client_factory=MissingJobClient, config_options=spark_config_options)
+        env = SparkPilotEnvironment(
+            client_factory=MissingJobClient, config_options=spark_config_options, rewrite_options=REWRITE_OPTIONS
+        )
         episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
         await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("get_summary")]}])
         trajectory = env.get_trajectories(episode_ids)[0]
@@ -278,7 +347,9 @@ def test_sparkpilot_keeps_a_finished_episodes_outcome_through_the_eval_record(sp
 
     async def run():
         client = FakeSparkClient()
-        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+        env = SparkPilotEnvironment(
+            client_factory=lambda: client, config_options=spark_config_options, rewrite_options=REWRITE_OPTIONS
+        )
         episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
         client.outcomes[env.get_trajectories(episode_ids)[0].info["spark_session_id"]] = _FIXED_OUTCOME
         await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("rerun")]}])
@@ -295,7 +366,12 @@ def test_sparkpilot_keeps_the_outcome_of_an_episode_cut_off_unfinished(spark_con
 
     async def run():
         client = FakeSparkClient()
-        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options, max_turns=1)
+        env = SparkPilotEnvironment(
+            client_factory=lambda: client,
+            config_options=spark_config_options,
+            rewrite_options=REWRITE_OPTIONS,
+            max_turns=1,
+        )
         episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
         client.outcomes[env.get_trajectories(episode_ids)[0].info["spark_session_id"]] = _FIXED_OUTCOME
         (step,) = await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("rerun")]}])
@@ -321,7 +397,7 @@ async def _grade(config_options, *, completed, infra_error, outcome):
                 raise outcome
             return outcome
 
-    env = SparkPilotEnvironment(client_factory=Client, config_options=config_options)
+    env = SparkPilotEnvironment(client_factory=Client, config_options=config_options, rewrite_options=REWRITE_OPTIONS)
     episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
     await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("get_summary")]}])
     (trajectory,) = env.get_trajectories(episode_ids)

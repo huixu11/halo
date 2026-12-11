@@ -102,12 +102,12 @@ def test_importing_the_launcher_loads_its_own_package_beside_the_standard_librar
     )
 
 
-def test_of_its_package_the_launcher_alone_imports_modal():
+def test_of_its_package_the_launchers_alone_import_modal():
     """The CPU tests import the package's other modules, and no test imports Modal."""
     importers = sorted(
         path.name for path in REPO_ROOT.joinpath(*PACKAGE.split(".")).glob("*.py") if _imports_modal(path)
     )
-    assert importers == [f"{LAUNCHER.rpartition('.')[2]}.py"]
+    assert importers == [f"{LAUNCHER.rpartition('.')[2]}.py", "modal_training.py"]
 
 
 def test_the_launcher_holds_no_text_that_lists_it_as_a_halo_run_tool():

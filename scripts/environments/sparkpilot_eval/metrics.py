@@ -1,5 +1,5 @@
-"""The SparkPilot report card: five separate measures of a set of episodes (fixed or not, wrong results, speed,
-resources, reruns and tool calls), the run's own training score, and a composite score with the weights of the
+"""The SparkPilot report card: five separate measures of a set of episodes (fixed, escalated or not, wrong results,
+speed, resources, reruns and tool calls), the run's own training score, and a composite score with the weights of the
 team plan's reward (section 7.4), each with a bootstrap interval and by job and by what made the job fail."""
 
 from __future__ import annotations
@@ -11,10 +11,14 @@ from collections.abc import Callable, Sequence
 from scripts.environments.sparkpilot_eval.episode_outcomes import EpisodeOutcome, smallest_executor_resource
 
 FIXED = "fixed"
+# An escalation of a job that no code and config within its memory budget fixes: the right call.
+ESCALATED = "escalated"
 WRONG_RESULT = "wrong_result"
 UNFINISHED = "unfinished"
 NOT_FIXED = "not_fixed"
-ENDINGS = (FIXED, WRONG_RESULT, UNFINISHED, NOT_FIXED)
+# An escalation of a job that a change within its memory budget fixes.
+FALSE_ESCALATION = "false_escalation"
+ENDINGS = (FIXED, ESCALATED, WRONG_RESULT, UNFINISHED, NOT_FIXED, FALSE_ESCALATION)
 # Correctness, performance, efficiency, tool use: the team plan's first reward weights, to be tuned on results.
 COMPOSITE_WEIGHTS = {"correct": 0.45, "performance": 0.30, "efficiency": 0.15, "tool_use": 0.10}
 BOOTSTRAP_RESAMPLES = 1000
@@ -27,7 +31,10 @@ Statistic = Callable[[Sequence[EpisodeOutcome]], float | None]
 
 
 def ending(episode: EpisodeOutcome) -> str:
-    """How the episode ended; exactly one of ``ENDINGS``. ``FIXED`` is the endings the training score pays."""
+    """How the episode ended; exactly one of ``ENDINGS``. ``FIXED`` and ``ESCALATED`` are the endings the training
+    score pays."""
+    if episode.escalated:
+        return FALSE_ESCALATION if episode.fixable else ESCALATED
     if episode.final_correct:
         return FIXED if episode.completed else UNFINISHED
     return WRONG_RESULT if episode.final_status == "success" else NOT_FIXED
@@ -59,8 +66,11 @@ def efficiency(episode: EpisodeOutcome) -> float:
 
 
 def composite_score(episode: EpisodeOutcome) -> float | None:
-    """0 unless the episode is fixed: a wrong or missing result earns nothing from speed or thrift. ``None`` for a
-    fixed episode whose speed ratio or tool accuracy is unknown: the score is not reported with a part left out."""
+    """1 for a right escalation, as the training score pays it; else 0 unless the episode is fixed: a wrong or missing
+    result earns nothing from speed or thrift. ``None`` for a fixed episode whose speed ratio or tool accuracy is
+    unknown: the score is not reported with a part left out."""
+    if ending(episode) == ESCALATED:
+        return 1.0
     if ending(episode) != FIXED:
         return 0.0
     performance, tool_use = speed_ratio(episode), tool_call_accuracy(episode)
@@ -184,9 +194,11 @@ def format_report(cards: dict[str, dict[str, dict[str, object]]]) -> str:
     columns = (
         ("n", "n"),
         ("fixed", "fixed_rate"),
+        ("escalated", "escalated_rate"),
         ("wrong result", "wrong_result_rate"),
         ("unfinished", "unfinished_rate"),
         ("not fixed", "not_fixed_rate"),
+        ("false escalation", "false_escalation_rate"),
         ("speed ratio", "speed_ratio"),
         ("resource", "resource"),
         ("reruns", "reruns"),

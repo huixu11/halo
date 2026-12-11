@@ -1,29 +1,7 @@
-"""Collect SparkPilot episodes into offline GRPO rows, for models where Halo refuses online and async GRPO
-(Nemotron-H: agent-docs/models/nemotron-h.md#rl-weight-sync).
-
-Offline GRPO supervises every completion token, so a whole multi-turn episode cannot be one completion: the model
-would be trained to write the Spark tool outputs. Each row is instead one decision point:
-
-- ``prompt``: the conversation up to turn t, as the environment showed it to the engine;
-- ``completions``: ``group_size`` sampled next assistant turns (a tool call, or the final answer), one message each;
-- ``rewards``: each candidate's episode reward, from a rollout continued after it with the same policy and graded
-  by the environment (``sparkpilot_score`` plus any shaping configured on it).
-
-Turn t branches off a trunk: the first candidate of every earlier turn, so the states are ones the policy reaches.
-A branch replays the trunk into a fresh episode; the replay backend is deterministic per ``replay_seed``, so it
-reaches the same state. Candidates the engine cut (length, abort) are dropped, since a cut turn must not train as a
-stop, and so are branches graded invalid (a Spark service error); a group needs two candidates left.
-
-    python -m halo.environments.tasks.sparkpilot_service.offline --base-url http://localhost:8000/v1 \\
-        --model <served name> --out sparkpilot_offline_grpo.jsonl
-
-Train the output with ``scripts/training/grpo/offline.py`` and ``tools_field: tools``.
-
-``--sft-out`` also writes SFT rows from the branches whose episode scored at least ``--sft-min-reward`` (default
-0.5: the last rerun was correct), for a model that has to learn the tool calls first, such as a Base release. Each
-row is one trainable assistant turn after the conversation before it, as the engine saw it; train with
-``train_on_last_assistant_only: true``, so the loss covers that turn and the rows match what the policy is sampled
-on. A row repeated across branches is written once.
+"""Collect SparkPilot episodes into offline GRPO rows, one per decision point (the conversation so far, sampled next
+turns, each one's continued episode reward), and SFT rows from the well-graded episodes, for models where Halo refuses
+online GRPO (Nemotron-H). The row format, branching, filters and resume are described in
+agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md#models-without-online-rl-nemotron-h.
 """
 
 import argparse
@@ -35,15 +13,20 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from halo.environments.episodes.episode_keys import EPISODE_INVALID_KEY
-from halo.environments.episodes.messages import EnvStep
-from halo.environments.tasks.sparkpilot import SparkPilotEnvironment
+from openai import APIStatusError, APITimeoutError, AsyncOpenAI
+
+from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY
+from halo.environments.episodes.messages import EnvStep, Trajectory
+from halo.environments.rollouts.episode_loop import is_context_overflow
+from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY, SparkPilotEnvironment, sparkpilot_score
 from halo.inference.response import ENGINE_CUT_FINISH_REASONS
 
 from .client import EVAL_PATH, TRAIN_PATH, build_environment
 
 # Keys a chat-completions request carries per message; the environment's observation may hold more.
 _REQUEST_MESSAGE_KEYS = ("role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content")
+# Sampled turns with no parsed tool call before the server's tool parser is judged unable to read the model's calls.
+UNPARSED_TURN_LIMIT = 64
 
 
 @dataclass(frozen=True)
@@ -75,12 +58,12 @@ def openai_policy(
     api_key: str = "EMPTY",
     temperature: float = 1.0,
     max_tokens: int = 4096,
+    request_timeout: float = 300.0,
     extra_body: dict[str, Any] | None = None,
 ) -> Policy:
-    """A policy served behind an OpenAI-compatible endpoint (vLLM or SGLang with a tool-call parser)."""
-    from openai import AsyncOpenAI
-
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key)
+    """A policy served behind an OpenAI-compatible endpoint (vLLM or SGLang with a tool-call parser). A request that
+    gets no answer in ``request_timeout`` seconds is sent once more, then raises ``APITimeoutError``."""
+    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=request_timeout, max_retries=1)
 
     async def sample(messages: list[dict[str, Any]], tools: list[dict[str, Any]], n: int) -> list[Turn]:
         response = await client.chat.completions.create(
@@ -124,6 +107,60 @@ def _turn_from_choice(choice: Any) -> Turn:
     )
 
 
+def is_request_fault(exc: BaseException) -> bool:
+    """A request the episode's own length broke: a timeout, or a prompt past the served context."""
+    return isinstance(exc, APITimeoutError) or (
+        isinstance(exc, APIStatusError) and is_context_overflow(exc.status_code, exc.message)
+    )
+
+
+def watch_tool_parser(policy: Policy, limit: int = UNPARSED_TURN_LIMIT) -> Policy:
+    """``policy``, raising once ``limit`` sampled turns hold no parsed tool call. SparkPilot cannot be solved without a
+    call, so this means the server's tool parser does not read the model's format (or the model makes none): each turn
+    then reads as a final answer and the run would finish with every episode at 0 and no error."""
+    sampled = 0
+    armed = True
+
+    async def sample(messages: list[dict[str, Any]], tools: list[dict[str, Any]], n: int) -> list[Turn]:
+        nonlocal sampled, armed
+        turns = await policy(messages, tools, n)
+        if armed:
+            if any(turn.tool_calls for turn in turns):
+                armed = False
+            else:
+                sampled += len(turns)
+                if sampled >= limit:
+                    raise RuntimeError(
+                        f"{sampled} sampled turns hold no parsed tool call. Serve the model with its family's tool "
+                        "and reasoning parsers (Nemotron 3.5: --tool-call-parser qwen3_coder --reasoning-parser "
+                        "nemotron_v3 with --enable-auto-tool-choice), and the chat template it was trained under."
+                    )
+        return turns
+
+    return sample
+
+
+def verify_run_settings(out_path: str, settings: dict[str, Any]) -> None:
+    """Writes ``<out>.meta.json`` with ``settings`` for a new ``out_path``; raises when an existing one was written
+    under other settings or with none recorded, since a resume would take its rows for this run's."""
+    meta_path = out_path + ".meta.json"
+    settings = json.loads(json.dumps(settings))  # the form the file reads back as
+    if os.path.exists(meta_path):
+        with open(meta_path) as f:
+            recorded = json.load(f)
+        if recorded != settings:
+            changed = sorted(k for k in recorded.keys() | settings.keys() if recorded.get(k) != settings.get(k))
+            raise ValueError(
+                f"{out_path} was written under other settings ({', '.join(changed)} differ; recorded in {meta_path}). "
+                "Pass another --out for a new run."
+            )
+        return
+    if os.path.exists(out_path):
+        raise ValueError(f"{out_path} exists with no {meta_path} recording its settings. Pass another --out.")
+    with open(meta_path, "w") as f:
+        json.dump(settings, f, indent=2, sort_keys=True)
+
+
 def require_distinct_job_ids(rows: Sequence[dict[str, Any]]) -> None:
     """A run resumes by ``spark_job_id``, so two rows sharing one would be taken for each other."""
     seen, repeated = set(), set()
@@ -158,16 +195,25 @@ def _turn_rows(env: SparkPilotEnvironment, messages: Sequence[Any]) -> list[list
     ]
 
 
+def episode_grade(trajectory: Trajectory) -> float:
+    """The environment's grade of a finished episode, without the reward's tool-call shaping: ``sparkpilot_score`` of
+    a completed one, else 0."""
+    outcome = trajectory.info.get(SPARK_OUTCOME_KEY)
+    if not trajectory.info.get(COMPLETED_KEY) or outcome is None:
+        return 0.0
+    return sparkpilot_score(outcome)
+
+
 def sft_rows(
     episodes: Sequence[tuple[float, list[list[dict[str, Any]]]]],
     tools: list[dict[str, Any]],
     *,
-    min_reward: float = 0.5,
+    min_score: float = 0.5,
 ) -> list[dict[str, Any]]:
-    """The SFT rows of the episodes scoring at least ``min_reward``, each distinct row once."""
+    """The SFT rows of the episodes graded at least ``min_score``, each distinct row once."""
     seen, rows = set(), []
-    for reward, turn_rows in episodes:
-        if reward < min_reward:
+    for grade, turn_rows in episodes:
+        if grade < min_score:
             continue
         for messages in turn_rows:
             key = json.dumps(messages, sort_keys=True)
@@ -188,17 +234,29 @@ async def _branch(
     episodes: list[tuple[float, list[dict[str, Any]]]] | None = None,
 ) -> tuple[dict[str, Any], float] | None:
     """The candidate's message as the environment recorded it, and the reward of the episode continued after it;
-    ``None`` for an episode graded invalid. Appends the episode's SFT rows and reward to ``episodes``."""
+    ``None`` when the replay did not reach the candidate's turn, for an untrainable turn and for an episode graded
+    invalid. A continuation a request fault (``is_request_fault``) broke ends unfinished. Appends the episode's grade
+    and SFT rows to ``episodes``."""
     episode_id, step = await _replay(env, row, [*trunk, candidate])
     try:
-        message = step.trajectory.messages[turn_index].to_dict(include_thinking=True)
+        messages = step.trajectory.messages
+        if len(messages) <= turn_index or messages[turn_index].role != "assistant":
+            return None
+        if messages[turn_index].untrainable:
+            return None
+        message = messages[turn_index].to_dict(include_thinking=True)
         while not step.done:
-            (turn,) = await policy(step.observation, tools, 1)
+            try:
+                (turn,) = await policy(step.observation, tools, 1)
+            except Exception as e:
+                if not is_request_fault(e):
+                    raise
+                break  # an episode its own length broke ends unfinished, as the evaluation grades it
             (step,) = await env.step_async([episode_id], [turn.content], [turn.step_context()])
         if step.info.get(EPISODE_INVALID_KEY):
             return None
         if episodes is not None:
-            episodes.append((step.trajectory.total_reward, _turn_rows(env, step.trajectory.messages)))
+            episodes.append((episode_grade(step.trajectory), _turn_rows(env, step.trajectory.messages)))
         return message, step.trajectory.total_reward
     finally:
         env.cleanup([episode_id])
@@ -214,7 +272,8 @@ async def collect_task(
     episodes: list[tuple[float, list[list[dict[str, Any]]]]] | None = None,
 ) -> list[dict[str, Any]]:
     """The offline GRPO rows of one dataset row: one per branched turn, at most ``branch_turns``. Every scored
-    branch's reward and SFT rows are appended to ``episodes``."""
+    branch's grade and SFT rows are appended to ``episodes``. The trunk grows by the first candidate whose branch
+    scored, and stops when none did or a request fault broke the sampling of the group."""
     tools = env.get_tools_schema()
     trunk: list[Turn] = []
     rows = []
@@ -224,13 +283,21 @@ async def collect_task(
         if step.done:
             break
         prompt = step.observation
-        candidates = [c for c in await policy(prompt, tools, group_size) if not c.cut]
+        try:
+            sampled = await policy(prompt, tools, group_size)
+        except Exception as e:
+            if not is_request_fault(e):
+                raise
+            break
+        candidates = [c for c in sampled if not c.cut]
         if not candidates:
             break
         branches = await asyncio.gather(
             *(_branch(env, row, policy, tools, trunk, c, len(prompt), episodes) for c in candidates)
         )
         scored = [b for b in branches if b is not None]
+        if not scored:
+            break
         if len(scored) >= 2:
             rows.append(
                 {
@@ -242,8 +309,39 @@ async def collect_task(
                     "turn": turn,
                 }
             )
-        trunk.append(candidates[0])
+        trunk.append(next(c for c, b in zip(candidates, branches, strict=True) if b is not None))
     return rows
+
+
+def _resume(out_path: str, sft_out_path: str | None) -> set[str]:
+    """The dataset rows ``<out>.done`` lists; cuts each output file back to its size after the last of them, and
+    ``<out>.done`` back to its last whole line, dropping what a crash wrote past them."""
+    done_path, entries, whole = out_path + ".done", [], 0
+    if os.path.exists(done_path):
+        with open(done_path) as f:
+            for line in f:
+                if not line.endswith("\n"):  # torn by a crash mid-write
+                    break
+                entries.append(line.rstrip("\n").split("\t"))
+                whole += len(line.encode())
+        if os.path.getsize(done_path) > whole:
+            with open(done_path, "r+") as f:
+                f.truncate(whole)
+    sizes = (int(entries[-1][1]), int(entries[-1][2])) if entries else (0, 0)
+    for path, size in zip((out_path, sft_out_path), sizes, strict=True):
+        if path and os.path.exists(path) and os.path.getsize(path) > size:
+            with open(path, "r+") as f:
+                f.truncate(size)
+    return {entry[0] for entry in entries}
+
+
+def _append(path: str, lines: Sequence[str]) -> int:
+    """Appends ``lines`` to ``path`` and syncs it; returns the file's size."""
+    with open(path, "a") as f:
+        f.writelines(lines)
+        f.flush()
+        os.fsync(f.fileno())
+    return os.path.getsize(path)
 
 
 async def collect(
@@ -256,16 +354,15 @@ async def collect(
     branch_turns: int = 4,
     concurrency: int = 16,
     sft_out_path: str | None = None,
-    sft_min_reward: float = 0.5,
+    sft_min_score: float = 0.5,
+    settings: dict[str, Any],
 ) -> int:
     """Append the offline GRPO rows of ``rows`` to ``out_path`` (and SFT rows to ``sft_out_path``), skipping the
-    dataset rows ``<out_path>.done`` lists; returns the number of offline GRPO rows written."""
+    dataset rows ``<out_path>.done`` lists; returns the number of offline GRPO rows written. ``settings`` describes
+    the run (``verify_run_settings``)."""
     require_distinct_job_ids(rows)
-    done_path = out_path + ".done"
-    done = set()
-    if os.path.exists(done_path):
-        with open(done_path) as f:
-            done = {line.strip() for line in f if line.strip()}
+    verify_run_settings(out_path, settings)
+    done = _resume(out_path, sft_out_path)
     todo = [row for row in rows if row["spark_job_id"] not in done]
     env = env or build_environment()
     semaphore = asyncio.Semaphore(concurrency)
@@ -279,17 +376,12 @@ async def collect(
             groups = await collect_task(
                 env, row, policy, group_size=group_size, branch_turns=branch_turns, episodes=episodes
             )
-        sft = sft_rows(episodes, env.get_tools_schema(), min_reward=sft_min_reward) if sft_out_path else []
+        sft = sft_rows(episodes, env.get_tools_schema(), min_score=sft_min_score) if sft_out_path else []
         async with lock:
-            with open(out_path, "a") as f:
-                for group in groups:
-                    f.write(json.dumps(group) + "\n")
-            if sft_out_path:
-                with open(sft_out_path, "a") as f:
-                    for sft_row in sft:
-                        f.write(json.dumps(sft_row) + "\n")
-            with open(done_path, "a") as f:
-                f.write(row["spark_job_id"] + "\n")
+            out_size = _append(out_path, [json.dumps(group) + "\n" for group in groups])
+            sft_size = _append(sft_out_path, [json.dumps(r) + "\n" for r in sft]) if sft_out_path else 0
+            # Published last: a row counts as done only once both files hold all of it.
+            _append(out_path + ".done", [f"{row['spark_job_id']}\t{out_size}\t{sft_size}\n"])
             written += len(groups)
             print(f"{row['spark_job_id']}: {len(groups)} groups, {len(sft)} SFT rows", flush=True)
 
@@ -307,7 +399,9 @@ def main() -> None:
     )
     parser.add_argument("--out", required=True, help="Offline GRPO rows; <out>.done lists the dataset rows collected")
     parser.add_argument("--sft-out", default=None, help="Also write SFT rows from well-scored episodes here")
-    parser.add_argument("--sft-min-reward", type=float, default=0.5, help="Lowest episode reward for --sft-out")
+    parser.add_argument(
+        "--sft-min-score", type=float, default=0.5, help="Lowest episode grade (without tool shaping) for --sft-out"
+    )
     parser.add_argument("--group-size", type=int, default=8, help="Candidates per decision point (at least 2)")
     parser.add_argument("--branch-turns", type=int, default=4, help="Decision points per dataset row")
     parser.add_argument("--concurrency", type=int, default=16, help="Dataset rows collected at once")
@@ -315,6 +409,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--request-timeout", type=float, default=300.0, help="Seconds a policy request may take")
     parser.add_argument(
         "--env-kwargs", type=json.loads, default={}, help='JSON for build_environment, e.g. {"max_turns": 12}'
     )
@@ -326,9 +421,21 @@ def main() -> None:
         rows = [json.loads(line) for line in f if line.strip()]
     if args.limit is not None:
         rows = random.Random(args.seed).sample(rows, min(args.limit, len(rows)))
-    policy = openai_policy(
-        args.base_url, args.model, api_key=args.api_key, temperature=args.temperature, max_tokens=args.max_tokens
+    policy = watch_tool_parser(
+        openai_policy(
+            args.base_url,
+            args.model,
+            api_key=args.api_key,
+            temperature=args.temperature,
+            max_tokens=args.max_tokens,
+            request_timeout=args.request_timeout,
+        )
     )
+    settings = {
+        key: getattr(args, key)
+        for key in ("model", "dataset", "limit", "seed", "temperature", "max_tokens", "group_size", "branch_turns")
+    }
+    settings.update(sft_out=args.sft_out, sft_min_score=args.sft_min_score, env_kwargs=args.env_kwargs)
     written = asyncio.run(
         collect(
             rows,
@@ -339,7 +446,8 @@ def main() -> None:
             branch_turns=args.branch_turns,
             concurrency=args.concurrency,
             sft_out_path=args.sft_out,
-            sft_min_reward=args.sft_min_reward,
+            sft_min_score=args.sft_min_score,
+            settings=settings,
         )
     )
     print(f"wrote {written} rows to {args.out}")
