@@ -4,6 +4,7 @@
 import asyncio
 import dataclasses
 import json
+import statistics
 
 import pytest
 
@@ -349,11 +350,42 @@ def test_report_card_rates_and_groups():
     assert "| policy | group |" in metrics.format_report({"model": card})
 
 
-def test_best_known_cell_is_the_tables_best_time(table):
-    for job, best in table.best_job_wall_s.items():
-        rewrite, config = best_known_cell(table, job)
-        runs = [r["job_wall_s"] for r in table.by_cell[(job, rewrite, service.cell_id(config))]]
-        assert sorted(runs)[len(runs) // 2] == best
+def test_best_known_cell_is_the_tables_best_time_within_the_budget(table):
+    for (job, budget), best in table.best_within_budget.items():
+        cell = best_known_cell(table, job, budget)
+        if best is None:
+            assert cell is None
+            continue
+        rewrite, config = cell
+        assert service.memory_rank(config[service.MEMORY_KEY]) <= service.memory_rank(budget)
+        records = table.by_cell[(job, rewrite, service.cell_id(config))]
+        correct = [
+            r["job_wall_s"]
+            for r in records
+            if r["status"] == "success" and r["output_checksum"] == table.reference_checksum[job]
+        ]
+        assert len(correct) * 2 > len(records) and statistics.median(correct) == best
+    assert None in table.best_within_budget.values()
+
+
+def _unfixable(table, row):
+    """Whether no code and config within ``row``'s memory budget gives its job's correct result."""
+    budget = service.parse_job_id(row["spark_job_id"])[1] or service.GRID[service.MEMORY_KEY][-1]
+    return table.best_within_budget[(row["job"], budget)] is None
+
+
+def test_an_escalation_replays_to_the_score_the_run_paid_and_ends_by_whether_a_fix_existed(tmp_path, table, eval_rows):
+    """An escalation scores 1 on a job no change within its budget fixes, and 0 on one a change fixes."""
+    escalate = [("escalate", {"reason": "No change within the memory budget fixes the job."})]
+    job_ids = [
+        next(row["spark_job_id"] for row in eval_rows if _unfixable(table, row) is wanted) for wanted in (True, False)
+    ]
+    records = [_play([escalate], final_text=None, job_id=job_id) for job_id in job_ids]
+    outcomes, _ = replay_episodes(_episodes(tmp_path, records), table)
+    assert [(metrics.ending(o), o.score, metrics.composite_score(o)) for o in outcomes] == [
+        (metrics.ESCALATED, 1.0, 1.0),
+        (metrics.FALSE_ESCALATION, 0.0, 0.0),
+    ]
 
 
 def test_reference_policies_bound_the_report_card(table, eval_rows):
@@ -362,10 +394,14 @@ def test_reference_policies_bound_the_report_card(table, eval_rows):
         for name, policy in REFERENCE_POLICIES.items()
     }
     ceiling, floor = cards["best_known"]["all"], cards["rerun_only"]["all"]
+    unfixable = sum(_unfixable(table, row) for row in eval_rows) / len(eval_rows)
 
     assert ceiling["n"] == floor["n"] == len(eval_rows)
-    assert ceiling["fixed_rate"] == 1.0
-    assert ceiling["speed_ratio"] > 0.99 and ceiling["training_score"] > 0.99
+    # The ceiling fixes every job a change within its budget fixes and escalates the rest; a fix is one rerun, so one
+    # draw of the best cell's runs.
+    assert 0 < ceiling["escalated_rate"] == pytest.approx(unfixable)
+    assert ceiling["fixed_rate"] == pytest.approx(1 - unfixable)
+    assert ceiling["speed_ratio"] > 0.95 and ceiling["training_score"] > 0.95
     # A transient fault is fixed by a plain rerun; a config that fails does not start working by itself.
     assert cards["rerun_only"]["start:fault"]["fixed_rate"] == 1.0
     assert cards["rerun_only"]["start:config"]["fixed_rate"] < 0.05

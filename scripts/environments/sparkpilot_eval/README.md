@@ -52,33 +52,39 @@ Two things differ from a trajectory file:
 
 - Its lines do not say which tool calls ran without an error, so `tool accuracy` and `composite score` print `n/a`.
   Every other column is filled. If a line carries a `successful_tool_calls` count, both are filled too.
-- Its summary's `success_rate` is not this card's `fixed`. `success_rate` counts every episode whose last rerun was
-  correct. `fixed` also asks for the final answer, since the reward pays nothing without one. So
-  `success_rate` = `fixed` + `unfinished`, and `fixed` is the lower of the two whenever a model runs out of turns.
+- Its summary's `fixed_rate` and `false_escalation_rate` are not this card's `fixed` and `false escalation`. The
+  summary counts an episode fixed when its last rerun was correct and it completed, an escalation after a correct
+  rerun included, and divides false escalations by the episodes a fix exists for. The card counts every escalation as
+  an escalation and divides each share by all episodes.
 
 ## What is measured
 
-Every episode ends in exactly one of four ways:
+Every episode ends in exactly one of six ways:
 
 | Ending | Meaning |
 |---|---|
-| fixed | The episode gave its final answer and the last rerun succeeded with the correct result. The only ending the reward pays |
+| fixed | The episode gave its final answer and the last rerun succeeded with the correct result |
+| escalated | The episode called `escalate` on a job that no code and config within its memory budget fixes: the right call |
 | wrong result | The last rerun succeeded with another result (the `hash_values` and `sample_rows` rewrites do this) |
 | unfinished | The last rerun was correct, but the episode ran out of turns before a final answer |
 | not fixed | The last rerun failed or timed out, or there was no rerun |
+| false escalation | The episode called `escalate` on a job that a change within its memory budget fixes |
+
+The reward pays only `fixed` and `escalated`.
 
 The columns, and the metric of the team plan (section 9.2) each one stands for:
 
 | Column | Definition | Plan 9.2 |
 |---|---|---|
 | fixed | Share of episodes that end fixed | Task Success Rate |
+| escalated, false escalation | Share of episodes that end in each escalation | |
 | wrong result | Share that end with a wrong result | Correctness Rate (its complement) |
 | speed ratio | Over fixed episodes: the job's best recorded time over the last rerun's time, capped at 1 | Optimization Regret |
 | resource | Over fixed episodes: executor memory in GB times executor cores of the last rerun (0.5 to 8) | Budget Usage |
 | reruns, tool calls | Mean per episode | Tool Calls, Budget Usage |
 | tool accuracy | Tool calls that ran without an error over all tool calls | Tool Calling Accuracy |
-| training score | Mean `sparkpilot_score`: 0 unless fixed, else 0.5 + 0.5 × speed ratio. The objective the run paid | |
-| composite score | 0 unless fixed, else 0.45 + 0.30 × speed ratio + 0.15 × efficiency + 0.10 × tool accuracy | Plan 7.4 reward |
+| training score | Mean `sparkpilot_score`: 1 for a right escalation, 0 for a false one; otherwise 0 unless fixed, else 0.5 + 0.5 × speed ratio. The objective the run paid | |
+| composite score | 1 for a right escalation; otherwise 0 unless fixed, else 0.45 + 0.30 × speed ratio + 0.15 × efficiency + 0.10 × tool accuracy | Plan 7.4 reward |
 
 A fixed episode with no time to compare has no speed ratio: the Spark service keeps no best time for a job none of
 whose configs succeeds in most runs. Such an episode is left out of the speed ratio, the card's `fixed_without_time`
@@ -101,20 +107,20 @@ fail).
 Two policies that need no model bound the card (`reference_policies.py`):
 
 - `rerun_only` changes nothing and reruns once.
-- `best_known` switches to the code and config with the job's best recorded time, then reruns.
+- `best_known` switches to the code and config with the job's best recorded time within the start's memory budget,
+  then reruns; where none gives the correct result, it escalates.
 
-On the 309 eval rows:
+On the 309 eval rows, 26 of which no change within their budget fixes:
 
-| policy | group | n | fixed | speed ratio | resource | tool calls | training score | composite score |
-|---|---|---|---|---|---|---|---|---|
-| rerun_only | all | 309 | 0.084 | 0.465 | 3.35 | 1.00 | 0.062 | 0.066 |
-| rerun_only | start:config | 284 | 0.004 | 0.260 | 4.00 | 1.00 | 0.002 | 0.003 |
-| rerun_only | start:fault | 25 | 1.000 | 0.473 | 3.32 | 1.00 | 0.737 | 0.783 |
-| best_known | all | 309 | 1.000 | 1.000 | 2.29 | 5.13 | 1.000 | 0.950 |
+| policy | group | n | fixed | escalated | speed ratio | resource | tool calls | training score | composite score |
+|---|---|---|---|---|---|---|---|---|---|
+| rerun_only | all | 309 | 0.081 | 0.000 | 0.512 | 3.32 | 1.00 | 0.061 | 0.064 |
+| rerun_only | start:config | 284 | 0.000 | 0.000 | n/a | n/a | 1.00 | 0.000 | 0.000 |
+| rerun_only | start:fault | 25 | 1.000 | 0.000 | 0.512 | 3.32 | 1.00 | 0.756 | 0.794 |
+| best_known | all | 309 | 0.916 | 0.084 | 0.970 | 1.66 | 4.64 | 0.986 | 0.952 |
 
-A plain rerun fixes every fault row and almost no config row, so a model has to change something to score. With the
-original code only, the best training score a config change reaches is 1.00 on `agg_skew`, 0.73 on `collect_big`
-and 0.88 on `broadcast_join`: above that, the model switched to a rewrite.
+A plain rerun fixes every fault row and no config row, so a model has to change something to score. A fix of
+`best_known` is one rerun, one draw of the best cell's recorded runs, so its speed ratio sits a little below 1.
 
 ## Open points
 

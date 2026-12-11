@@ -23,7 +23,7 @@ from halo.rewards.terms import OBJECTIVE_TERM_NAME, component_key
 TOOL_ERROR_PREFIX = "Error: "
 MEMORY_KEY = "spark.executor.memory"
 CORES_KEY = "spark.executor.cores"
-_STATE_CHANGING_TOOLS = ("set_config", "apply_rewrite", "rerun")
+_STATE_CHANGING_TOOLS = ("set_config", "apply_rewrite", "rerun", "escalate")
 # What a played episode line of ``eval_env.py --save_trajectories`` holds, beyond its messages.
 _EPISODE_FIELDS = ("id", "info")
 _MEMORY_UNITS_GB = {"m": 1 / 1024, "g": 1.0}
@@ -33,7 +33,8 @@ _MEMORY_UNITS_GB = {"m": 1 / 1024, "g": 1.0}
 class EpisodeOutcome:
     """``score`` is the run's objective: ``sparkpilot_score`` of a completed episode, 0 of one that never answered.
     ``resource`` is executor memory in GB times executor cores of the last rerun, ``None`` without a rerun.
-    ``successful_tool_calls`` is ``None`` when the run's file does not say how many calls ran without an error."""
+    ``successful_tool_calls`` is ``None`` when the run's file does not say how many calls ran without an error.
+    ``fixable`` is whether some code and config within the start's memory budget gives the correct result."""
 
     spark_job_id: str
     job: str
@@ -50,6 +51,8 @@ class EpisodeOutcome:
     tool_calls: int
     successful_tool_calls: int | None
     score: float
+    escalated: bool = False
+    fixable: bool = True
 
 
 def executor_resource(config: Mapping[str, str]) -> float:
@@ -85,6 +88,8 @@ def build_episode_outcome(
         tool_calls=tool_calls,
         successful_tool_calls=successful_tool_calls,
         score=sparkpilot_score(outcome) if completed else 0.0,
+        escalated=bool(outcome.get("escalated")),
+        fixable=outcome.get("fixable", True),
     )
 
 
