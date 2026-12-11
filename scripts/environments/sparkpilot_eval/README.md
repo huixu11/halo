@@ -53,9 +53,9 @@ Two things differ from a trajectory file:
 - Its lines do not say which tool calls ran without an error, so `tool accuracy` and `composite score` print `n/a`.
   Every other column is filled. If a line carries a `successful_tool_calls` count, both are filled too.
 - Its summary's `fixed_rate` and `false_escalation_rate` are not this card's `fixed` and `false escalation`. The
-  summary counts an episode fixed when its last rerun was correct and it completed, an escalation after a correct
-  rerun included, and divides false escalations by the episodes a fix exists for. The card counts every escalation as
-  an escalation and divides each share by all episodes.
+  summary's `fixed_rate` and the card's `fixed` both judge an episode with `is_fixed`, but the summary also counts an
+  escalation after a correct rerun as fixed, and divides false escalations by the episodes a fix exists for. The card
+  counts every escalation as an escalation and divides each share by all episodes.
 
 ## What is measured
 

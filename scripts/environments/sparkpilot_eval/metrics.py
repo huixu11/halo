@@ -8,7 +8,7 @@ import random
 import statistics
 from collections.abc import Callable, Sequence
 
-from halo.environments.tasks.sparkpilot_service.evaluate import SLOW_FIXED_FACTOR
+from halo.environments.tasks.sparkpilot_service.evaluate import is_fixed
 from scripts.environments.sparkpilot_eval.episode_outcomes import EpisodeOutcome, smallest_executor_resource
 
 FIXED = "fixed"
@@ -33,24 +33,16 @@ SLOW = "slow"
 Statistic = Callable[[Sequence[EpisodeOutcome]], float | None]
 
 
-def _sped_up(episode: EpisodeOutcome) -> bool:
-    return bool(
-        episode.final_job_wall_s
-        and episode.best_job_wall_s
-        and episode.final_job_wall_s <= SLOW_FIXED_FACTOR * episode.best_job_wall_s
-    )
-
-
 def ending(episode: EpisodeOutcome) -> str:
-    """How the episode ended; exactly one of ``ENDINGS``. A slow start, which runs correctly already, ends fixed only
-    with its last rerun within ``SLOW_FIXED_FACTOR`` of the best time, as ``sparkpilot_service/evaluate.py`` counts
-    it, and not fixed otherwise."""
+    """How the episode ended; exactly one of ``ENDINGS``. A correct, completed episode ends fixed where ``is_fixed``
+    counts it fixed, as the grader does, and not fixed otherwise: a slow start runs correctly already."""
     if episode.escalated:
         return FALSE_ESCALATION if episode.fixable else ESCALATED
     if episode.final_correct:
         if not episode.completed:
             return UNFINISHED
-        return NOT_FIXED if episode.task == SLOW and not _sped_up(episode) else FIXED
+        # vars, not dataclasses.asdict: the bootstrap calls this millions of times and asdict deep-copies.
+        return FIXED if is_fixed(vars(episode)) else NOT_FIXED
     return WRONG_RESULT if episode.final_status == "success" else NOT_FIXED
 
 

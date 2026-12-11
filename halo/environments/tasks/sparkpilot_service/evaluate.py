@@ -10,7 +10,7 @@ import json
 import os
 import random
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from statistics import mean
 from typing import Any
 
@@ -115,9 +115,10 @@ def _mean(values: list[float]) -> float | None:
     return round(mean(values), 4) if values else None
 
 
-def _fixed(record: dict[str, Any]) -> bool:
-    """The last rerun was correct and the episode ended with a final answer, as the grade requires; a slow start
-    also needs its last rerun within SLOW_FIXED_FACTOR of the best time."""
+def is_fixed(record: Mapping[str, Any]) -> bool:
+    """Whether an episode is fixed: its last rerun was correct and it ended with a final answer, as the grade
+    requires; a slow start also needs its last rerun within SLOW_FIXED_FACTOR of the best time. Reads the outcome's
+    ``final_correct``, ``task``, ``final_job_wall_s`` and ``best_job_wall_s`` and the episode's ``completed``."""
     if not (record["final_correct"] and record["completed"]):
         return False
     return record.get("task") != "slow" or record["final_job_wall_s"] <= SLOW_FIXED_FACTOR * record["best_job_wall_s"]
@@ -134,7 +135,7 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "graded": len(graded),
         "lost": sum("error" in r and not r.get("invalid") for r in records),
         "invalid": sum(bool(r.get("invalid")) for r in records),
-        "fixed_rate": _mean([float(_fixed(r)) for r in graded]),
+        "fixed_rate": _mean([float(is_fixed(r)) for r in graded]),
         "request_faults": sum("request_fault" in r for r in graded),
         "completed_rate": _mean([float(r["completed"]) for r in graded]),
         # Escalation is right exactly when no fix within the memory budget exists.

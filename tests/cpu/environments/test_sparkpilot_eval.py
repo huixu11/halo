@@ -12,6 +12,7 @@ from halo.environments.episodes.episode_keys import REWARD_COMPONENTS_KEY
 from halo.environments.registry import build_environment
 from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, serialize_trajectory, write_trajectories_jsonl
 from halo.environments.tasks.sparkpilot_service import client as service
+from halo.environments.tasks.sparkpilot_service.evaluate import SLOW_FIXED_FACTOR
 from halo.environments.tools.accounting import tool_call_outcome
 from halo.rewards.terms import OBJECTIVE_TERM_NAME, component_key
 from scripts.environments.sparkpilot_eval import evaluate, metrics
@@ -352,8 +353,8 @@ def test_report_card_rates_and_groups():
 
 def test_a_slow_start_ends_fixed_only_within_the_slow_factor_of_the_best_time_and_has_its_own_start_cause():
     best = 5.0
-    sped_up = _outcome(task=metrics.SLOW, best_job_wall_s=best, final_job_wall_s=best * metrics.SLOW_FIXED_FACTOR)
-    still_slow = dataclasses.replace(sped_up, final_job_wall_s=best * metrics.SLOW_FIXED_FACTOR + 0.1)
+    sped_up = _outcome(task=metrics.SLOW, best_job_wall_s=best, final_job_wall_s=best * SLOW_FIXED_FACTOR)
+    still_slow = dataclasses.replace(sped_up, final_job_wall_s=best * SLOW_FIXED_FACTOR + 0.1)
     assert (metrics.ending(sped_up), metrics.ending(still_slow)) == (metrics.FIXED, metrics.NOT_FIXED)
     assert metrics.ending(dataclasses.replace(still_slow, task="failure")) == metrics.FIXED
     assert metrics.start_cause(still_slow) == metrics.SLOW
