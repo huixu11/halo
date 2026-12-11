@@ -21,6 +21,7 @@ from halo.checkpoint.format import (
 )
 from halo.checkpoint.parallel.resume_source import classify_resume_weights
 from halo.checkpoint.tools.adapter_merge import merge_peft_adapter
+from halo.checkpoint.tools.token_rows import copy_token_rows
 from tests.common.checkpoint_io import mark_resume_adapter
 from tests.common.models import TINY_QWEN3_CONFIG
 from tests.common.repo import load_script_module
@@ -40,11 +41,16 @@ RESUME_STATE = (
 )
 
 
-def _training_checkpoint(path) -> str:
+def _tiny_checkpoint(path, seed: int) -> str:
     tokenizer = word_level_tokenizer(("hello", "world"))
-    torch.manual_seed(0)
+    torch.manual_seed(seed)
     Qwen3ForCausalLM(Qwen3Config(**{**TINY_QWEN3_CONFIG, "vocab_size": len(tokenizer)})).save_pretrained(path)
     tokenizer.save_pretrained(path)
+    return str(path)
+
+
+def _training_checkpoint(path) -> str:
+    _tiny_checkpoint(path, seed=0)
     (path / RESUME_ADAPTER_DIR).mkdir()
     save_file(
         {"x.experts.down_proj.lora_A": torch.ones(2, 2)}, str(path / RESUME_ADAPTER_DIR / ADAPTER_SAFETENSORS_FILE)
@@ -87,6 +93,15 @@ def test_an_adapter_merged_into_a_training_checkpoint_carries_none_of_its_resume
     out = tmp_path / "merged"
 
     merge_peft_adapter(adapter_dir=str(adapter), output_dir=str(out), verbose=False)
+
+    _assert_no_resume_state(out)
+
+
+def test_token_rows_copied_into_a_training_checkpoint_carry_none_of_its_resume_state(tmp_path):
+    source = _training_checkpoint(tmp_path / "checkpoint-3")
+    out = tmp_path / "rows"
+
+    copy_token_rows(source, _tiny_checkpoint(tmp_path / "donor", seed=1), ["hello"], str(out))
 
     _assert_no_resume_state(out)
 

@@ -38,13 +38,14 @@ The collector reads no tool call from the model's text: the server's tool parser
 
 ### Nemotron 3.5 Lightning Base
 
-The Base release ships no chat template and has not learned tool calls, so it trains in three steps:
+The Base release ships no chat template, has not learned tool calls and never trained the LM-head rows of its chat and tool-call tokens ([Lightning](../../../../models/nemotron-h.md#lightning)), so it trains in four steps:
 
 1. Serve the instruct release, `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`, which has the same vocabulary and eos, with the parser flags above, and collect with `--sft-out`.
-2. SFT the Base release on those rows with `examples/sft/nemotron_h/nemotron-3.5-lightning-base-sparkpilot-ep8-full.yaml`. The recipe sets `chat_template: jinja-templates/nemotron/nemotron-3.5-lightning.jinja`, a copy of the instruct release's template.
-3. Serve the SFT export, the last `checkpoint-<step>/` under the SFT recipe's `output_dir`, with the parser flags above and `--chat-template` on the same file, collect again without `--sft-out`, and train those rows with `examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-base-sparkpilot-ep8.yaml`.
+2. Copy the instruct release's rows of `<|im_end|>`, `<tool_call>` and `</tool_call>` into a copy of the Base with `scripts/before_training/copy_token_rows.py`, which the `rows` stage below runs.
+3. SFT that copy on the rows of step 1 with `examples/sft/nemotron_h/nemotron-3.5-lightning-base-sparkpilot-ep8-full.yaml`, its `model_name_or_path` pointed at the copy. The recipe sets `chat_template: jinja-templates/nemotron/nemotron-3.5-lightning.jinja`, a copy of the instruct release's template.
+4. Serve the SFT export, the last `checkpoint-<step>/` under the SFT recipe's `output_dir`, with the parser flags above and `--chat-template` on the same file, collect again without `--sft-out`, and train those rows with `examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-base-sparkpilot-ep8.yaml`.
 
-Step 3 samples from the model it trains, so its groups compare that model's own turns. The rows of step 1 come from another model, so they are not used for GRPO.
+Step 4 samples from the model it trains, so its groups compare that model's own turns. The rows of step 1 come from another model, so they are not used for GRPO.
 
 ### On Modal
 
@@ -55,7 +56,8 @@ M=scripts.environments.sparkpilot.modal_training
 modal run -m $M spark-check --run spark-check
 modal run -m $M record --run record-bench --jobs shuffle_agg small_dim_join
 modal run -m $M open-swe --run open-swe --client_args "--max_trajectories 1000"
-modal run -m $M sft --run general-sft --data open-swe --train_args=--max_length=16384
+modal run -m $M rows --run base-rows
+modal run -m $M sft --run general-sft --data open-swe --init /runs/base-rows/model --train_args=--max_length=16384
 modal run -m $M collect --run collect-instruct --sft --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 \
     --client_args "--limit 50"
 modal run -m $M sft --run sft-1 --data collect-instruct --init /runs/general-sft/output/checkpoint-<step>
@@ -66,7 +68,7 @@ modal run -m $M collect --run collect-sft-1 --model /runs/sft-1/output/checkpoin
 modal run -m $M grpo --run grpo-1 --data collect-sft-1 --init /runs/sft-1/output/checkpoint-<step>
 ```
 
-`collect` and `evaluate` serve `--model` with vLLM on one GPU Sandbox (`--gpu`, H200 by default) with the parser flags above and `--max-num-seqs 64`, then run the collector or the evaluation on the replay backend in a CPU container, which publishes its files to the volume every five minutes; `--client_args` passes the script's own flags. Running the same command again resumes into the same files, and the scripts' settings record refuses one that changed a setting. `record` runs every code variant and grid cell of `--jobs` on real Spark, `--repeats` times each (3 by default), ten CPU containers at once, appends each run to `/<run>/replay.jsonl` and then writes the plans and skew stats beside it; running it again records only the runs missing. `open-swe` writes general agent SFT rows from Open-SWE-Traces to `/<run>/sft.jsonl` (below). `spark-check` runs the [real Spark check](#real-spark-check) in the client container, which holds the Java and PySpark releases the replay table was recorded on, and writes its report to `/<run>/spark_check.json`. `sft` and `grpo` fill the recipe's dataset placeholder with the data run's `sft.jsonl` or `rows.jsonl`, write the filled recipe to `/<run>/recipe.yaml`, and run it with `torchrun` on eight H200s (`--train_gpu` H100 or B200 for eight of those; each call names its GPU, so Modal checks access only to the one a run uses), saving under `/<run>/output/` with `--report_to=none` and the scalar overrides `--train_args='--key=value ...'` adds. `grpo` starts from `--init`, and so does an `sft` on another SFT's checkpoint; without it `sft` starts from the recipe's Base release. The Halo images hold Halo 1.3.0, so every stage unpacks the commit over the image's copy first. `modal volume ls sparkpilot-runs /<run>` lists a run's files. `modal run --detach` keeps a stage running when the local client disconnects, which otherwise cancels it.
+`collect` and `evaluate` serve `--model` with vLLM on one GPU Sandbox (`--gpu`, H200 by default) with the parser flags above and `--max-num-seqs 64`, then run the collector or the evaluation on the replay backend in a CPU container, which publishes its files to the volume every five minutes; `--client_args` passes the script's own flags. Running the same command again resumes into the same files, and the scripts' settings record refuses one that changed a setting. `record` runs every code variant and grid cell of `--jobs` on real Spark, `--repeats` times each (3 by default), ten CPU containers at once, appends each run to `/<run>/replay.jsonl` and then writes the plans and skew stats beside it; running it again records only the runs missing. `open-swe` writes general agent SFT rows from Open-SWE-Traces to `/<run>/sft.jsonl` (below). `spark-check` runs the [real Spark check](#real-spark-check) in the client container, which holds the Java and PySpark releases the replay table was recorded on, and writes its report to `/<run>/spark_check.json`. `rows` writes step 2's copy of the SFT recipe's Base to `/<run>/model` in a CPU container. It reads both releases through the Hub cache volume, and of the instruct release's weights fetches only the index and the shards holding its embedding and LM head. `sft` and `grpo` fill the recipe's dataset placeholder with the data run's `sft.jsonl` or `rows.jsonl`, write the filled recipe to `/<run>/recipe.yaml`, and run it with `torchrun` on eight H200s (`--train_gpu` H100 or B200 for eight of those; each call names its GPU, so Modal checks access only to the one a run uses), saving under `/<run>/output/` with `--report_to=none` and the scalar overrides `--train_args='--key=value ...'` adds. `sft` and `grpo` start from `--init` and refuse to run without it. `sft` starts from the `rows` copy or another checkpoint, not from the recipe's Base release, whose chat tokens' rows are untrained; `grpo` starts from an SFT checkpoint. The Halo images hold Halo 1.3.0, so every stage unpacks the commit over the image's copy first. `modal volume ls sparkpilot-runs /<run>` lists a run's files. `modal run --detach` keeps a stage running when the local client disconnects, which otherwise cancels it.
 
 ### General agent rows from Open-SWE-Traces
 

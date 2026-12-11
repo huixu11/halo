@@ -11,18 +11,17 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import load_file
 
-from halo.checkpoint.atomic import create_staged_file, link_or_copy_file, publish_staged_file, save_safetensors_file
-from halo.checkpoint.format import SAFETENSORS_INDEX_FILE, SAFETENSORS_METADATA
+from halo.checkpoint.atomic import save_safetensors_file
+from halo.checkpoint.format import SAFETENSORS_METADATA
 from halo.checkpoint.model_card import tag_exported_model_card
 from halo.checkpoint.reading import checkpoint_shard_files, detect_model_types, reject_partial_checkpoint
 from halo.checkpoint.tools.offline_export import (
-    copy_checkpoint_aux_files,
     is_non_artifact_entry,
     preflight_resource_warning,
     reject_in_place_conversion,
     resolve_checkpoint_source,
 )
-from halo.checkpoint.writing import sweep_after_full_save
+from halo.checkpoint.tools.shard_rewrite import publish_rewritten_shards, save_rewritten_checkpoint
 from halo.models.attention.gpt_oss_sinks import is_sink_key, neutralized_sink_value
 from halo.models.moe.family_specs import GPT_OSS, find_moe_family_spec
 
@@ -90,44 +89,14 @@ def _report_sinks(sink_keys: dict[str, list[str]]) -> None:
                 )
 
 
-def _stage_reset_shard(shard: str, keys: list[str], output_dir: Path) -> Path:
-    """``shard`` with its sinks at dtype min, written to a staged sibling under ``output_dir`` and verified there."""
+def _write_reset_shard(shard: str, keys: list[str], staged: Path) -> None:
+    """``shard`` with its sinks at dtype min, written to ``staged`` and verified there."""
     tensors = load_file(shard, device="cpu")
     for key in keys:
         tensors[key].fill_(neutralized_sink_value(tensors[key].dtype))
-    staged = create_staged_file(output_dir, os.path.basename(shard))
-    try:
-        save_safetensors_file(tensors, staged, metadata=SAFETENSORS_METADATA)
-        written = {key: tensor for key, tensor in load_file(str(staged), device="cpu").items() if is_sink_key(key)}
-        _assert_sinks_at_min(written, keys, str(staged))
-    except BaseException:
-        staged.unlink(missing_ok=True)
-        raise
-    return staged
-
-
-def _publish_reset_shards(sink_keys: dict[str, list[str]], output_dir: Path) -> None:
-    """Stage and verify every sink shard, then rename each over its name, only once every stage verified."""
-    staged: dict[str, Path] = {}
-    try:
-        for shard, keys in sink_keys.items():
-            staged[os.path.basename(shard)] = _stage_reset_shard(shard, keys, output_dir)
-    except BaseException:
-        for path in staged.values():
-            path.unlink(missing_ok=True)
-        raise
-    published = []
-    for name, path in staged.items():
-        try:
-            publish_staged_file(path, output_dir / name)
-        except OSError as exc:
-            pending = [str(staged[pending_name]) for pending_name in staged if pending_name not in published]
-            raise RuntimeError(
-                f"Sink reset could not publish {name} to {output_dir} ({exc}). "
-                + (f"{published} already carry the reset; " if published else "")
-                + f"the verified, reset shards still to place are {pending} — rename each over its name by hand."
-            ) from exc
-        published.append(name)
+    save_safetensors_file(tensors, staged, metadata=SAFETENSORS_METADATA)
+    written = {key: tensor for key, tensor in load_file(str(staged), device="cpu").items() if is_sink_key(key)}
+    _assert_sinks_at_min(written, keys, str(staged))
 
 
 def _resolve_destination(checkpoint_dir: str, output_dir: str | None, *, dry_run: bool, in_place: bool) -> str:
@@ -206,21 +175,15 @@ def reset_sinks(
         ram_bytes=2 * max(rewritten),
     )
 
+    writers = {
+        os.path.basename(shard): functools.partial(_write_reset_shard, shard, keys)
+        for shard, keys in sink_keys.items()
+    }
     if output_path == source:
-        _publish_reset_shards(sink_keys, output_path)
+        publish_rewritten_shards(writers, output_path)
         tag_exported_model_card(str(output_path), source_dir=str(source))
     else:
-        os.makedirs(output_path, exist_ok=True)
-        copy_checkpoint_aux_files(str(source), str(output_path))
-        for shard in shards:
-            if shard not in sink_keys:
-                link_or_copy_file(shard, output_path / os.path.basename(shard))
-        if (source / SAFETENSORS_INDEX_FILE).is_file():
-            # A fresh mtime: the sweep below breaks an index-versus-single-file tie by it.
-            shutil.copyfile(source / SAFETENSORS_INDEX_FILE, output_path / SAFETENSORS_INDEX_FILE)
-        _publish_reset_shards(sink_keys, output_path)
-        # The reset defines the directory: drop weight files it did not produce (an earlier run's shards or file).
-        sweep_after_full_save(str(output_path))
+        save_rewritten_checkpoint(source, output_path, writers, include_resume_sidecars=True)
 
     logger.info(f"All {count} sink tensors reset to dtype min, verified, and saved.")
     return count

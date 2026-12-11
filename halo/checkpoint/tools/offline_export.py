@@ -26,6 +26,8 @@ from halo.checkpoint.format import (
     RESUME_SIDECAR_FILES,
     RESUME_SIDECAR_PREFIXES,
     RUN_INTERNAL_PREFIX,
+    SAFETENSORS_INDEX_FILE,
+    SAFETENSORS_WEIGHTS_FILE,
     UNSUFFIXED_RESUME_ENTRIES,
     WEIGHT_DUMP_DIRS,
     WEIGHT_DUMP_IGNORE_PATTERNS,
@@ -41,6 +43,7 @@ from halo.checkpoint.reading import (
     iter_checkpoint_shard_entries,
     iter_checkpoint_tensors,
     read_checkpoint_config,
+    read_checkpoint_index,
     resolve_checkpoint_weights,
 )
 from halo.checkpoint.weights_source import config_schema_source
@@ -258,18 +261,48 @@ def save_full_checkpoint(
     apply_umask_mode(output_dir)
 
 
-def resolve_checkpoint_source(model_id: str, revision: str | None = None) -> str:
+def resolve_checkpoint_source(
+    model_id: str, revision: str | None = None, *, keys: Collection[str] | None = None
+) -> str:
     """A local directory as-is; a Hub id through the download cache, cache-only when offline, as a call that may fetch
-    lists a pinned commit's files through the Hub. The fetch leaves vendor weight dumps behind, which no tool reads."""
+    lists a pinned commit's files through the Hub. The fetch leaves vendor weight dumps behind, which no tool reads.
+    Given ``keys``, a Hub fetch takes only the index, then the weight files holding those keys at the index's commit,
+    and raises FileNotFoundError when the cache lacks the index or one of those files."""
     if os.path.isdir(model_id):
         return model_id
     logger.info(f"Resolving {model_id} through the HF cache (HF_HOME)...")
-    return snapshot_download(
-        model_id,
-        revision=revision,
-        local_files_only=is_offline_mode(),
-        ignore_patterns=list(WEIGHT_DUMP_IGNORE_PATTERNS),
+    if keys is None:
+        return snapshot_download(
+            model_id,
+            revision=revision,
+            local_files_only=is_offline_mode(),
+            ignore_patterns=list(WEIGHT_DUMP_IGNORE_PATTERNS),
+        )
+    snapshot = snapshot_download(
+        model_id, revision=revision, local_files_only=is_offline_mode(), allow_patterns=[SAFETENSORS_INDEX_FILE]
     )
+    index = read_checkpoint_index(snapshot, missing_ok=True)
+    # Without an index the checkpoint is one file, which holds every key.
+    weight_map = index.get("weight_map") or dict.fromkeys(keys, SAFETENSORS_WEIGHTS_FILE)
+    files = sorted({weight_map[key] for key in keys if key in weight_map})
+    # A snapshot directory is named by its commit, so the shards fetched are the ones the index read names.
+    snapshot = snapshot_download(
+        model_id, revision=os.path.basename(snapshot), local_files_only=is_offline_mode(), allow_patterns=files
+    )
+    absent = [name for name in files if not os.path.isfile(os.path.join(snapshot, name))]
+    if absent and not index:
+        # A cache holding neither cannot tell a sharded repo from a single file, so the index is what to fetch.
+        raise FileNotFoundError(
+            f"The Hub cache snapshot {snapshot} of {model_id} holds no {SAFETENSORS_INDEX_FILE}, which names the "
+            f"shards holding the tensors the tool reads, and no single {SAFETENSORS_WEIGHTS_FILE}. Run online to "
+            f"fetch them, or stage the index and those shards into the cache (HF_HOME) for an offline run."
+        )
+    if absent:
+        raise FileNotFoundError(
+            f"The Hub cache snapshot {snapshot} of {model_id} lacks {', '.join(absent)}, which hold the tensors the "
+            f"tool reads. Run online to fetch them, or stage them into the cache (HF_HOME) for an offline run."
+        )
+    return snapshot
 
 
 def resolve_adapter_base_revision(base_path: str, recorded: str | None, override: str | None = None) -> str | None:
