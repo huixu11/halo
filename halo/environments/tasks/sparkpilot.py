@@ -71,9 +71,19 @@ class SparkInfraError(SparkToolError):
 
 
 def sparkpilot_score(outcome: Mapping[str, Any]) -> float:
-    """An escalation scores 1 when no code and config within the job's budget fixes it, else 0. Otherwise 0 unless
-    the last rerun succeeded with the correct result; then 0.5, plus up to 0.5 for its speed relative to the best
-    time any correct code and config within the budget reaches."""
+    """A failed start: an escalation scores 1 when no code and config within the job's budget fixes it, else 0;
+    otherwise 0 unless the last rerun succeeded with the correct result, then 0.5 plus up to 0.5 for its speed
+    relative to the best time any correct code and config within the budget reaches. A slow start (``task`` is
+    ``"slow"``) already runs correctly, so only the time gained counts: 0.5 times the share of the gap between
+    the start cell's median time and the best that the last correct rerun closed, and 0 for an escalation."""
+    if outcome.get("task") == "slow":
+        start, best = outcome["start_cell_job_wall_s"], outcome["best_job_wall_s"]
+        if not start > best:
+            raise ValueError(f"a slow start must take longer than the best time, got {start} and {best}")
+        final = outcome.get("final_job_wall_s")
+        if outcome.get("escalated") or not outcome.get("final_correct") or not final:
+            return 0.0
+        return 0.5 * min(1.0, max(0.0, (start - final) / (start - best)))
     if outcome.get("escalated"):
         return 0.0 if outcome.get("fixable", True) else 1.0
     if not outcome.get("final_correct"):

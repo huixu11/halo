@@ -10,15 +10,23 @@ JSON report and exits 1 when no episode closed the loop.
 """
 
 import argparse
+import collections
 import json
 from pathlib import Path
 from typing import Any
 
-from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY, EPISODE_INVALID_REASON_KEY
+from halo.environments.episodes.episode_keys import (
+    COMPLETED_KEY,
+    EPISODE_INVALID_KEY,
+    EPISODE_INVALID_REASON_KEY,
+    REWARD_COMPONENTS_KEY,
+)
 from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, read_trajectories_jsonl
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY
+from halo.environments.tasks.sparkpilot_service.evaluate import is_fixed
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.log import configure_cli_logging
+from halo.rewards.terms import OBJECTIVE_REWARD_KEY
 
 
 def _tool_calls(messages: list[dict[str, Any]]) -> list[tuple[dict[str, Any], int | None]]:
@@ -44,7 +52,8 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
     loop when it holds a Spark run (a ``rerun`` call whose result is no tool error), an assistant turn after that run's
     result that holds text or a tool call, and the outcome the environment kept, and the environment did not mark it
     invalid; an episode its driver lost or recorded without its trajectory never does. It is fixed when it closes the
-    loop, completed, and its last rerun produced the job's correct result."""
+    loop and ``is_fixed`` counts it fixed, as the grader does. A judged episode carries the environment's
+    own grade, its objective reward term, None when the line records none."""
     messages = record.get("messages") or []
     calls = _tool_calls(messages)
     names = [(call.get("function") or {}).get("name") for call, _ in calls]
@@ -79,6 +88,7 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
             "completed": bool(info.get(COMPLETED_KEY)),
             "invalid": invalid,
             "reward": record.get("reward"),
+            "objective": (info.get(REWARD_COMPONENTS_KEY) or {}).get(OBJECTIVE_REWARD_KEY),
             "final_status": (outcome or {}).get("final_status"),
             "final_correct": (outcome or {}).get("final_correct"),
         }
@@ -99,16 +109,16 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
         "observations": {"count": len(results)},
         "judged": judged,
         "closes_loop": closes_loop,
-        "fixed": closes_loop and judged["completed"] and bool(judged["final_correct"]),
+        "fixed": closes_loop and is_fixed({**outcome, "completed": judged["completed"]}),
     }
 
 
-def build_report(meta: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
-    """The report on a run's meta line and episode lines: the environment options the run played under, how many
-    episodes show each fact, and each episode's facts."""
-    episodes = [episode_facts(record) for record in records]
+def _totals(episodes: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many of ``episodes`` show each fact, and the mean objective of those judged and not marked invalid: None
+    when there are none, or one of them carries no objective."""
     judged = [episode["judged"] for episode in episodes if episode["judged"] is not None]
-    totals = {
+    objectives = [facts["objective"] for facts in judged if facts["invalid"] is None]
+    return {
         "episodes": len(episodes),
         "unrecorded": sum(not episode["recorded"] for episode in episodes),
         "generation_errors": sum(episode["generation_error"] is not None for episode in episodes),
@@ -120,8 +130,23 @@ def build_report(meta: dict[str, Any], records: list[dict[str, Any]]) -> dict[st
         "invalid": sum(facts["invalid"] is not None for facts in judged),
         "closed_loop": sum(episode["closes_loop"] for episode in episodes),
         "fixed": sum(episode["fixed"] for episode in episodes),
+        "mean_objective": None if not objectives or None in objectives else sum(objectives) / len(objectives),
     }
-    return {"env_kwargs": meta.get("env_kwargs"), "totals": totals, "episodes": episodes}
+
+
+def build_report(meta: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+    """The report on a run's meta line and episode lines: the environment options the run played under, the totals
+    over the run and over each group, and each episode's facts."""
+    episodes = [episode_facts(record) for record in records]
+    groups = collections.defaultdict(list)
+    for episode in episodes:
+        groups[str(episode["group"])].append(episode)
+    return {
+        "env_kwargs": meta.get("env_kwargs"),
+        "totals": _totals(episodes),
+        "by_group": {group: _totals(groups[group]) for group in sorted(groups)},
+        "episodes": episodes,
+    }
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

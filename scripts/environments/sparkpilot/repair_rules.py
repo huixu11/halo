@@ -1,21 +1,25 @@
-"""SparkPilot's rule baseline: a policy with no model that repairs a failed Spark job's config by fixed if-then rules.
-It reads only the tool results a model reads, and derives each assistant turn from a chat-completions request's
-messages alone."""
+"""SparkPilot's rule baseline: a policy with no model that repairs a failed Spark job's config by fixed if-then rules,
+within the executor-memory budget get_summary states. It reads only the tool results a model reads, and derives each
+assistant turn from a chat-completions request's messages alone."""
 
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from string import Formatter
 from typing import Any, NamedTuple
 
 from halo.environments.episodes.messages import TRUNCATION_MARKER
-from halo.environments.tasks.sparkpilot_service.client import CONFIG_OPTIONS
+from halo.environments.tasks.sparkpilot_service.client import CONFIG_OPTIONS, MEMORY_KEY, memory_rank
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 
 # A config line of get_summary's result, "  <key> = <value>", which a note on a pending change may follow.
 _CONFIG_LINE = re.compile(r"^  (spark\.\S+) = (\S+)", re.MULTILINE)
+# The line of get_summary's result that states the start's executor-memory budget, when it has one.
+_BUDGET_LINE = re.compile(rf"^Memory budget: {re.escape(MEMORY_KEY)} at most (\S+)\.", re.MULTILINE)
+# The rules' answer once the last rerun failed and they have no change left to try.
+NOT_FIXED = "The job is not fixed: the last rerun still fails and the rules have no change left to try."
 # The end of a tool result the environment cut to its max_observation_chars: TRUNCATION_MARKER, any count filled in.
 _CUT_RESULT = re.compile(
     "".join(
@@ -53,8 +57,8 @@ class _PolicyCall(NamedTuple):
 
 
 def _build_largest_repair(key: str, cause: str) -> ConfigRepair:
-    """The repair setting ``key`` to the largest value set_config takes for it: the last of its choices, which the
-    Spark service lists smallest first."""
+    """The repair setting ``key`` to the largest of its choices, which the Spark service lists smallest first;
+    ``find_repair`` lowers an executor memory to the start's budget."""
     _, _, choices = CONFIG_OPTIONS[key]
     return ConfigRepair(key, choices[-1], cause)
 
@@ -96,12 +100,28 @@ def _report_line(report: str, opening: str) -> str:
     return next((line for line in map(str.strip, report.splitlines()) if line.startswith(opening)), "")
 
 
-def find_repair(report: str, config: Mapping[str, str]) -> ConfigRepair | None:
+def find_memory_budget(summary: str) -> str | None:
+    """The executor-memory budget get_summary's result states, None when the start has none."""
+    match = _BUDGET_LINE.search(summary)
+    return match.group(1) if match else None
+
+
+def _within_budget(repair: ConfigRepair, memory_budget: str | None) -> ConfigRepair:
+    """``repair`` with an executor memory above ``memory_budget`` lowered to it, the largest value set_config then
+    takes."""
+    if memory_budget is None or repair.key != MEMORY_KEY or memory_rank(repair.value) <= memory_rank(memory_budget):
+        return repair
+    return replace(repair, value=memory_budget)
+
+
+def find_repair(report: str, config: Mapping[str, str], memory_budget: str | None = None) -> ConfigRepair | None:
     """The repair of the first rule, in table order, whose signal occurs in the line of ``report`` that opens with the
-    rule's line and whose value ``config`` does not hold yet, or None."""
+    rule's line and whose value, an executor memory lowered to ``memory_budget``, ``config`` does not hold yet, or
+    None."""
     for rule in REPAIR_RULES:
-        if rule.signal in _report_line(report, rule.line) and config[rule.repair.key] != rule.repair.value:
-            return rule.repair
+        repair = _within_budget(rule.repair, memory_budget)
+        if rule.signal in _report_line(report, rule.line) and config[repair.key] != repair.value:
+            return repair
     return None
 
 
@@ -140,7 +160,7 @@ def _next_repair(calls: list[_PolicyCall]) -> ConfigRepair | None:
     report, else the last resort once the episode's one unchanged rerun is spent and while the config does not hold
     it, else None."""
     config = _current_config(calls)
-    if (repair := find_repair(calls[-1].result, config)) is not None:
+    if (repair := find_repair(calls[-1].result, config, find_memory_budget(calls[0].result))) is not None:
         return repair
     if _plain_reruns(calls) and config[LAST_RESORT.key] != LAST_RESORT.value:
         return LAST_RESORT
@@ -171,9 +191,10 @@ def _build_tool_call(index: int, name: str, arguments: dict[str, Any] | None = N
 
 def resolve_repair_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """The rules' next assistant turn after a chat-completions request's ``messages``: its text and its tool calls, one
-    call, or none on the final answer, which follows any call that came back as a tool error. Raises RuntimeError when
-    a tool result the messages hold was cut to the environment's max_observation_chars, or when get_summary's result
-    lists no value for a key the rules read."""
+    call, or none on the final answer, which follows any call that came back as a tool error. Under a memory budget
+    the rules escalate where they would answer that the job is not fixed. Raises RuntimeError when a tool result the
+    messages hold was cut to the environment's max_observation_chars, or when get_summary's result lists no value for
+    a key the rules read."""
     calls = _policy_calls(messages)
     if (cut := next((call for call in calls if _CUT_RESULT.search(call.result)), None)) is not None:
         raise RuntimeError(
@@ -194,4 +215,7 @@ def resolve_repair_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[
         return "", [_build_tool_call(len(calls), "set_config", {"key": repair.key, "value": repair.value})]
     if not _plain_reruns(calls):
         return "", [_build_tool_call(len(calls), "rerun")]
-    return "The job is not fixed: the last rerun still fails and the rules have no change left to try.", []
+    if (budget := find_memory_budget(calls[0].result)) is not None:
+        reason = f"Within the memory budget of {budget}: {NOT_FIXED}"
+        return "", [_build_tool_call(len(calls), "escalate", {"reason": reason})]
+    return NOT_FIXED, []

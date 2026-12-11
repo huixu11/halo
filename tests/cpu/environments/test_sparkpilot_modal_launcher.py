@@ -2,9 +2,9 @@
 """The SparkPilot Modal launcher: importing it loads only the standard library and its own package, of which it alone
 imports Modal, and no `halo run` tool lists it. Loaded in process under a stand-in for Modal, against a repository of
 one commit, it refuses a bad run before it claims its output directory, claims it before the server starts or an
-episode runs, stops the server however the run ends, gives the episodes what start-up leaves of the server's life, and
-keeps the results before it fails on a dead server, a missing report or the check's verdict. No test imports Modal
-itself."""
+episode runs, serves a checkpoint from the Modal Volume it mounts read-only, stops the server however the run ends,
+gives the episodes what start-up leaves of the server's life, and keeps the results before it fails on a dead server,
+a missing report or the check's verdict. No test imports Modal itself."""
 
 import ast
 import contextlib
@@ -12,6 +12,7 @@ import copy
 import functools
 import http.client
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -30,34 +31,39 @@ from scripts.environments.sparkpilot.episode_run import (
     SCRIPTED_SCRIPT,
     build_scripted_command,
 )
-from tests.common.repo import REPO_ROOT, load_script_module, probe_findings
+from tests.common.import_probe import probe_imports
+from tests.common.repo import REPO_ROOT, load_script_module
 
 PACKAGE = "scripts.environments.sparkpilot"
 LAUNCHER = f"{PACKAGE}.modal_episodes"
-LOADED_MARKER = "LAUNCHER_LOADED:"
-# The modules importing the launcher adds beyond the standard library, with a stand-in bound to `modal` first.
-PROBE = textwrap.dedent(
-    f"""
-    import sys
-    from unittest import mock
-
-    before = set(sys.modules)
-    sys.modules["modal"] = mock.MagicMock()
-    import {LAUNCHER}
-    loaded = set(sys.modules) - before - {{"modal"}}
-    beyond = sorted(name for name in loaded if name.partition(".")[0] not in sys.stdlib_module_names)
-    print({LOADED_MARKER!r} + "|".join(beyond))
-    """
-)
 ROWS = [
-    {"spark_job_id": "a|none|r0", "job": "a", "fault": "none", "prompt": "Fix a."},
-    {"spark_job_id": "a|kill_executors|r0", "job": "a", "fault": "kill_executors", "prompt": "Fix a."},
-    {"spark_job_id": "b|none|r0", "job": "b", "fault": "none", "prompt": "Fix b."},
+    {"spark_job_id": "a|none|r0", "job": "a", "task": "failure", "fault": "none", "prompt": "Fix a."},
+    {
+        "spark_job_id": "a|kill_executors|r0",
+        "job": "a",
+        "task": "failure",
+        "fault": "kill_executors",
+        "prompt": "Fix a.",
+    },
+    {"spark_job_id": "b|none|r0", "job": "b", "task": "failure", "fault": "none", "prompt": "Fix b."},
 ]
 TEMPLATE = "templates/chat.jinja"
 TRAJECTORIES = '{"type": "meta"}\n{"type": "episode", "id": "a|none|r0"}\n'
 REPORT = {"env_kwargs": {"backend": "live"}, "totals": {"closed_loop": 1}, "episodes": [{"id": "a|none|r0"}]}
 SERVED = ("--policy", "served", "--model", "org/model")
+VOLUME = "sparkpilot-sft"
+CHECKPOINT = "/checkpoints/run/checkpoint-5"
+VOLUME_SERVED = ("--policy", "served", "--model", CHECKPOINT, "--model_volume", VOLUME)
+# A gathered checkpoint as an SFT run saves it, by the names of its files.
+CHECKPOINT_FILES = (
+    "config.json",
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "chat_template.jinja",
+    "model-00001-of-00002.safetensors",
+    "model-00002-of-00002.safetensors",
+    "model.safetensors.index.json",
+)
 EPISODES = ["python", EPISODES_SCRIPT, "--save_trajectories", "trajectories.jsonl"]
 # A parser standing in for eval_env.py's, whose main leaves a file behind if it runs.
 STAND_IN_SCRIPT = textwrap.dedent(
@@ -92,7 +98,7 @@ def _imports_modal(path) -> bool:
 
 
 def test_importing_the_launcher_loads_its_own_package_beside_the_standard_library_and_never_halo():
-    loaded = probe_findings(PROBE, LOADED_MARKER)
+    loaded = probe_imports(LAUNCHER, stand_ins=["modal"])
     assert {LAUNCHER, f"{PACKAGE}.episode_run", f"{PACKAGE}.repository"} <= set(loaded), loaded
     foreign = [name for name in loaded if name != "scripts" and not name.startswith("scripts.")]
     assert not foreign, (
@@ -143,12 +149,23 @@ def _rows_file(rows):
     return "".join(f"{json.dumps(row)}\n" for row in rows)
 
 
+def _keep_modal_options(**options):
+    """A stand-in for ``app.function``: its decorator leaves the function as written, with ``options`` on it."""
+
+    def decorate(function):
+        function.modal_options = options
+        return function
+
+    return decorate
+
+
 @pytest.fixture
 def launcher(monkeypatch):
-    """The launcher, loaded in process under a stand-in for Modal whose decorators leave each function as written."""
+    """The launcher, loaded in process under a stand-in for Modal whose decorators return each function as written,
+    ``app.function``'s with the options it took on it."""
     modal = mock.MagicMock()
-    for decorator in (modal.App.return_value.function, modal.App.return_value.local_entrypoint):
-        decorator.return_value = lambda function: function
+    modal.App.return_value.function.side_effect = _keep_modal_options
+    modal.App.return_value.local_entrypoint.return_value = lambda function: function
     monkeypatch.setitem(sys.modules, "modal", modal)
     # Set here, so the setdefault the launcher runs at import leaves this process's environment as it was.
     monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
@@ -214,6 +231,52 @@ class _InlineThread:
         pass
 
 
+class _NotFoundError(Exception):
+    """Stands in for the error Modal's client raises on a Volume or a path that does not exist."""
+
+
+class _InvalidError(Exception):
+    """Stands in for the error Modal's client raises on a name or a path it cannot take."""
+
+
+class _Volume:
+    """A stand-in for a Modal Volume by name, its files the paths ``world.volumes`` holds under that name, from the
+    Volume's root as Modal's listings give them. Listing a file gives that file alone, listing a directory its entries,
+    and a path ending in * is refused as a glob; a mount of the Volume names it and whether it is read-only."""
+
+    def __init__(self, world, name):
+        self.world, self.name = world, name
+
+    def listdir(self, path):
+        self.world.listed.append((self.name, path))
+        if path.endswith("*"):
+            raise _InvalidError(f"{path}: listdir takes no glob pattern")
+        if self.name not in self.world.volumes:
+            raise _NotFoundError(f"Volume '{self.name}' not found")
+        files, listed = self.world.volumes[self.name], path.strip("/")
+        if listed in files:
+            return [types.SimpleNamespace(path=listed)]
+        below = [file.removeprefix(f"{listed}/") for file in files if file.startswith(f"{listed}/")]
+        if not below:
+            raise _NotFoundError(f"No such file or directory: {path}")
+        children = sorted({rest.partition("/")[0] for rest in below})
+        return [types.SimpleNamespace(path=f"{listed}/{child}") for child in children]
+
+    def with_mount_options(self, *, read_only):
+        return ("mount of", self.name, "read-only" if read_only else "writable")
+
+
+def _volume_named(world, name):
+    """Modal's Volume lookup, which refuses a name Modal cannot hold before it looks for the Volume, in two sentences
+    that each end with a period, as Modal's message does."""
+    if not re.fullmatch(r"[\w.-]{1,64}", name, re.ASCII):
+        raise _InvalidError(
+            f"Invalid Volume name: '{name}'.\n\nNames may contain only alphanumeric characters, dashes, periods, and "
+            f"underscores."
+        )
+    return _Volume(world, name)
+
+
 class _World:
     """A launch against the repository ``repo``: each Modal call is recorded with the text of the run record it found
     in the output directory, and the server, its health checks and the episodes' result are stand-ins a test sets."""
@@ -237,6 +300,8 @@ class _World:
         self.server_exit_during_episodes = None
         self.server_gone_after_episodes = None
         self.create_seconds = 0.0
+        self.volumes = {VOLUME: {f"{CHECKPOINT.lstrip('/')}/{name}" for name in CHECKPOINT_FILES}}
+        self.listed = []
         self.calls = []
 
     def _note(self, name, *arguments):
@@ -299,6 +364,9 @@ def world(launcher, monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "run_episodes", types.SimpleNamespace(remote=world.run_episodes))
     launcher.modal.Sandbox.create.side_effect = world.create_sandbox
     launcher.modal.Secret.from_name.side_effect = lambda name: ("secret", name)
+    launcher.modal.Volume.from_name.side_effect = functools.partial(_volume_named, world)
+    launcher.modal.exception.NotFoundError = _NotFoundError
+    launcher.modal.exception.InvalidError = _InvalidError
     return world
 
 
@@ -368,6 +436,41 @@ def test_a_chat_template_ships_to_the_server_as_the_commit_stores_it(world):
     assert shipped == {remote_path: b"{{ messages }}\n"}
     assert options["image"] == "image with the template"
     assert world.record()["chat_template"] == TEMPLATE
+
+
+@pytest.mark.parametrize("model", [CHECKPOINT, CHECKPOINT.lstrip("/")], ids=["leading /", "no leading /"])
+def test_a_checkpoint_in_a_volume_is_served_from_its_read_only_mount_under_the_volumes_name_and_path(
+    world, capsys, model
+):
+    """Its path is from the Volume's root, the leading / optional."""
+    world.run("--policy", "served", "--model", model, "--model_volume", VOLUME)
+    served_name = "sparkpilot-sft/checkpoints/run/checkpoint-5"
+    assert world.listed == [(VOLUME, CHECKPOINT)]
+    serve_command, options = world.call("sandbox")
+    assert serve_command[:3] == ("vllm", "serve", "/model-volume/checkpoints/run/checkpoint-5")
+    assert serve_command[serve_command.index("--served-model-name") + 1] == served_name
+    assert options["volumes"] == {
+        "/hf-cache": world.launcher.hf_cache,
+        "/model-volume": ("mount of", VOLUME, "read-only"),
+    }
+    for command in (world.call("parse")[0], world.call("episodes")[0]):
+        assert command[command.index("--model") + 1] == served_name
+    assert f"{served_name} on one H100" in capsys.readouterr().out
+    record = world.record()
+    assert list(record)[:4] == ["commit", "policy", "model", "model_volume"]
+    assert (record["model"], record["model_volume"], record["finished"]) == (model, VOLUME, True)
+
+
+def test_a_hub_model_is_served_by_its_id_beside_the_hf_cache_alone_and_records_no_volume(world):
+    world.run(*SERVED)
+    serve_command, options = world.call("sandbox")
+    assert serve_command[:3] == ("vllm", "serve", "org/model")
+    assert serve_command[serve_command.index("--served-model-name") + 1] == "org/model"
+    assert options["volumes"] == {"/hf-cache": world.launcher.hf_cache}
+    assert world.listed == []
+    record = world.record()
+    assert list(record)[:4] == ["commit", "policy", "model", "model_volume"]
+    assert (record["model"], record["model_volume"]) == ("org/model", None)
 
 
 def test_a_flag_word_passed_through_takes_the_equals_form(world, capsys):
@@ -482,14 +585,26 @@ def test_the_run_exits_with_the_checks_code_after_its_results_are_kept(world):
     assert json.loads((world.output_dir / "report.json").read_text(encoding="utf-8")) == REPORT
 
 
-def test_a_check_that_wrote_no_report_fails_the_run_and_keeps_the_trajectories(world):
+@pytest.mark.parametrize(
+    ("arguments", "spark_job_ids"),
+    [
+        (SERVED, [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]),
+        (("--policy", "scripted", "--rows_per_job", "1"), [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]),
+        (("--policy", "scripted"), None),
+    ],
+    ids=["served", "scripted rows per job", "scripted"],
+)
+def test_a_check_that_wrote_no_report_fails_the_run_and_keeps_the_trajectories(world, arguments, spark_job_ids):
+    """A scripted run's rows come from its report when the scripted command selects them, so such a run whose check
+    wrote none records no rows."""
     world.result |= {"report": None, "acceptance_error": "acceptance.py exited with 1:\nValueError", "verdict": 1}
     with pytest.raises(SystemExit, match="wrote no report: acceptance.py exited with 1:\nValueError"):
-        world.run(*SERVED)
+        world.run(*arguments)
     assert (world.output_dir / "trajectories.jsonl").read_text(encoding="utf-8") == TRAJECTORIES
     assert not (world.output_dir / "report.json").exists()
     record = world.record()
     assert (record["finished"], record["acceptance_error"]) == (True, "acceptance.py exited with 1:\nValueError")
+    assert record["spark_job_ids"] == spark_job_ids
 
 
 def test_a_run_whose_server_died_and_whose_check_wrote_no_report_fails_naming_both(world):
@@ -516,17 +631,93 @@ def test_an_episodes_command_its_scripts_parser_refuses_claims_nothing_so_the_fi
     assert world.record()["finished"] is True
 
 
-def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_command_with_no_server(world):
-    world.run("--policy", "scripted", "--num_examples", "2", "--backend", "replay")
+@pytest.mark.parametrize(
+    ("flags", "given"),
+    [
+        ((), {}),
+        (("--num_examples", "2"), {"num_examples": 2}),
+        (
+            ("--scripted_policy", "rules", "--start", "any", "--num_examples", "0"),
+            {"policy": "rules", "start": "any", "num_examples": 0},
+        ),
+    ],
+)
+def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_command_with_no_server(world, flags, given):
+    """The claim already records the command and its time, and the finished record keeps all the claim held."""
+    world.run("--policy", "scripted", *flags, "--backend", "replay")
     ((name, claimed, _),) = world.calls
-    assert (name, json.loads(claimed)["policy"], json.loads(claimed)["finished"]) == ("episodes", "scripted", False)
+    claimed = json.loads(claimed)
     command, rows, api_key, timeout_s = world.call("episodes")
     trajectories = world.launcher.RUN_DIR / world.launcher.TRAJECTORIES_FILE
-    assert command == build_scripted_command(trajectories, env_kwargs={"backend": "replay"}, num_examples=2)
-    assert (rows, api_key, timeout_s) == (None, None, world.launcher.SCRIPTED_TIMEOUT_S)
+    assert command == build_scripted_command(trajectories, env_kwargs={"backend": "replay"}, **given)
+    assert (rows, api_key, timeout_s) == (None, None, world.launcher.DEFAULT_SCRIPTED_MINUTES * 60)
+    assert (name, claimed["policy"], claimed["finished"]) == ("episodes", "scripted", False)
+    assert (claimed["episodes_command"], claimed["scripted_minutes"]) == (
+        command,
+        world.launcher.DEFAULT_SCRIPTED_MINUTES,
+    )
     record = world.record()
-    assert (record["finished"], record["server_image"]) == (True, None)
+    assert {key: record[key] for key in claimed} == claimed | {"finished": True}
+    assert record["server_image"] is None
     assert record["spark_job_ids"] == [episode["id"] for episode in REPORT["episodes"]]
+
+
+@pytest.mark.parametrize(
+    ("flags", "policy"), [((), None), (("--scripted_policy", "rules"), "rules")], ids=["default policy", "rules"]
+)
+def test_a_scripted_run_by_rows_per_job_plays_the_rows_a_served_run_would_from_the_commit(world, flags, policy):
+    """Each job's first rows with no injected fault in the commit's eval rows, not the working tree's, shipped as the
+    run's rows file and each played, whatever it starts from."""
+    _commit(world.repo, {EVAL_ROWS.as_posix(): _rows_file([*ROWS, {**ROWS[0], "spark_job_id": "a|none|r1"}])}, "rows")
+    (world.repo / EVAL_ROWS).write_text(_rows_file(ROWS[2:]), encoding="utf-8")
+    world.run("--policy", "scripted", "--rows_per_job", "1", *flags, "--backend", "replay")
+    ((name, claimed, _),) = world.calls
+    command, rows, api_key, timeout_s = world.call("episodes")
+    run_dir = world.launcher.RUN_DIR
+    assert command == build_scripted_command(
+        run_dir / world.launcher.TRAJECTORIES_FILE,
+        env_kwargs={"backend": "replay"},
+        policy=policy,
+        start="any",
+        num_examples=0,
+        dataset=run_dir / world.launcher.ROWS_FILE,
+    )
+    assert rows.decode("utf-8") == _rows_file([ROWS[0], ROWS[2]])
+    assert (api_key, timeout_s) == (None, world.launcher.DEFAULT_SCRIPTED_MINUTES * 60)
+    assert (name, json.loads(claimed)["episodes_command"]) == ("episodes", command)
+    record = world.record()
+    assert (record["episodes_command"], record["finished"]) == (command, True)
+    assert record["spark_job_ids"] == [ROWS[0]["spark_job_id"], ROWS[2]["spark_job_id"]]
+
+
+@pytest.mark.parametrize("longest", [False, True], ids=["1", "MAX_SCRIPTED_MINUTES"])
+def test_the_scripted_episodes_run_up_to_the_minutes_given_from_1_to_the_longest_allowed_which_the_run_record_keeps(
+    world, longest
+):
+    minutes = world.launcher.MAX_SCRIPTED_MINUTES if longest else 1
+    world.run("--policy", "scripted", "--scripted_minutes", str(minutes))
+    command, _, _, timeout_s = world.call("episodes")
+    trajectories = world.launcher.RUN_DIR / world.launcher.TRAJECTORIES_FILE
+    assert command == build_scripted_command(trajectories, env_kwargs={"backend": "live"})
+    assert timeout_s == minutes * 60
+    assert world.record()["scripted_minutes"] == minutes
+
+
+def test_scripted_episodes_that_fail_leave_the_claimed_record_naming_the_command_and_its_minutes(world):
+    world.episodes_error = RuntimeError("scripted_episodes.py exited with 1")
+    with pytest.raises(RuntimeError, match="exited with 1"):
+        world.run("--policy", "scripted", "--scripted_minutes", "7")
+    command, _, _, _ = world.call("episodes")
+    record = world.record()
+    assert (record["finished"], record["episodes_command"], record["scripted_minutes"]) == (False, command, 7)
+    assert not (world.output_dir / "trajectories.jsonl").exists()
+
+
+def test_the_episodes_container_outlives_the_longest_episodes_by_its_overhead(launcher):
+    """Modal's limit on the container leaves the check its time after episodes given the longest time either policy
+    allows."""
+    longest = max(launcher.MAX_SERVER_MINUTES, launcher.MAX_SCRIPTED_MINUTES) * 60
+    assert launcher.run_episodes.modal_options["timeout"] == longest + launcher.CONTAINER_OVERHEAD_S
 
 
 def _change_the_launchers_directory(world):
@@ -552,15 +743,39 @@ def _make_the_output_dir_a_file(world):
     world.output_dir.write_text("", encoding="utf-8")
 
 
+def _drop_the_checkpoints_config(world):
+    world.volumes[VOLUME].remove(f"{CHECKPOINT.lstrip('/')}/config.json")
+
+
+def _hold_a_directory_whose_one_file_bears_its_name(world):
+    world.volumes[VOLUME].add("checkpoints/run/checkpoint-6/checkpoint-6")
+
+
 @pytest.mark.parametrize(
     ("arguments", "prepare", "refusal"),
     [
         ((*SERVED, "--num_examples", "2"), None, "--num_examples: not a flag of --policy served"),
+        ((*SERVED, "--scripted_policy", "rules"), None, "--scripted_policy: not a flag of --policy served"),
+        ((*SERVED, "--start", "any"), None, "--start: not a flag of --policy served"),
+        ((*SERVED, "--scripted_minutes", "90"), None, "--scripted_minutes: not a flag of --policy served"),
+        (("--policy", "scripted", "--scripted_policy", "model"), None, "--scripted_policy: invalid choice: 'model'"),
+        (("--policy", "scripted", "--start", "config"), None, "--start: invalid choice: 'config'"),
         (("--policy", "scripted", "--model", "m"), None, "--model: not a flag of --policy scripted"),
         (("--policy", "served"), None, "--policy served needs --model"),
         ((*SERVED, "--max_model_len", "4096"), None, "--max_model_len 4096: a turn may generate 4096 tokens"),
         ((*SERVED, "--server_minutes", "2"), None, "--server_minutes 2: the server lives from 3 to 240 minutes"),
         ((*SERVED, "--server_minutes", "241"), None, "--server_minutes 241: the server lives from 3 to 240"),
+        (
+            ("--policy", "scripted", "--scripted_minutes", "0"),
+            None,
+            "--scripted_minutes 0: the scripted episodes run from 1 to 240 minutes",
+        ),
+        (
+            ("--policy", "scripted", "--scripted_minutes", "241"),
+            None,
+            "--scripted_minutes 241: the scripted episodes run from 1 to 240 minutes",
+        ),
+        (("--policy", "scripted", "--num_examples", "-1"), None, "--num_examples -1: pass how many eval rows to play"),
         (("--policy", "scripted", "--commit", "no-such-ref"), None, "--commit no-such-ref names no commit"),
         (SERVED, _drop_the_check, f"holds no {ACCEPTANCE_SCRIPT}: pass a --commit holding every script"),
         (SERVED, _change_the_launchers_directory, "differs from commit"),
@@ -569,8 +784,114 @@ def _make_the_output_dir_a_file(world):
         ((*SERVED, "--serve_args", "--port 9000"), None, "--serve_args --port: the run is wired"),
         ((*SERVED, "--episodes_args", "--save elsewhere.jsonl"), None, "--episodes_args --save: the run is wired"),
         ((*SERVED, "--chat_template", "missing.jinja"), None, "holds no file missing.jinja"),
-        ((*SERVED, "--rows_per_job", "2"), None, "start from a config failure for a, b; pass a smaller"),
+        (
+            (*SERVED, "--rows_per_job", "2"),
+            None,
+            "with no injected fault for a (failure), b (failure); pass a smaller",
+        ),
         (SERVED, _drop_a_rows_fault, "eval row 'a|none|r0' holds no fault"),
+        (
+            ("--policy", "scripted", "--rows_per_job", "2"),
+            None,
+            "with no injected fault for a (failure), b (failure); pass a smaller",
+        ),
+        (("--policy", "scripted", "--rows_per_job", "0"), None, "--rows_per_job 0: a run plays at least one row"),
+        (
+            ("--policy", "scripted", "--rows_per_job", "1", "--start", "any"),
+            None,
+            "--rows_per_job selects the rows a scripted run plays, as it does a served run's, in place of --start and "
+            "--num_examples: pass it or them",
+        ),
+        (
+            ("--policy", "scripted", "--num_examples", "0", "--rows_per_job", "1"),
+            None,
+            "--rows_per_job selects the rows a scripted run plays",
+        ),
+        (("--policy", "scripted", "--model_volume", VOLUME), None, "--model_volume: not a flag of --policy scripted"),
+        (
+            ("--policy", "served", "--model", CHECKPOINT),
+            None,
+            f"--model {CHECKPOINT} is no Hub id, which is <name> or <org>/<name>: for a checkpoint in a Modal Volume "
+            f"pass --model_volume naming the Volume",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/run/checkpoint-5"),
+            None,
+            "--model checkpoints/run/checkpoint-5 is no Hub id, which is <name> or <org>/<name>",
+        ),
+        (
+            ("--policy", "served", "--model", "C:/Program Files/Git/checkpoints/run/checkpoint-5"),
+            None,
+            "--model C:/Program Files/Git/checkpoints/run/checkpoint-5 is no Hub id",
+        ),
+        (
+            (*VOLUME_SERVED[:-1], "sparkpilot-hf-cache"),
+            None,
+            "--model_volume sparkpilot-hf-cache is the Volume the server keeps its Hub downloads in, mounted writable "
+            "at /hf-cache: keep checkpoints in a Volume of their own",
+        ),
+        (
+            ("--policy", "served", "--model", "C:/Program Files/Git/checkpoints/run", "--model_volume", VOLUME),
+            None,
+            "this is a Windows path, as Git Bash makes of an argument that starts with /: write it with / between its "
+            "directories and without its leading /",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints//checkpoint-5", "--model_volume", VOLUME),
+            None,
+            "--model checkpoints//checkpoint-5: its path in the Volume holds an empty segment",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/../checkpoint-5", "--model_volume", VOLUME),
+            None,
+            "--model checkpoints/../checkpoint-5: its path in the Volume holds a . or .. segment",
+        ),
+        (
+            VOLUME_SERVED,
+            _drop_the_checkpoints_config,
+            f"--model {CHECKPOINT} in the Modal Volume {VOLUME} holds no config.json: pass the directory of a "
+            f"gathered checkpoint",
+        ),
+        (
+            (*VOLUME_SERVED[:-1], "sparkpilot-missing"),
+            None,
+            f"--model {CHECKPOINT} in the Modal Volume sparkpilot-missing: Volume 'sparkpilot-missing' not found. "
+            f"Pass --model_volume a Volume that exists and --model the path of a checkpoint directory in it",
+        ),
+        (
+            (*VOLUME_SERVED[:-1], "sparkpilot sft"),
+            None,
+            f"--model {CHECKPOINT} in the Modal Volume sparkpilot sft: Invalid Volume name: 'sparkpilot sft'.\n\nNames "
+            f"may contain only alphanumeric characters, dashes, periods, and underscores. Pass --model_volume a Volume "
+            f"that exists",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/run/*", "--model_volume", VOLUME),
+            None,
+            f"--model checkpoints/run/* in the Modal Volume {VOLUME}: /checkpoints/run/*: listdir takes no glob",
+        ),
+        (
+            ("--policy", "served", "--model", "/checkpoints/run/checkpoint-6", "--model_volume", VOLUME),
+            None,
+            f"--model /checkpoints/run/checkpoint-6 in the Modal Volume {VOLUME}: No such file or directory",
+        ),
+        (
+            ("--policy", "served", "--model", f"{CHECKPOINT}/config.json", "--model_volume", VOLUME),
+            None,
+            f"--model {CHECKPOINT}/config.json is a file of the Modal Volume {VOLUME}, not a directory: pass the "
+            f"path of the checkpoint directory",
+        ),
+        (
+            ("--policy", "served", "--model", f"{CHECKPOINT.lstrip('/')}/config.json", "--model_volume", VOLUME),
+            None,
+            f"--model {CHECKPOINT.lstrip('/')}/config.json is a file of the Modal Volume {VOLUME}, not a directory",
+        ),
+        (
+            ("--policy", "served", "--model", "checkpoints/run/checkpoint-6", "--model_volume", VOLUME),
+            _hold_a_directory_whose_one_file_bears_its_name,
+            f"--model checkpoints/run/checkpoint-6 in the Modal Volume {VOLUME} holds no config.json, "
+            f"tokenizer_config.json, *.safetensors weights: pass the directory of a gathered checkpoint",
+        ),
     ],
 )
 def test_a_refused_run_starts_nothing_on_modal_and_leaves_no_run_record(world, capsys, arguments, prepare, refusal):
@@ -681,8 +1002,15 @@ def test_the_episodes_container_returns_the_report_and_the_checks_code_when_no_e
 
 def test_episodes_that_run_past_their_time_raise_naming_the_flags_that_give_them_more(launcher, container):
     container.episodes_outcome = "timeout"
-    with pytest.raises(RuntimeError, match="ran past its 30 s and was stopped. It writes its trajectories only once"):
+    stopped = "ran past its 30 s and was stopped. It writes its trajectories only once"
+    with pytest.raises(RuntimeError, match=stopped) as raised:
         launcher.run_episodes(b"snapshot", EPISODES, None, None, 30.0)
+    assert "raise --server_minutes or lower --rows_per_job (--policy served)" in str(raised.value)
+    scripted = (
+        "raise --scripted_minutes or play fewer rows with a positive --num_examples or a lower --rows_per_job "
+        "(--policy scripted)"
+    )
+    assert scripted in str(raised.value)
     assert [command[1] for command, _ in container.commands] == ["-version", EPISODES_SCRIPT]
 
 

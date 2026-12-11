@@ -8,6 +8,7 @@ with an injected fault. 0.1 records have no `rewrite` / `fault` fields; they are
 | `data/replay.jsonl.gz` | original code, 3 jobs × 324 cells × 3 repeats | 2916 |
 | `data/replay_rewrites.jsonl.gz` | the 8 rewrites (`grid.REWRITES`) × 324 cells × 1 repeat | 2592 |
 | `data/replay_faults.jsonl.gz` | original code with a fault (`grid.FAULTS`), 40 succeeding cells per job × 2 faults × 1 repeat | 240 |
+| `data/replay_benchmarks.jsonl.gz` | `shuffle_agg` (original + 1 rewrite) and `small_dim_join` (original + 2 rewrites) × 324 cells × 3 repeats | 4860 |
 
 ## Keys and grouping
 
@@ -17,7 +18,7 @@ with an injected fault. 0.1 records have no `rewrite` / `fault` fields; they are
 | `rewrite` | str | Code variant from `grid.REWRITES`, `"none"` = original code |
 | `fault` | str | Injected runtime fault from `grid.FAULTS` (`kill_executors`, `lose_shuffle_files`), `"none"` = none |
 | `fault_log` | list\|null | What the injector did, e.g. `[{"t_s": 3.5, "killed_executors": 2}]`; null without a fault |
-| `job` | str | `agg_skew` / `collect_big` / `broadcast_join` |
+| `job` | str | `agg_skew` / `collect_big` / `broadcast_join` / `shuffle_agg` / `small_dim_join` |
 | `cell_id` | str | 10-char hash of the config (`grid.cell_id`), stable per config. **Group the repeats by (job, rewrite, fault, cell_id)** |
 | `cell_index` | int | 0–323, position in the grid (only in Modal / local-grid output) |
 | `run_idx` | int | Repeat number 0, 1, 2 |
@@ -46,7 +47,7 @@ with an injected fault. 0.1 records have no `rewrite` / `fault` fields; they are
 | `output_rows` | int\|null | Output rows on success |
 | `output_checksum` | str\|null | Order-independent checksum of the output on success. **Every successful row of one job + seed + scale must match**; a different one means a wrong result |
 
-Correct checksums at seed 0, scale 1.0: `agg_skew` 702475215, `collect_big` 986906072, `broadcast_join` 384364310.
+Correct checksums at seed 0, scale 1.0: `agg_skew` 702475215, `collect_big` 986906072, `broadcast_join` 384364310, `shuffle_agg` 1463570859, `small_dim_join` 1128725938.
 Rewrites described as "Same result" reproduce them; `hash_values` and `sample_rows` give other checksums (a
 wrong result).
 

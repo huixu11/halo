@@ -16,7 +16,7 @@ from halo.environments.tasks.sparkpilot_service.offline import Turn
 
 # Three recorded starts of one failing cell (driver.maxResultSize too small), one per plan.
 CELL = "collect_big|00ce3bef61"
-FIX = {"prompt": "fix", "spark_job_id": f"{CELL}|r0", "job": "collect_big", "fault": "none"}
+FIX = {"prompt": "fix", "spark_job_id": f"{CELL}|r0", "task": "failure", "job": "collect_big", "fault": "none"}
 TRAP = {**FIX, "prompt": "trap", "spark_job_id": f"{CELL}|r1"}
 # Asks for a config key off the allowlist first, then fixes the job as FIX does.
 SLIP = {**FIX, "prompt": "slip"}
@@ -101,6 +101,7 @@ def test_summary_and_resume(env, tmp_path):
     assert overall["mean_final_job_wall_s"] > 0  # over the correct episodes only
     assert summary["execution"].startswith("replay:")
     assert set(summary["by_job"]) == {"collect_big"} and set(summary["by_fault"]) == {"none"}
+    assert set(summary["by_task"]) == {"failure"}
     with open(out + ".summary.json") as f:
         assert json.load(f) == summary
 
@@ -117,6 +118,17 @@ def test_summary_and_resume(env, tmp_path):
 def test_rows_must_have_distinct_job_ids(env, tmp_path):
     with pytest.raises(ValueError, match="spark_job_id"):
         asyncio.run(evaluate.evaluate([FIX, FIX], _policy, str(tmp_path / "eval.jsonl"), env=env, settings=SETTINGS))
+
+
+def test_a_slow_start_is_fixed_only_within_the_factor_of_the_best_time():
+    slow = {"task": "slow", "final_correct": True, "completed": True, "best_job_wall_s": 3.0, "score": 0.0}
+    slow |= {"tool_calls": 1, "successful_tool_calls": 1, "reward": 0.0, "turns": 1, "reruns": 1, "spark_seconds": 1.0}
+    near = slow | {"final_job_wall_s": 3.0 * evaluate.SLOW_FIXED_FACTOR}
+    far = slow | {"final_job_wall_s": 3.0 * evaluate.SLOW_FIXED_FACTOR + 0.01}
+    failure = far | {"task": "failure"}  # a failed start is fixed by any correct last rerun
+    summary = evaluate.summarize([near, far, failure])
+    assert summary["by_task"]["slow"]["fixed_rate"] == 0.5
+    assert summary["by_task"]["failure"]["fixed_rate"] == 1.0
 
 
 if __name__ == "__main__":

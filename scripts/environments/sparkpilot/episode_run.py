@@ -1,14 +1,16 @@
-"""One end-to-end run of SparkPilot episodes, apart from Modal: the vLLM server's argument list, the command each
-policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the run,
-the acceptance check that reads the episodes back, the eval rows a served policy plays, and the backends and PySpark
-release the Spark service runs on."""
+"""One end-to-end run of SparkPilot episodes, apart from Modal: the model the server loads, from the Hub or a Modal
+Volume, and the checkpoint it refuses, its argument list and the settings in it that do not name the model, the command
+each policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the
+run, the acceptance check that reads the episodes back, the files a run leaves, the eval rows a run plays per job,
+the scripted policies and the rows they may start from, and the backends and PySpark release the Spark service runs on."""
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 _SPARK_SERVICE_PACKAGE = "halo.environments.tasks.sparkpilot_service"
 # The eval rows the Spark service package ships, by their path from the repository root.
@@ -29,6 +31,10 @@ EPISODE_WORKERS = 4
 EPISODES_SCRIPT = "scripts/environments/inference/eval_env.py"
 SCRIPTED_SCRIPT = "scripts/environments/sparkpilot/scripted_episodes.py"
 ACCEPTANCE_SCRIPT = "scripts/environments/sparkpilot/acceptance.py"
+# The files a run leaves in its output directory.
+TRAJECTORIES_FILE = "trajectories.jsonl"
+REPORT_FILE = "report.json"
+RUN_FILE = "run.json"
 # The flags the served policy's episodes command passes that a run may set again to tune its episodes.
 TUNABLE_EPISODE_FLAGS = ("--max_tokens", "--max_workers")
 # eval_env.py flags the command leaves out that would replace part of it: the trajectories output in place of
@@ -39,6 +45,78 @@ TUNABLE_SERVE_FLAGS = ("--max-num-seqs",)
 # vllm serve flags the command leaves out that would replace part of it: the server's key in place of $VLLM_API_KEY,
 # and the address it listens on, which the tunnel reaches.
 _REPLACING_SERVE_FLAGS = ("--api-key", "--host")
+# The server's flags whose value names the model, which differs by model.
+_MODEL_NAMING_SERVE_FLAGS = ("--served-model-name", "--chat-template")
+
+# The scripted command's policies: rerun reruns the job unchanged, rules repairs its config by fixed rules.
+ScriptedPolicy = Literal["rerun", "rules"]
+# The rows the scripted command plays from: those that start from an injected fault, or any row.
+ScriptedStart = Literal["fault", "any"]
+
+
+def _is_windows_path(model: str) -> bool:
+    """Whether ``model`` opens with a drive letter or holds a backslash."""
+    return re.match(r"[A-Za-z]:", model) is not None or "\\" in model
+
+
+def resolve_volume_path(model: str) -> str:
+    """``model``, a checkpoint directory's path from the root of a Modal Volume, without its leading ``/``, which is
+    optional. Raises ValueError when it is a Windows path, or holds an empty, ``.`` or ``..`` segment."""
+    if _is_windows_path(model):
+        raise ValueError(
+            f"--model {model}: under --model_volume it is the checkpoint directory's path from the Volume's root, and "
+            f"this is a Windows path, as Git Bash makes of an argument that starts with /: write it with / between "
+            f"its directories and without its leading /, such as checkpoints/<run>/checkpoint-<step>"
+        )
+    path = model.removeprefix("/")
+    segments = path.split("/")
+    if "" in segments:
+        raise ValueError(
+            f"--model {model}: its path in the Volume holds an empty segment, from a doubled or trailing / or no path "
+            f"at all: name the checkpoint directory, such as checkpoints/<run>/checkpoint-<step>"
+        )
+    if "." in segments or ".." in segments:
+        raise ValueError(
+            f"--model {model}: its path in the Volume holds a . or .. segment, so the served name would not be the "
+            f"directory's path and the server could load from outside the Volume: name the directory by its path "
+            f"from the Volume's root"
+        )
+    return path
+
+
+def resolve_served_model(model: str, volume: str | None, mount: PurePosixPath) -> tuple[str, str]:
+    """The path the server loads ``model`` from and the name it serves it under. Without a ``volume`` both are
+    ``model``, a Hub id; in the Modal Volume ``volume``, mounted at ``mount``, ``model`` is the checkpoint directory's
+    path from the Volume's root, served under the Volume's name followed by that path. Raises ValueError when a
+    ``model`` without a ``volume`` is no Hub id, ``name`` or ``org/name``, each of one or more letters, digits, ``.``,
+    ``_`` and ``-`` and neither ``.`` nor ``..``; and when ``resolve_volume_path`` refuses the path."""
+    if volume is None:
+        segments = model.split("/")
+        if len(segments) > 2 or not all(
+            re.fullmatch(r"[A-Za-z0-9._-]+", segment) and segment not in (".", "..") for segment in segments
+        ):
+            raise ValueError(
+                f"--model {model} is no Hub id, which is <name> or <org>/<name>: for a checkpoint in a Modal Volume "
+                f"pass --model_volume naming the Volume and --model its directory's path from the Volume's root, such "
+                f"as checkpoints/<run>/checkpoint-<step>"
+            )
+        return model, model
+    path = resolve_volume_path(model)
+    return (mount / path).as_posix(), f"{volume}/{path}"
+
+
+def reject_unservable_checkpoint(model: str, volume: str, file_names: Iterable[str]) -> None:
+    """Raises ValueError unless ``file_names``, the files of the checkpoint directory ``model`` in the Modal Volume
+    ``volume``, hold what the server loads: the model's config, its tokenizer's config and safetensors weights."""
+    names = set(file_names)
+    missing = [name for name in ("config.json", "tokenizer_config.json") if name not in names]
+    if not any(name.endswith(".safetensors") for name in names):
+        missing.append("*.safetensors weights")
+    if missing:
+        raise ValueError(
+            f"--model {model} in the Modal Volume {volume} holds no {', '.join(missing)}: pass the directory of a "
+            f"gathered checkpoint, which holds its config, tokenizer and weights"
+        )
 
 
 def build_serve_command(
@@ -79,6 +157,19 @@ def build_serve_command(
     if chat_template is not None:
         command += ["--chat-template", chat_template]
     return [*command, *extra_args]
+
+
+def resolve_serve_settings(command: Sequence[str]) -> list[str]:
+    """``command``, a command ``build_serve_command`` built, less the arguments that name the model, which differ by
+    model: its path, and ``--served-model-name`` and ``--chat-template`` with their values."""
+    settings = list(command[:2])
+    parts = iter(command[3:])
+    for part in parts:
+        if part in _MODEL_NAMING_SERVE_FLAGS:
+            next(parts, None)
+        else:
+            settings.append(part)
+    return settings
 
 
 def build_episodes_command(
@@ -177,14 +268,26 @@ def reject_rewiring_serve_flags(extra_args: Sequence[str]) -> None:
 
 
 def build_scripted_command(
-    trajectories: PurePosixPath, *, env_kwargs: Mapping[str, Any], num_examples: int | None = None
+    trajectories: PurePosixPath,
+    *,
+    env_kwargs: Mapping[str, Any],
+    policy: ScriptedPolicy | None = None,
+    start: ScriptedStart | None = None,
+    num_examples: int | None = None,
+    dataset: PurePosixPath | None = None,
 ) -> list[str]:
-    """The scripted policy's episodes on the first ``num_examples`` eval rows that start from an injected fault,
-    recorded in ``trajectories``, run from the repository root. An omitted ``num_examples`` keeps the command's
-    default."""
+    """The scripted ``policy``'s episodes on the first ``num_examples`` rows of ``dataset`` that ``start`` admits, or
+    every one at ``num_examples`` 0, recorded in ``trajectories``, run from the repository root. An omitted ``policy``,
+    ``start``, ``num_examples`` or ``dataset`` keeps the command's default, the eval rows for ``dataset``."""
     command = ["python", SCRIPTED_SCRIPT, "--env_kwargs", json.dumps(dict(env_kwargs))]
-    if num_examples is not None:
-        command += ["--num_examples", str(num_examples)]
+    for flag, value in (
+        ("--policy", policy),
+        ("--start", start),
+        ("--num_examples", num_examples),
+        ("--dataset", dataset),
+    ):
+        if value is not None:
+            command += [flag, str(value)]
     return [*command, "--save_trajectories", str(trajectories)]
 
 
@@ -194,26 +297,28 @@ def build_acceptance_command(trajectories: PurePosixPath, report: PurePosixPath)
 
 
 def select_rows(rows: Iterable[Mapping[str, Any]], per_job: int) -> list[Mapping[str, Any]]:
-    """The first ``per_job`` rows of each job in file order, among those that start from a config failure (``fault``
-    none): a plain rerun fixes an injected fault, so only these ask the policy for a fix. Raises ValueError unless
-    ``per_job`` is positive, every row names its job and fault, and every job of ``rows`` has that many."""
+    """The first ``per_job`` rows of each job and task in file order, among those with no injected fault (``fault``
+    none): a plain rerun fixes an injected fault, so only these ask the policy for a change, the fix of a failed
+    config or the speedup of a slow one. Raises ValueError unless ``per_job`` is positive, every row names its job,
+    task and fault, and every job and task of ``rows`` has that many."""
     if per_job < 1:
         raise ValueError(f"--rows_per_job {per_job}: a run plays at least one row of each job")
-    taken: dict[str, int] = {}
+    taken: dict[tuple[str, str], int] = {}
     selected = []
     for row in rows:
-        if missing := [column for column in ("job", "fault") if column not in row]:
+        if missing := [column for column in ("job", "task", "fault") if column not in row]:
             raise ValueError(
                 f"eval row {row.get('spark_job_id')!r} holds no {', '.join(missing)}: pass a --commit whose eval rows "
-                f"name each row's job and fault"
+                f"name each row's job, task and fault"
             )
-        count = taken.setdefault(row["job"], 0)
+        key = (row["job"], row["task"])
+        count = taken.setdefault(key, 0)
         if row["fault"] == "none" and count < per_job:
-            taken[row["job"]] = count + 1
+            taken[key] = count + 1
             selected.append(row)
-    if short := sorted(job for job, count in taken.items() if count < per_job):
+    if short := sorted(f"{job} ({task})" for (job, task), count in taken.items() if count < per_job):
         raise ValueError(
-            f"--rows_per_job {per_job}: the eval rows hold fewer rows that start from a config failure for "
+            f"--rows_per_job {per_job}: the eval rows hold fewer rows with no injected fault for "
             f"{', '.join(short)}; pass a smaller --rows_per_job"
         )
     return selected

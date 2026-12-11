@@ -9,6 +9,7 @@ import pytest
 from halo.environments.registry import build_environment
 from halo.environments.tasks.sparkpilot import SparkPilotEnvironment, SparkToolError, sparkpilot_score
 from halo.environments.tasks.sparkpilot_service import client as service
+from halo.environments.tasks.sparkpilot_service import dataset
 from halo.environments.tasks.sparkpilot_service.grid import GRID, REWRITES
 
 COLLECT_BIG = "collect_big|00ce3bef61|r0"  # fails: driver.maxResultSize too small
@@ -33,7 +34,7 @@ def test_packaged_table_has_every_job_and_rewrite(table):
             assert any(k[:2] == (job, rewrite) for k in table.by_cell), (job, rewrite)
 
 
-def test_every_dataset_row_starts_from_a_recorded_failure(table):
+def test_every_dataset_row_starts_from_a_run_of_its_task(table):
     for path in (service.TRAIN_PATH, service.EVAL_PATH):
         with open(path) as f:
             rows = [json.loads(line) for line in f]
@@ -41,7 +42,7 @@ def test_every_dataset_row_starts_from_a_recorded_failure(table):
         for row in rows:
             record_id, budget = service.parse_job_id(row["spark_job_id"])
             start = table.by_record[record_id]
-            assert start["status"] != "success", row["spark_job_id"]
+            assert (start["status"] == "success") == (row["task"] == "slow"), row["spark_job_id"]
             assert budget == row["memory_budget"]
             assert GRID[service.MEMORY_KEY].index(start["config"][service.MEMORY_KEY]) <= GRID[
                 service.MEMORY_KEY
@@ -177,6 +178,37 @@ def test_builtin_sparkpilot_get_summary_returns_recorded_failure():
             await asyncio.sleep(0)
 
     asyncio.run(run())
+
+
+def test_the_packaged_dataset_is_every_failure_and_slow_start_build_rows_finds(table):
+    rows = dataset.build_rows(table)
+    packaged = []
+    for path in (service.TRAIN_PATH, service.EVAL_PATH):
+        with open(path) as f:
+            packaged += [(row["task"], row["spark_job_id"]) for row in map(json.loads, f)]
+    assert sorted((r["task"], r["spark_job_id"]) for r in rows) == sorted(packaged)
+    slow = [r for r in rows if r["task"] == "slow"]
+    assert slow
+    for row in slow:
+        record_id, budget = service.parse_job_id(row["spark_job_id"])
+        start = table.by_record[record_id]
+        median = table.correct_cell_job_wall_s[(start["job"], "none", start["cell_id"])]
+        assert median >= dataset.SLOW_FACTOR * table.best_within_budget[(start["job"], budget)]
+        assert row["prompt"] == dataset.SLOW_PROMPT.format(job=start["job"])
+
+
+def test_the_outcome_names_the_task_and_the_start_cells_median(table):
+    rows = dataset.build_rows(table)
+    client = _client(table)
+    for task in ("failure", "slow"):
+        row = next(r for r in rows if r["task"] == task)
+        start = table.by_record[service.parse_job_id(row["spark_job_id"])[0]]
+        outcome = client.outcome(job_id=row["spark_job_id"], session_id=task)
+        assert outcome["task"] == task
+        assert outcome["start_cell_job_wall_s"] == table.correct_cell_job_wall_s.get(
+            (start["job"], "none", start["cell_id"])
+        )
+    assert outcome["start_cell_job_wall_s"] > outcome["best_job_wall_s"]
 
 
 if __name__ == "__main__":
