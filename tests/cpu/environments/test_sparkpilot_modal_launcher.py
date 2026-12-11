@@ -37,9 +37,15 @@ from tests.common.repo import REPO_ROOT, load_script_module
 PACKAGE = "scripts.environments.sparkpilot"
 LAUNCHER = f"{PACKAGE}.modal_episodes"
 ROWS = [
-    {"spark_job_id": "a|none|r0", "job": "a", "fault": "none", "prompt": "Fix a."},
-    {"spark_job_id": "a|kill_executors|r0", "job": "a", "fault": "kill_executors", "prompt": "Fix a."},
-    {"spark_job_id": "b|none|r0", "job": "b", "fault": "none", "prompt": "Fix b."},
+    {"spark_job_id": "a|none|r0", "job": "a", "task": "failure", "fault": "none", "prompt": "Fix a."},
+    {
+        "spark_job_id": "a|kill_executors|r0",
+        "job": "a",
+        "task": "failure",
+        "fault": "kill_executors",
+        "prompt": "Fix a.",
+    },
+    {"spark_job_id": "b|none|r0", "job": "b", "task": "failure", "fault": "none", "prompt": "Fix b."},
 ]
 TEMPLATE = "templates/chat.jinja"
 TRAJECTORIES = '{"type": "meta"}\n{"type": "episode", "id": "a|none|r0"}\n'
@@ -660,8 +666,8 @@ def test_a_scripted_run_claims_its_directory_before_it_plays_the_scripted_comman
     ("flags", "policy"), [((), None), (("--scripted_policy", "rules"), "rules")], ids=["default policy", "rules"]
 )
 def test_a_scripted_run_by_rows_per_job_plays_the_rows_a_served_run_would_from_the_commit(world, flags, policy):
-    """Each job's first config failures in the commit's eval rows, not the working tree's, shipped as the run's rows
-    file and each played, whatever it starts from."""
+    """Each job's first rows with no injected fault in the commit's eval rows, not the working tree's, shipped as the
+    run's rows file and each played, whatever it starts from."""
     _commit(world.repo, {EVAL_ROWS.as_posix(): _rows_file([*ROWS, {**ROWS[0], "spark_job_id": "a|none|r1"}])}, "rows")
     (world.repo / EVAL_ROWS).write_text(_rows_file(ROWS[2:]), encoding="utf-8")
     world.run("--policy", "scripted", "--rows_per_job", "1", *flags, "--backend", "replay")
@@ -778,12 +784,16 @@ def _hold_a_directory_whose_one_file_bears_its_name(world):
         ((*SERVED, "--serve_args", "--port 9000"), None, "--serve_args --port: the run is wired"),
         ((*SERVED, "--episodes_args", "--save elsewhere.jsonl"), None, "--episodes_args --save: the run is wired"),
         ((*SERVED, "--chat_template", "missing.jinja"), None, "holds no file missing.jinja"),
-        ((*SERVED, "--rows_per_job", "2"), None, "start from a config failure for a, b; pass a smaller"),
+        (
+            (*SERVED, "--rows_per_job", "2"),
+            None,
+            "with no injected fault for a (failure), b (failure); pass a smaller",
+        ),
         (SERVED, _drop_a_rows_fault, "eval row 'a|none|r0' holds no fault"),
         (
             ("--policy", "scripted", "--rows_per_job", "2"),
             None,
-            "start from a config failure for a, b; pass a smaller",
+            "with no injected fault for a (failure), b (failure); pass a smaller",
         ),
         (("--policy", "scripted", "--rows_per_job", "0"), None, "--rows_per_job 0: a run plays at least one row"),
         (

@@ -23,6 +23,7 @@ from halo.environments.episodes.episode_keys import (
 )
 from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, read_trajectories_jsonl
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY
+from halo.environments.tasks.sparkpilot_service.evaluate import is_fixed
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.log import configure_cli_logging
 from halo.rewards.terms import OBJECTIVE_REWARD_KEY
@@ -51,7 +52,7 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
     loop when it holds a Spark run (a ``rerun`` call whose result is no tool error), an assistant turn after that run's
     result that holds text or a tool call, and the outcome the environment kept, and the environment did not mark it
     invalid; an episode its driver lost or recorded without its trajectory never does. It is fixed when it closes the
-    loop, completed, and its last rerun produced the job's correct result. A judged episode carries the environment's
+    loop and ``is_fixed`` counts it fixed, as the grader does. A judged episode carries the environment's
     own grade, its objective reward term, None when the line records none."""
     messages = record.get("messages") or []
     calls = _tool_calls(messages)
@@ -108,7 +109,7 @@ def episode_facts(record: dict[str, Any]) -> dict[str, Any]:
         "observations": {"count": len(results)},
         "judged": judged,
         "closes_loop": closes_loop,
-        "fixed": closes_loop and judged["completed"] and bool(judged["final_correct"]),
+        "fixed": closes_loop and is_fixed({**outcome, "completed": judged["completed"]}),
     }
 
 

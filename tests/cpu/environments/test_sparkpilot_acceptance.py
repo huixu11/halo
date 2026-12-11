@@ -33,6 +33,7 @@ from halo.environments.rollouts.eval_runner import (
 )
 from halo.environments.tasks.sparkpilot import SPARK_OUTCOME_KEY, sparkpilot_score
 from halo.environments.tasks.sparkpilot_service.client import EVAL_PATH
+from halo.environments.tasks.sparkpilot_service.evaluate import SLOW_FIXED_FACTOR
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from halo.rewards.terms import OBJECTIVE_REWARD_KEY
 from scripts.environments.inference import eval_env
@@ -411,6 +412,41 @@ def test_a_last_rerun_that_failed_closes_the_loop_unfixed(closed):
     closed["info"][SPARK_OUTCOME_KEY] |= {"final_status": "failed", "final_correct": False}
     facts = episode_facts(closed)
     assert facts["closes_loop"] and not facts["fixed"]
+
+
+def test_a_slow_start_is_fixed_only_within_the_slow_factor_of_the_best_time(closed):
+    """A slow start runs correctly already, so a correct last rerun fixes it only as fast as the grader asks."""
+    outcome = closed["info"][SPARK_OUTCOME_KEY]
+    outcome |= {"task": "slow", "best_job_wall_s": 10.0, "final_job_wall_s": 10.0 * SLOW_FIXED_FACTOR}
+    assert episode_facts(closed)["fixed"]
+    outcome["final_job_wall_s"] += 0.1
+    facts = episode_facts(closed)
+    assert facts["closes_loop"] and facts["judged"]["final_correct"] and not facts["fixed"]
+
+
+def test_an_unchanged_rerun_of_a_slow_start_closes_the_loop_and_fixes_nothing(tmp_path, monkeypatch):
+    slow = next(row for row in _eval_rows() if row["task"] == "slow")
+    rows = tmp_path / "rows.jsonl"
+    rows.write_text(f"{json.dumps(slow)}\n", encoding="utf-8")
+    path = tmp_path / "trajectories.jsonl"
+    monkeypatch.setattr(scripted_episodes, "configure_cli_logging", lambda: None)
+    scripted_episodes.main(
+        [
+            "--env_kwargs",
+            json.dumps(REPLAY),
+            "--dataset",
+            str(rows),
+            "--start",
+            "any",
+            "--save_trajectories",
+            str(path),
+        ]
+    )
+    _, (record,) = read_trajectories_jsonl(str(path))
+    facts = episode_facts(record)
+    assert record["id"] == slow["spark_job_id"] and record["info"][SPARK_OUTCOME_KEY]["task"] == "slow"
+    assert facts["closes_loop"] and facts["judged"]["completed"] and facts["judged"]["final_correct"]
+    assert not facts["fixed"]
 
 
 def test_an_episode_whose_line_records_no_reward_terms_carries_no_objective_and_leaves_the_mean_unknown(closed):

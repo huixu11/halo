@@ -34,7 +34,8 @@ class EpisodeOutcome:
     """``score`` is the run's objective: ``sparkpilot_score`` of a completed episode, 0 of one that never answered.
     ``resource`` is executor memory in GB times executor cores of the last rerun, ``None`` without a rerun.
     ``successful_tool_calls`` is ``None`` when the run's file does not say how many calls ran without an error.
-    ``fixable`` is whether some code and config within the start's memory budget gives the correct result."""
+    ``fixable`` is whether some code and config within the start's memory budget gives the correct result; ``task``
+    is ``failure`` for a start that failed and ``slow`` for one that ran correctly but slowly."""
 
     spark_job_id: str
     job: str
@@ -53,6 +54,7 @@ class EpisodeOutcome:
     score: float
     escalated: bool = False
     fixable: bool = True
+    task: str = "failure"
 
 
 def executor_resource(config: Mapping[str, str]) -> float:
@@ -90,6 +92,7 @@ def build_episode_outcome(
         score=sparkpilot_score(outcome) if completed else 0.0,
         escalated=bool(outcome.get("escalated")),
         fixable=outcome.get("fixable", True),
+        task=outcome.get("task", "failure"),
     )
 
 

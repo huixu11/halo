@@ -266,6 +266,19 @@ def test_sparkpilot_score_pays_escalation_only_without_a_fix_within_budget():
     assert sparkpilot_score({"escalated": False, "fixable": False, "final_correct": False}) == 0.0
 
 
+def test_sparkpilot_score_pays_a_slow_start_only_for_the_time_it_gained():
+    slow = {"task": "slow", "start_cell_job_wall_s": 9.0, "best_job_wall_s": 3.0, "final_correct": True}
+    assert sparkpilot_score(slow | {"final_job_wall_s": 9.0}) == 0.0  # no faster than the start
+    assert sparkpilot_score(slow | {"final_job_wall_s": 12.0}) == 0.0  # slower than the start
+    assert sparkpilot_score(slow | {"final_job_wall_s": 6.0}) == 0.25  # half the gap closed
+    assert sparkpilot_score(slow | {"final_job_wall_s": 3.0}) == 0.5
+    assert sparkpilot_score(slow | {"final_job_wall_s": 2.0}) == 0.5
+    assert sparkpilot_score(slow | {"final_job_wall_s": 3.0, "final_correct": False}) == 0.0
+    assert sparkpilot_score(slow | {"final_job_wall_s": 3.0, "escalated": True, "fixable": False}) == 0.0
+    with pytest.raises(ValueError, match="slow start must take longer"):
+        sparkpilot_score(slow | {"start_cell_job_wall_s": 3.0, "final_job_wall_s": 3.0})
+
+
 def test_sparkpilot_escalate_ends_the_episode_completed(spark_config_options):
     async def run():
         client = FakeSparkClient()

@@ -2,10 +2,10 @@
 """SparkPilot's rule baseline: each rule sets a value set_config takes, ``find_repair`` takes the first rule whose
 signal its line of the report carries and whose value the config lacks, an executor memory no higher than the budget,
 each turn and answer follows from the request's messages alone, and a cut tool result raises. On the replay backend the
-rules fix or escalate every training row within its memory budget with no code rewrite, first by the change its failure
-calls for or, when no rule has one, an unchanged rerun; they fix every row whose budget is the largest memory, escalate
-every row no change within its budget fixes, and answer that no rerun has succeeded when one is refused; an unchanged
-rerun fixes no config failure whose cell records no success."""
+rules fix or escalate every training row that starts from a failure within its memory budget with no code rewrite,
+first by the change its failure calls for or, when no rule has one, an unchanged rerun; they fix every row whose budget
+is the largest memory, escalate every row no change within its budget fixes, and answer that no rerun has succeeded
+when one is refused; an unchanged rerun fixes no config failure whose cell records no success."""
 
 import inspect
 import json
@@ -381,8 +381,12 @@ def test_a_tool_error_cut_to_max_observation_chars_raises_naming_the_call_instea
 
 @pytest.fixture(scope="module")
 def train_rows():
+    """The training rows that start from a failure, which the rules repair; a slow start already runs correctly."""
     with open(TRAIN_PATH, encoding="utf-8") as file:
-        return [json.loads(line) for line in file if line.strip()]
+        rows = [json.loads(line) for line in file if line.strip()]
+    failures = [row for row in rows if row["task"] == "failure"]
+    assert 0 < len(failures) < len(rows)
+    return failures
 
 
 @pytest.fixture(scope="module")
@@ -428,9 +432,12 @@ def _record_episodes(dataset, policy, trajectories, env_kwargs=REPLAY):
 
 
 @pytest.fixture(scope="module")
-def rules_episodes(tmp_path_factory):
+def rules_episodes(train_rows, tmp_path_factory):
     """The rules' episode of every training row on the replay backend, by row id."""
-    return _record_episodes(TRAIN_PATH, "rules", tmp_path_factory.mktemp("rules") / "trajectories.jsonl")
+    directory = tmp_path_factory.mktemp("rules")
+    return _record_episodes(
+        _write_rows(directory / "rows.jsonl", train_rows), "rules", directory / "trajectories.jsonl"
+    )
 
 
 def _assert_fixed_or_escalated_without_a_rewrite(record, failure, memory_at_budget):

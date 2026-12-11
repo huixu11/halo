@@ -425,7 +425,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
     parser.add_argument(
         "--rows_per_job",
         type=int,
-        help=f"Eval rows played per job, the first that start from a config failure (default: {DEFAULT_ROWS_PER_JOB} "
+        help=f"Eval rows played per job and task, the first with no injected fault (default: {DEFAULT_ROWS_PER_JOB} "
         f"under --policy served; under --policy scripted, the rows --start and --num_examples select, which this "
         f"flag replaces).",
     )

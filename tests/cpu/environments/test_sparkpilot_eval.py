@@ -12,6 +12,7 @@ from halo.environments.episodes.episode_keys import REWARD_COMPONENTS_KEY
 from halo.environments.registry import build_environment
 from halo.environments.rollouts.eval_runner import GENERATION_ERROR_KEY, serialize_trajectory, write_trajectories_jsonl
 from halo.environments.tasks.sparkpilot_service import client as service
+from halo.environments.tasks.sparkpilot_service.evaluate import SLOW_FIXED_FACTOR
 from halo.environments.tools.accounting import tool_call_outcome
 from halo.rewards.terms import OBJECTIVE_TERM_NAME, component_key
 from scripts.environments.sparkpilot_eval import evaluate, metrics
@@ -350,6 +351,15 @@ def test_report_card_rates_and_groups():
     assert "| policy | group |" in metrics.format_report({"model": card})
 
 
+def test_a_slow_start_ends_fixed_only_within_the_slow_factor_of_the_best_time_and_has_its_own_start_cause():
+    best = 5.0
+    sped_up = _outcome(task=metrics.SLOW, best_job_wall_s=best, final_job_wall_s=best * SLOW_FIXED_FACTOR)
+    still_slow = dataclasses.replace(sped_up, final_job_wall_s=best * SLOW_FIXED_FACTOR + 0.1)
+    assert (metrics.ending(sped_up), metrics.ending(still_slow)) == (metrics.FIXED, metrics.NOT_FIXED)
+    assert metrics.ending(dataclasses.replace(still_slow, task="failure")) == metrics.FIXED
+    assert metrics.start_cause(still_slow) == metrics.SLOW
+
+
 def test_best_known_cell_is_the_tables_best_time_within_the_budget(table):
     for (job, budget), best in table.best_within_budget.items():
         cell = best_known_cell(table, job, budget)
@@ -393,19 +403,24 @@ def test_reference_policies_bound_the_report_card(table, eval_rows):
         name: metrics.report_card(play_reference_policy(policy, eval_rows, table))
         for name, policy in REFERENCE_POLICIES.items()
     }
-    ceiling, floor = cards["best_known"]["all"], cards["rerun_only"]["all"]
+    ceiling, floor = cards["best_known"], cards["rerun_only"]
     unfixable = sum(_unfixable(table, row) for row in eval_rows) / len(eval_rows)
 
-    assert ceiling["n"] == floor["n"] == len(eval_rows)
-    # The ceiling fixes every job a change within its budget fixes and escalates the rest; a fix is one rerun, so one
-    # draw of the best cell's runs.
-    assert 0 < ceiling["escalated_rate"] == pytest.approx(unfixable)
-    assert ceiling["fixed_rate"] == pytest.approx(1 - unfixable)
-    assert ceiling["speed_ratio"] > 0.95 and ceiling["training_score"] > 0.95
-    # A transient fault is fixed by a plain rerun; a config that fails does not start working by itself.
-    assert cards["rerun_only"]["start:fault"]["fixed_rate"] == 1.0
-    assert cards["rerun_only"]["start:config"]["fixed_rate"] < 0.05
-    assert floor["training_score"] < 0.2 < ceiling["composite_score"]
+    assert ceiling["all"]["n"] == floor["all"]["n"] == len(eval_rows)
+    # The ceiling escalates exactly the jobs no change within their budget fixes and fixes all but a few of the rest:
+    # a fix is one rerun, one draw of the best cell's runs, which on a slow start can miss the slow factor.
+    assert 0 < ceiling["all"]["escalated_rate"] == pytest.approx(unfixable)
+    assert ceiling["all"]["false_escalation_rate"] == 0
+    assert ceiling["all"]["fixed_rate"] > 1 - unfixable - 0.01
+    assert ceiling["all"]["speed_ratio"] > 0.95
+    for group in ("start:config", "start:fault"):
+        assert ceiling[group]["training_score"] > 0.95
+    # A slow start pays at most 0.5, for closing the whole gap to the best time.
+    assert 0.45 < ceiling["start:slow"]["training_score"] <= 0.5
+    # A transient fault is fixed by a plain rerun; neither a config that fails nor a slow one changes by itself.
+    assert floor["start:fault"]["fixed_rate"] == 1.0
+    assert floor["start:config"]["fixed_rate"] < 0.05 and floor["start:slow"]["fixed_rate"] == 0
+    assert floor["all"]["training_score"] < 0.2 < ceiling["all"]["composite_score"]
 
 
 def test_evaluate_writes_the_cards_and_every_episode(tmp_path, capsys):
