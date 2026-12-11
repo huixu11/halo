@@ -515,9 +515,9 @@ run from those weights (`model_name_or_path` pointed at the checkpoint) instead.
 `copy_checkpoint_aux_files` treats the adapter and its marker as resume sidecars: a tool whose output is the
 same run's weights (`convert_to_bf16`, `merge_ep_shards`, `unfuse_moe_experts`, `reset_sinks`,
 `quantize_to_lowp`, `reattach_vision_tower`) keeps them, and a tool whose output is a new base drops them
-with every other resume sidecar (`merge_models`, `patch_vocab.py`, `merge_peft_adapters.py`). An embedding
-LoRA checkpoint takes the same marker and directory, written and restored by `EmbeddingTrainer`
-([Embedding — Saving](../training-methods/embedding.md#saving)).
+with every other resume sidecar (`merge_models`, `patch_vocab.py`, `merge_peft_adapters.py`,
+`copy_token_rows.py`). An embedding LoRA checkpoint takes the same marker and directory, written and restored by
+`EmbeddingTrainer` ([Embedding — Saving](../training-methods/embedding.md#saving)).
 
 ## Accelerate / FSDP checkpoints
 

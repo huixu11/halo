@@ -1,9 +1,9 @@
 """SparkPilot post-training on Modal, one stage per call, from one commit's files: collect offline rows from a served
-policy, evaluate one, train the SFT or offline GRPO recipe on a collection, or record real Spark runs for the replay
-table. Every file lands under /<run>/ on the Modal Volume sparkpilot-runs. Usage, from the repository root:
+policy, evaluate one, copy the SFT recipe's Base with trained rows of its chat tokens, train the SFT or offline GRPO
+recipe on a collection, or record real Spark runs for the replay table. Every file lands under /<run>/ on the Modal
+Volume sparkpilot-runs. Usage, from the repository root, with each stage's flags on the SparkPilot page:
 
-    modal run -m scripts.environments.sparkpilot.modal_training collect --run <run> --model <hub id or /runs path> ...
-    modal run -m scripts.environments.sparkpilot.modal_training sft --run <run> --data <collection run>"""
+    modal run -m scripts.environments.sparkpilot.modal_training <stage> --run <run> ..."""
 
 from __future__ import annotations
 
@@ -47,9 +47,11 @@ from scripts.environments.sparkpilot.training_run import (
     build_plans_command,
     build_record_run_command,
     build_record_specs_command,
+    build_rows_command,
     build_spark_check_command,
     build_train_command,
     fill_recipe_dataset,
+    require_recipe_model,
     run_dir,
 )
 
@@ -84,6 +86,7 @@ CLIENT_OVERHEAD_S = 120
 COMMIT_INTERVAL_S = 300
 TRAIN_GPUS = 8
 OPEN_SWE_TIMEOUT_S = 2 * 3600
+COPY_ROWS_TIMEOUT_S = 2 * 3600
 SPARK_CHECK_TIMEOUT_S = 3600
 TRAIN_TIMEOUT_S = MAX_MINUTES * 60
 LOG_TAIL_LINES = 80
@@ -155,6 +158,30 @@ def run_client(snapshot: bytes, run: str, command: list[str], api_key: str, time
     finally:
         stop.set()
         committer.join()
+        runs.commit()
+
+
+@app.function(
+    image=client_image,
+    cpu=4.0,
+    # The one rewritten shard the copy holds at a time, twice over while that shard is written.
+    memory=32 * 1024,
+    volumes={RUNS_MOUNT.as_posix(): runs, HF_CACHE_MOUNT.as_posix(): hf_cache},
+    secrets=[modal.Secret.from_name(HF_SECRET)],
+    timeout=COPY_ROWS_TIMEOUT_S,
+)
+def copy_rows(snapshot: bytes, run: str, command: list[str]) -> int:
+    """Runs ``command``, the copy of a base checkpoint with a donor's rows of named tokens, from the commit in the
+    gzipped tar ``snapshot``, with ``/<run>/`` created first and the Hub cache on its volume, then publishes the run's
+    files on the runs volume. Returns its exit code."""
+    unpack_snapshot(snapshot, WORKSPACE)
+    runs.reload()
+    Path(run_dir(run)).mkdir(parents=True, exist_ok=True)
+    print(shlex.join(command), flush=True)
+    try:
+        env = build_workspace_env(WORKSPACE) | {"HF_HOME": HF_CACHE_MOUNT.as_posix()}
+        return subprocess.run(command, cwd=WORKSPACE, env=env).returncode
+    finally:
         runs.commit()
 
 
@@ -236,7 +263,7 @@ def record_grid(snapshot: bytes, run: str, jobs: list[str], repeats: int) -> int
     return unrecorded
 
 
-def _train(snapshot: bytes, stage: str, data: str, run: str, model: str | None, extra_args: list[str]) -> int:
+def _train(snapshot: bytes, stage: str, data: str, run: str, model: str, extra_args: list[str]) -> int:
     """Trains ``stage``'s recipe on the collection run ``data`` into ``/<run>/`` from the commit in ``snapshot``."""
     unpack_snapshot(snapshot, WORKSPACE)
     runs.reload()
@@ -263,13 +290,13 @@ _TRAIN_FUNCTION = {
 
 # Declared without a GPU, which each call names (with_options), so a run claims only the GPU it uses.
 @app.function(image=train_images["hopper"], **_TRAIN_FUNCTION)
-def train_hopper(snapshot: bytes, stage: str, data: str, run: str, model: str | None, extra_args: list[str]) -> int:
+def train_hopper(snapshot: bytes, stage: str, data: str, run: str, model: str, extra_args: list[str]) -> int:
     """``_train`` on Hopper GPUs."""
     return _train(snapshot, stage, data, run, model, extra_args)
 
 
 @app.function(image=train_images["blackwell"], **_TRAIN_FUNCTION)
-def train_blackwell(snapshot: bytes, stage: str, data: str, run: str, model: str | None, extra_args: list[str]) -> int:
+def train_blackwell(snapshot: bytes, stage: str, data: str, run: str, model: str, extra_args: list[str]) -> int:
     """``_train`` on Blackwell GPUs."""
     return _train(snapshot, stage, data, run, model, extra_args)
 
@@ -352,7 +379,9 @@ def _serve_and_run(options: argparse.Namespace, snapshot: bytes, template: bytes
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=("collect", "evaluate", "open-swe", "spark-check", "record", "sft", "grpo"))
+    parser.add_argument(
+        "stage", choices=("collect", "evaluate", "open-swe", "spark-check", "record", "rows", "sft", "grpo")
+    )
     parser.add_argument("--run", required=True, help=f"The run's directory on the {RUNS_VOLUME} volume.")
     parser.add_argument("--commit", default="HEAD", help="Commit whose code runs the stage (default: %(default)s).")
     served = parser.add_argument_group("collect and evaluate")
@@ -378,8 +407,8 @@ def _build_parser() -> argparse.ArgumentParser:
     trained.add_argument("--data", help="The collection run whose sft.jsonl (sft) or rows.jsonl (grpo) trains.")
     trained.add_argument(
         "--init",
-        help="The checkpoint to start from, e.g. /runs/<sft run>/output/checkpoint-N: required by grpo; sft starts "
-        "from the recipe's Base release without it.",
+        help="The checkpoint to start from, required: for sft /runs/<rows run>/model, the Base with the chat tokens' "
+        "trained rows the rows stage copies in, or another checkpoint; for grpo /runs/<sft run>/output/checkpoint-N.",
     )
     trained.add_argument(
         "--train_args",
@@ -394,7 +423,7 @@ def main(*arguments: str) -> None:
     parser = _build_parser()
     options = parser.parse_args(arguments)
     served = options.stage in ("collect", "evaluate")
-    template = None
+    template = base = None
     try:
         run_dir(options.run)
         if served and options.model is None:
@@ -405,6 +434,11 @@ def main(*arguments: str) -> None:
             raise ValueError(f"{options.stage} needs --data, the collection run it trains on")
         if options.stage == "grpo" and options.init is None:
             raise ValueError("grpo needs --init, the SFT checkpoint it starts from")
+        if options.stage == "sft" and options.init is None:
+            raise ValueError(
+                "sft needs --init: the recipe's Base release never trained its chat tokens' rows, so start from "
+                "/runs/<rows run>/model, the copy the rows stage writes, or another checkpoint"
+            )
         if options.stage == "record" and not options.jobs:
             raise ValueError("record needs --jobs")
         if options.stage != "collect" and options.sft:
@@ -413,6 +447,8 @@ def main(*arguments: str) -> None:
         reject_changed_files(commit, PurePosixPath(*PACKAGE.split(".")))
         if options.chat_template is not None:
             template = read_committed_file(commit, options.chat_template)
+        if options.stage == "rows":
+            base = require_recipe_model(read_committed_file(commit, RECIPES["sft"]).decode())
         snapshot = build_snapshot(commit)
     except (ValueError, OSError) as error:
         parser.error(str(error))
@@ -427,6 +463,8 @@ def main(*arguments: str) -> None:
         code = run_client.remote(snapshot, options.run, command, "", SPARK_CHECK_TIMEOUT_S)
     elif options.stage == "record":
         code = record_grid.remote(snapshot, options.run, options.jobs, options.repeats)
+    elif options.stage == "rows":
+        code = copy_rows.remote(snapshot, options.run, build_rows_command(base, run_dir(options.run)))
     else:
         train = TRAIN_FUNCTIONS[TRAIN_GPU_ARCH[options.train_gpu]].with_options(
             gpu=f"{options.train_gpu}:{TRAIN_GPUS}"

@@ -1,10 +1,8 @@
 #!/usr/bin/env python
-"""The SparkPilot Modal launcher: importing it loads only the standard library and its own package, of which it alone
-imports Modal, and no `halo run` tool lists it. Loaded in process under a stand-in for Modal, against a repository of
-one commit, it refuses a bad run before it claims its output directory, claims it before the server starts or an
-episode runs, serves a checkpoint from the Modal Volume it mounts read-only, stops the server however the run ends,
-gives the episodes what start-up leaves of the server's life, and keeps the results before it fails on a dead server,
-a missing report or the check's verdict. No test imports Modal itself."""
+"""The SparkPilot Modal launcher: importing it loads only the standard library, Modal and its own package. Loaded in
+process under a stand-in for Modal against a one-commit repository, it refuses a bad run before it claims its output,
+serves a Volume checkpoint read-only, stops the server however the run ends and keeps the results before it fails. The
+training launcher refuses an sft with no --init, and its rows stage copies the recipe's base with no GPU."""
 
 import ast
 import contextlib
@@ -171,17 +169,33 @@ def _keep_modal_options(**options):
     return decorate
 
 
-@pytest.fixture
-def launcher(monkeypatch):
-    """The launcher, loaded in process under a stand-in for Modal whose decorators return each function as written,
+def _stand_in_modal(monkeypatch) -> mock.MagicMock:
+    """A stand-in for Modal, in place for the test, whose decorators return each function as written,
     ``app.function``'s with the options it took on it."""
     modal = mock.MagicMock()
     modal.App.return_value.function.side_effect = _keep_modal_options
     modal.App.return_value.local_entrypoint.return_value = lambda function: function
     monkeypatch.setitem(sys.modules, "modal", modal)
-    # Set here, so the setdefault the launcher runs at import leaves this process's environment as it was.
+    # Set here, so the setdefault a launcher runs at import leaves this process's environment as it was.
     monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
+    return modal
+
+
+@pytest.fixture
+def launcher(monkeypatch):
+    """The launcher, loaded in process under :func:`_stand_in_modal`."""
+    _stand_in_modal(monkeypatch)
     return load_script_module(f"{PACKAGE.replace('.', '/')}/modal_episodes.py", "sparkpilot_modal_episodes")
+
+
+@pytest.fixture
+def training(monkeypatch):
+    """The training launcher, loaded in process under :func:`_stand_in_modal`, each Volume and Secret it looks up
+    standing for its name."""
+    modal = _stand_in_modal(monkeypatch)
+    modal.Volume.from_name.side_effect = lambda name, **options: ("volume", name)
+    modal.Secret.from_name.side_effect = lambda name: ("secret", name)
+    return load_script_module(f"{PACKAGE.replace('.', '/')}/modal_training.py", "sparkpilot_modal_training")
 
 
 class _Clock:
@@ -1158,6 +1172,93 @@ def test_a_dataset_that_is_no_readable_utf8_file_is_refused_naming_the_flag_and_
     assert exited.value.code == 2
     assert f"--dataset {path}: {refusal}" in capsys.readouterr().err
     assert world.calls == []
+
+
+def test_the_rows_stage_runs_with_no_gpu_beside_the_hub_cache_and_the_hf_secret(training):
+    options = training.copy_rows.modal_options
+    assert "gpu" not in options
+    assert options["volumes"] == {
+        "/runs": ("volume", training.RUNS_VOLUME),
+        "/hf-cache": ("volume", training.HF_CACHE_VOLUME),
+    }
+    assert options["secrets"] == [("secret", training.HF_SECRET)]
+
+
+def _rows_launch(training, monkeypatch, repo_root, recipe_text) -> list[tuple]:
+    """Points the training launcher at a repository whose one commit holds ``recipe_text`` as the SFT recipe, the
+    working tree's copy naming another base; returns the list each call of the rows stage's Modal function lands in."""
+    recipe = training.RECIPES["sft"]
+    repo = _repo(repo_root, {recipe: recipe_text})
+    (repo / recipe).write_text("model_name_or_path: org/uncommitted-base\n", encoding="utf-8")
+    for name in ("resolve_commit", "reject_changed_files", "read_committed_file", "build_snapshot"):
+        monkeypatch.setattr(training, name, functools.partial(getattr(repository, name), repo=repo))
+    calls = []
+    monkeypatch.setattr(training, "copy_rows", types.SimpleNamespace(remote=lambda *call: calls.append(call) or 0))
+    return calls
+
+
+def test_the_rows_stage_copies_the_base_the_commits_sft_recipe_names_into_the_runs_model_directory(
+    training, monkeypatch, tmp_path
+):
+    calls = _rows_launch(training, monkeypatch, tmp_path / "repo", "model_name_or_path: org/committed-base\n")
+    training.main("rows", "--run", "rows-1")
+    ((_, run, command),) = calls
+    assert run == "rows-1"
+    assert command[command.index("--model_id") + 1] == "org/committed-base"
+    assert command[command.index("--output_dir") + 1] == "/runs/rows-1/model"
+
+
+def test_a_commit_whose_sft_recipe_names_no_plain_base_refuses_the_rows_stage_before_modal_runs_it(
+    training, monkeypatch, tmp_path, capsys
+):
+    calls = _rows_launch(training, monkeypatch, tmp_path / "repo", 'model_name_or_path: "org/quoted-base"\n')
+    with pytest.raises(SystemExit) as exited:
+        training.main("rows", "--run", "rows-1")
+    assert exited.value.code == 2
+    assert "holds 0 top-level, unquoted model_name_or_path entries" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_sft_with_no_init_is_refused_before_modal_runs_anything(training, monkeypatch, capsys):
+    """The recipe names the Base release, whose chat tokens' rows a short SFT does not learn apart."""
+    monkeypatch.setattr(training, "resolve_commit", mock.Mock(side_effect=AssertionError("resolved a commit")))
+    with pytest.raises(SystemExit) as exited:
+        training.main("sft", "--run", "sft-1", "--data", "collect-1")
+    assert exited.value.code == 2
+    assert "sft needs --init: the recipe's Base release never trained its chat tokens' rows" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("outcome", [3, OSError("the container lost its disk")], ids=["exit 3", "raised"])
+def test_the_rows_container_runs_the_copy_on_the_hub_cache_and_publishes_the_run_however_it_ends(
+    training, monkeypatch, tmp_path, outcome
+):
+    events, runs_root, workspace = [], tmp_path / "runs", tmp_path / "workspace"
+
+    def run(command, **options):
+        events.append(("run", command, options))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return subprocess.CompletedProcess(command, outcome)
+
+    volume = types.SimpleNamespace(reload=lambda: events.append("reload"), commit=lambda: events.append("commit"))
+    monkeypatch.setattr(training, "WORKSPACE", workspace)
+    monkeypatch.setattr(training, "unpack_snapshot", lambda snapshot, path: events.append(("unpack", snapshot, path)))
+    monkeypatch.setattr(training, "run_dir", lambda name: PurePosixPath((runs_root / name).as_posix()))
+    monkeypatch.setattr(training, "runs", volume)
+    monkeypatch.setattr(training, "subprocess", types.SimpleNamespace(run=run))
+
+    if isinstance(outcome, Exception):
+        with pytest.raises(OSError, match="lost its disk"):
+            training.copy_rows(b"snapshot", "rows-1", ["python", "copy"])
+    else:
+        assert training.copy_rows(b"snapshot", "rows-1", ["python", "copy"]) == outcome
+
+    assert [event if isinstance(event, str) else event[0] for event in events] == ["unpack", "reload", "run", "commit"]
+    assert events[0][1:] == (b"snapshot", workspace)
+    _, command, options = events[2]
+    assert (command, options["cwd"]) == (["python", "copy"], workspace)
+    assert (options["env"]["HF_HOME"], options["env"]["PYTHONPATH"]) == ("/hf-cache", str(workspace))
+    assert (runs_root / "rows-1").is_dir()
 
 
 if __name__ == "__main__":

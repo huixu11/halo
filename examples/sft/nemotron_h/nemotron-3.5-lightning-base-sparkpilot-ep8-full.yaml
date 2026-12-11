@@ -4,8 +4,14 @@
 # well-scored SparkPilot episodes of a model that makes them. Collect the rows with the instruct release served:
 #   python -m halo.environments.tasks.sparkpilot_service.offline --base-url http://<server>:8000/v1 \
 #       --model <served name> --out sparkpilot_instruct_offline_grpo.jsonl --sft-out sparkpilot_sft.jsonl
+# The Base's LM head never trained the rows of <|im_end|>, <tool_call> and </tool_call>, so train a copy holding the
+# instruct release's rows of them (on Modal, the SparkPilot rows stage), with --model_name_or_path=<copy>:
+#   python scripts/before_training/copy_token_rows.py \
+#       --model_id nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Base-BF16 \
+#       --donor_id nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 \
+#       --tokens '<|im_end|>' '<tool_call>' '</tool_call>' --output_dir <copy>
 # See agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md.
-# Launch: torchrun --nproc_per_node=8 scripts/training/sft.py <this config>
+# Launch: torchrun --nproc_per_node=8 scripts/training/sft.py <this config> --model_name_or_path=<copy>
 
 # --- Model ---
 model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Base-BF16

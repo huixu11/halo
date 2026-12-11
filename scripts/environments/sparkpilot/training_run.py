@@ -1,6 +1,7 @@
 """One stage of SparkPilot post-training, apart from Modal: where a run's files sit on the runs volume, the collection
 and evaluation commands a served policy runs under, the recipe of a training stage with its dataset placeholder
-filled, the training command, and the commands that record Spark runs for the replay table."""
+filled, the base the SFT recipe names and the command copying trained rows of its chat tokens into it, the training
+command, and the commands that record Spark runs for the replay table."""
 
 from __future__ import annotations
 
@@ -17,6 +18,11 @@ GRPO_RECIPE = "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightn
 TRAINING_SCRIPTS = {"sft": "scripts/training/sft.py", "grpo": "scripts/training/grpo/offline.py"}
 RECIPES = {"sft": SFT_RECIPE, "grpo": GRPO_RECIPE}
 OPEN_SWE_SCRIPT = "scripts/environments/sparkpilot/open_swe_traces.py"
+COPY_ROWS_SCRIPT = "scripts/before_training/copy_token_rows.py"
+# The Instruct release of the SFT recipe's Base, same tokenizer: it trained these tokens' rows, the Base did not.
+ROWS_DONOR = "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
+# The tokens an SFT row ends a turn and calls a tool with, where the Base's rows emit a reserved token instead.
+ROWS_TOKENS = ("<|im_end|>", "<tool_call>", "</tool_call>")
 SPARK_CHECK_REPORT = "spark_check.json"
 # What a record run writes under its run directory: the runs, the commit snapshot its workers unpack, and the plans
 # and key-skew stats show_plan and inspect_skew serve.
@@ -28,6 +34,8 @@ SKEW_FILE = "skew.jsonl"
 STAGE_DATA = {"sft": "sft.jsonl", "grpo": "rows.jsonl"}
 # A recipe's dataset entry the run fills: the one `- path/to/<file>.jsonl` line under `dataset:`.
 _DATASET_PLACEHOLDER = re.compile(r"^- path/to/[^\s]+\.jsonl$", re.MULTILINE)
+# A recipe's top-level model_name_or_path, a plain scalar with an optional comment after it.
+_RECIPE_MODEL = re.compile(r"^model_name_or_path:[ \t]*([^\s\"'#]+)[ \t]*(?:#.*)?$", re.MULTILINE)
 _RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -104,18 +112,45 @@ def fill_recipe_dataset(recipe: str, dataset: PurePosixPath) -> str:
     return _DATASET_PLACEHOLDER.sub(f"- {dataset}", recipe)
 
 
+def require_recipe_model(recipe: str) -> str:
+    """The checkpoint ``recipe`` starts from, its top-level ``model_name_or_path``. Raises ValueError unless the recipe
+    names exactly one, unquoted."""
+    models = _RECIPE_MODEL.findall(recipe)
+    if len(models) != 1:
+        raise ValueError(
+            f"the recipe holds {len(models)} top-level, unquoted model_name_or_path entries; the rows stage copies the "
+            "one checkpoint it names"
+        )
+    return models[0]
+
+
+def build_rows_command(base: str, run: PurePosixPath) -> list[str]:
+    """The copy of the checkpoint ``base`` into ``model`` under ``run``, holding ROWS_DONOR's rows of ROWS_TOKENS."""
+    return [
+        "python",
+        COPY_ROWS_SCRIPT,
+        "--model_id",
+        base,
+        "--donor_id",
+        ROWS_DONOR,
+        "--tokens",
+        *ROWS_TOKENS,
+        "--output_dir",
+        str(run / "model"),
+    ]
+
+
 def build_train_command(
     stage: str,
     recipe: PurePosixPath,
     output_dir: PurePosixPath,
     *,
-    model: str | None,
+    model: str,
     nproc: int,
     extra_args: Sequence[str] = (),
 ) -> list[str]:
     """``torchrun`` of ``stage``'s training script on ``recipe`` across ``nproc`` GPUs, saving under ``output_dir``,
-    starting from ``model`` when given (the GRPO recipe's ``model_name_or_path`` is a placeholder; an SFT on another
-    SFT's checkpoint), logging to no service, with ``extra_args`` (``--key=value`` overrides) last."""
+    starting from ``model``, logging to no service, with ``extra_args`` (``--key=value`` overrides) last."""
     command = [
         "torchrun",
         f"--nproc_per_node={nproc}",
@@ -123,9 +158,8 @@ def build_train_command(
         str(recipe),
         f"--output_dir={output_dir}",
         "--report_to=none",
+        f"--model_name_or_path={model}",
     ]
-    if model is not None:
-        command.append(f"--model_name_or_path={model}")
     return [*command, *extra_args]
 
 
