@@ -180,6 +180,54 @@ def test_builtin_sparkpilot_get_summary_returns_recorded_failure():
     asyncio.run(run())
 
 
+def test_builtin_sparkpilot_set_config_takes_values_as_text(table):
+    """The ``value`` schema declares no type, so vLLM's qwen3_coder parser passes every value as text."""
+    start = table.by_record[COLLECT_BIG]["config"]
+
+    async def run():
+        env = build_environment("sparkpilot", {"backend": "replay"})
+        try:
+            episode_ids, _ = await env.reset_async(["Diagnose this Spark job"], [{"spark_job_id": COLLECT_BIG}])
+            for key, text, grid in (
+                ("spark.sql.shuffle.partitions", "32", "32"),
+                ("spark.executor.cores", "4", "4"),
+                ("spark.sql.adaptive.enabled", "True", "true"),
+            ):
+                arguments = json.dumps({"key": key, "value": text})
+                tool_call = {
+                    "id": "call",
+                    "type": "function",
+                    "function": {"name": "set_config", "arguments": arguments},
+                }
+                await env.step_async(episode_ids, [""], [{"tool_calls": [tool_call]}])
+                observation = env.get_trajectories(episode_ids)[0].messages[-1].content
+                assert observation.startswith(f"Set {key} = {grid} (was {start[key]})."), observation
+        finally:
+            env.close()
+            await asyncio.sleep(0)
+
+    asyncio.run(run())
+
+
+def test_client_set_config_reads_text_as_a_replayed_trajectory_records_it(table):
+    """A trajectory's replay calls the client with the arguments as the engine parsed them, text included."""
+
+    async def run():
+        client = _client(table)
+        text = await client.set_config(
+            job_id=COLLECT_BIG, session_id="s", key="spark.sql.adaptive.enabled", value="true"
+        )
+        assert text.startswith("Set spark.sql.adaptive.enabled = true (was false)")
+        with pytest.raises(SparkToolError, match="spark.sql.shuffle.partitions must be integer, got str"):
+            await client.set_config(
+                job_id=COLLECT_BIG, session_id="s", key="spark.sql.shuffle.partitions", value='"32"'
+            )
+        with pytest.raises(SparkToolError, match=r"must be one of \(4, 32, 200\)"):
+            await client.set_config(job_id=COLLECT_BIG, session_id="s", key="spark.sql.shuffle.partitions", value="64")
+
+    asyncio.run(run())
+
+
 def test_the_packaged_dataset_is_every_failure_and_slow_start_build_rows_finds(table):
     rows = dataset.build_rows(table)
     packaged = []

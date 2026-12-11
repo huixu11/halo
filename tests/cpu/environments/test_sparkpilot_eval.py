@@ -195,6 +195,15 @@ def test_replayed_episode_scores_what_the_run_paid(tmp_path, table):
     assert outcome.score > 0.5
 
 
+def test_a_value_sent_as_text_replays_as_the_run_took_it(tmp_path, table):
+    """vLLM's qwen3_coder parser sends ``value`` as text: the run sets it, and the replay takes the recorded call."""
+    partitions = ("set_config", {"key": "spark.sql.shuffle.partitions", "value": "32"})
+    episodes = _episodes(tmp_path, [_play([[partitions, RAISE_RESULT_SIZE, ("rerun", {})]])])
+    (outcome,), _ = replay_episodes(episodes, table)  # raises unless it replays to the score the run paid
+
+    assert (outcome.config_changes, outcome.tool_calls, outcome.successful_tool_calls) == (2, 3, 3)
+
+
 def test_trap_rewrite_is_a_wrong_result_and_scores_nothing(tmp_path, table):
     record = _play([[("apply_rewrite", {"rewrite": "sample_rows"}), ("rerun", {})]])
     (outcome,), _ = replay_episodes(_episodes(tmp_path, [record]), table)

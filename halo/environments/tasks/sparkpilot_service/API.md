@@ -61,8 +61,8 @@ The 6 grid keys, restricted to the recorded grid values, so every reachable conf
 | `spark.driver.maxResultSize` | string | `"64m"`, `"1g"` | Max results sent to the driver |
 
 - Halo side: `halo_config_options()` returns these as `SparkConfigOption`s.
-- The client validates again (exact type: `"4"` or `True` is not an integer) and converts to the table's string
-  form (`True` → `"true"`, `4` → `"4"`).
+- The client validates again (exact type once text is read as §5.4 says: `4.0` or `True` is not an integer) and
+  converts to the table's string form (`True` → `"true"`, `4` → `"4"`).
 - Fixed and not settable: master, driver memory 1g, task retries 4 (shown by `get_summary`).
 
 ### 2.2 Rewrite menu
@@ -212,7 +212,8 @@ not available.`
 
 ### 5.4 `set_config(*, job_id, key, value, session_id=None) -> str`
 
-`key`: one of the §2.1 keys. `value`: of that key's type and one of its values. Changes the session's current
+`key`: one of the §2.1 keys. `value`: of that key's type and one of its values, or text spelling one
+(`"32"`, `"true"`), which `resolve_config_value` reads as that value. Changes the session's current
 config; it takes effect on the next rerun. Returns `Set <key> = <new> (was <old>). It takes effect on the next
 rerun.` or `<key> is already <value>. Nothing changed.` (not counted in `config_changes`).
 

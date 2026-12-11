@@ -32,7 +32,12 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from uuid import uuid4
 
-from halo.environments.tasks.sparkpilot import SparkConfigOption, SparkInfraError, SparkToolError
+from halo.environments.tasks.sparkpilot import (
+    SparkConfigOption,
+    SparkInfraError,
+    SparkToolError,
+    resolve_config_value,
+)
 
 from .grid import FIXED_CONF, GRID, REWRITES, cell_id, variants
 from .plans import PLAN_KEYS, plan_key
@@ -131,10 +136,12 @@ def to_rewrite(job: str, rewrite: Any) -> str:
 
 
 def to_grid_value(key: str, value: Any) -> str:
-    """Validate a typed tool value; return the table's string form."""
+    """Validate a tool value, typed or text that ``resolve_config_value`` reads as typed; return the table's string
+    form."""
     if key not in CONFIG_OPTIONS:
         raise SparkToolError(f"set_config: key {key!r} is not allowlisted")
     vtype, _, choices = CONFIG_OPTIONS[key]
+    value = resolve_config_value(vtype, value)
     if type(value) is not _TYPES[vtype]:
         raise SparkToolError(f"set_config: {key} must be {vtype}, got {type(value).__name__}")
     if value not in choices:

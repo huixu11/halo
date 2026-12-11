@@ -13,6 +13,7 @@ from halo.environments.tasks.sparkpilot import (
     SparkInfraError,
     SparkPilotEnvironment,
     SparkToolError,
+    resolve_config_value,
     sparkpilot_score,
 )
 
@@ -159,6 +160,81 @@ def test_sparkpilot_tools_use_episode_job_and_validate_config(spark_config_optio
         env.close()
         await asyncio.sleep(0)
         assert client.closed
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("value_type", "text", "expected"),
+    [
+        ("integer", "32", 32),
+        ("integer", " 200\n", 200),
+        ("integer", "-4", -4),
+        ("integer", "8.0", 8.0),  # a float, which the integer check then refuses
+        ("number", "2.5", 2.5),
+        ("number", "8", 8),
+        ("boolean", "true", True),
+        ("boolean", "False", False),
+        ("boolean", " TRUE ", True),
+    ],
+)
+def test_text_spelling_a_typed_value_resolves_to_that_value(value_type, text, expected):
+    resolved = resolve_config_value(value_type, text)
+    assert resolved == expected and type(resolved) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("value_type", "value"),
+    [
+        ("integer", '"32"'),  # a JSON string, not a number
+        ("integer", "integer"),
+        ("integer", ""),
+        ("integer", "true"),
+        ("integer", "[32]"),
+        pytest.param("integer", "[" * 100_000, id="nesting-past-the-recursion-limit"),
+        ("number", "NaN"),  # Python's json reads it, JSON has no such number
+        ("number", "Infinity"),
+        ("number", "1e400"),  # past the float range
+        ("boolean", "yes"),
+        ("boolean", "1"),
+        ("string", "32"),
+        ("integer", 32),
+        ("boolean", True),
+    ],
+)
+def test_other_values_resolve_as_given(value_type, value):
+    assert resolve_config_value(value_type, value) is value
+
+
+def test_sparkpilot_set_config_passes_the_client_the_typed_value_of_text(spark_config_options):
+    """An engine's tool parser passes ``value`` as text: the client gets the value the text spells, or nothing."""
+
+    async def run():
+        client = FakeSparkClient()
+        options = {**spark_config_options, "adaptive": SparkConfigOption(value_type="boolean", description="AQE")}
+        env = SparkPilotEnvironment(
+            client_factory=lambda: client, config_options=options, rewrite_options=REWRITE_OPTIONS
+        )
+        episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
+
+        async def set_config(key, value):
+            arguments = {"key": key, "value": value}
+            await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("set_config", arguments)]}])
+            return env.get_trajectories(episode_ids)[0].messages[-1].content
+
+        assert await set_config("batch_size", "8") == "configured"
+        assert await set_config("adaptive", "True") == "configured"
+        assert client.calls == [("set_config", "job-17", "batch_size", 8), ("set_config", "job-17", "adaptive", True)]
+        assert [type(call[3]) for call in client.calls] == [int, bool]
+
+        assert "batch_size must be integer, got str" in await set_config("batch_size", "eight")
+        assert "batch_size must be integer, got float" in await set_config("batch_size", "8.0")
+        assert "batch_size must be at most 16" in await set_config("batch_size", "17")
+        assert "adaptive must be boolean, got str" in await set_config("adaptive", "yes")
+        assert len(client.calls) == 2
+
+        env.close()
+        await asyncio.sleep(0)
 
     asyncio.run(run())
 
