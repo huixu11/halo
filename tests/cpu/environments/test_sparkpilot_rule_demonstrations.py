@@ -19,7 +19,12 @@ from halo.environments.tasks.sparkpilot_service.client import (
 from halo.environments.tasks.sparkpilot_service.grid import REWRITES
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
 from scripts.environments.sparkpilot import rule_demonstrations
-from scripts.environments.sparkpilot.repair_rules import LAST_RESORT, REPAIR_RULES, resolve_repair_turn
+from scripts.environments.sparkpilot.repair_rules import (
+    LAST_RESORT,
+    REPAIR_RULES,
+    find_memory_budget,
+    resolve_repair_turn,
+)
 from tests.common.models import NEMOTRON_3_5_LIGHTNING
 from tests.common.tokenizers import load_cached_tokenizer
 
@@ -35,8 +40,9 @@ def env():
 
 @pytest.fixture(scope="module")
 def training_rows():
+    """The training rows that start from a failure, the only ones the rules repair."""
     with open(TRAIN_PATH) as f:
-        return [json.loads(line) for line in f if line.strip()]
+        return [row for line in f if line.strip() and (row := json.loads(line))["task"] == "failure"]
 
 
 @pytest.fixture(scope="module")
@@ -258,8 +264,8 @@ def test_same_result_rewrites_and_the_budget_come_from_get_summary():
     calls = [rule_demonstrations.PolicyCall("get_summary", {}, summary)]
     assert rule_demonstrations.resolve_same_result_rewrites(calls) == {"a": "Faster. Same result."}
     assert rule_demonstrations.resolve_same_result_rewrites([]) == {}
-    assert rule_demonstrations.find_memory_budget(calls) == "1g"
-    assert rule_demonstrations.find_memory_budget([]) is None
+    assert find_memory_budget(summary) == "1g"
+    assert find_memory_budget("") is None
 
 
 def test_kept_rows_fit_the_tool_schema(run, env):

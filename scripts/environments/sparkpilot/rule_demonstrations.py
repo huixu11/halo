@@ -1,6 +1,6 @@
 """SFT rows from the repair rules' SparkPilot episodes on the replay backend, kept within each start's memory budget:
 each trainable assistant turn of an episode graded at least ``--min_score``, distinct within its row, in the format of
-``offline.py --sft-out``, one file per job.
+``offline.py --sft-out``, one file per job, from the rows that start from a failure.
 
     python scripts/environments/sparkpilot/rule_demonstrations.py --out_dir <new dir> [--limit <n>] [--min_score <s>]
 """
@@ -22,10 +22,17 @@ from halo.environments.tasks.sparkpilot_service.client import (
     MEMORY_KEY,
     TRAIN_PATH,
     build_environment,
+    memory_rank,
 )
 from halo.environments.tasks.sparkpilot_service.offline import Policy, Turn, collect_task, sft_rows
 from halo.environments.tools.definitions import TOOL_ERROR_PREFIX
-from scripts.environments.sparkpilot.repair_rules import LAST_RESORT, REPAIR_RULES, find_repair, resolve_repair_turn
+from scripts.environments.sparkpilot.repair_rules import (
+    LAST_RESORT,
+    REPAIR_RULES,
+    find_memory_budget,
+    find_repair,
+    resolve_repair_turn,
+)
 
 SUMMARY_FILE = "summary.json"
 PARTITIONS_KEY = "spark.sql.shuffle.partitions"
@@ -37,7 +44,6 @@ BROADCAST_CAUSE = (
     f"show_plan shows a {BROADCAST_PLAN}, and every executor holds the whole broadcast table in a heap the memory "
     "budget caps"
 )
-BUDGET_LINE = re.compile(rf"Memory budget: {re.escape(MEMORY_KEY)} at most (\S+)\.")
 CONFIG_LINE = re.compile(r"^  (spark\.\S+) = (\S+)", re.MULTILINE)
 REWRITE_LINE = re.compile(r"^  (\w+): (.*)$", re.MULTILINE)
 REWRITES_HEADER = "Rewrites (apply_rewrite):"
@@ -81,12 +87,6 @@ def _summary(calls: Sequence[PolicyCall]) -> str:
     return next((call.result for call in calls if call.name == "get_summary"), "")
 
 
-def find_memory_budget(calls: Sequence[PolicyCall]) -> str | None:
-    """The executor-memory budget get_summary stated, ``None`` before it ran or when the start has none."""
-    match = BUDGET_LINE.search(_summary(calls))
-    return match.group(1) if match else None
-
-
 def resolve_config(calls: Sequence[PolicyCall]) -> dict[str, str]:
     """The config get_summary listed with each set_config call that took laid over it, every value as text."""
     taken = {
@@ -102,10 +102,6 @@ def resolve_same_result_rewrites(calls: Sequence[PolicyCall]) -> dict[str, str]:
     empty before get_summary ran."""
     _, _, block = _summary(calls).partition(REWRITES_HEADER)
     return {name: text for name, text in REWRITE_LINE.findall(block) if name != "none" and SAME_RESULT in text}
-
-
-def _memory_rank(memory: str) -> int:
-    return CONFIG_OPTIONS[MEMORY_KEY][2].index(memory)
 
 
 def _succeeded(result: str) -> bool:
@@ -186,7 +182,7 @@ def _budget_fallback(calls: Sequence[PolicyCall], budget: str) -> dict[str, Any]
     config lacks, then each same-result rewrite get_summary lists, then escalate."""
     index = len(calls)
     config = resolve_config(calls)
-    if _memory_rank(config[MEMORY_KEY]) < _memory_rank(budget):
+    if memory_rank(config[MEMORY_KEY]) < memory_rank(budget):
         return _tool_call(index, "set_config", {"key": MEMORY_KEY, "value": budget})
     if config[BROADCAST_KEY] != BROADCAST_OFF:
         plan = next((call.result for call in reversed(calls) if call.name == "show_plan" and call.took), None)
@@ -203,13 +199,23 @@ def _budget_fallback(calls: Sequence[PolicyCall], budget: str) -> dict[str, Any]
     return _tool_call(index, "escalate", {"reason": _escalation_reason(config, budget, applied)})
 
 
+def _rules_raise_memory_past(calls: Sequence[PolicyCall], budget: str) -> bool:
+    """Whether the repair rules, read with no budget, would raise the executor memory past ``budget`` after ``calls``:
+    the memory rule fires on the last result, which reported a run that did not succeed."""
+    last = calls[-1]
+    if not last.took or last.name == "set_config" or (last.name == "rerun" and _succeeded(last.result)):
+        return False
+    repair = find_repair(last.result, resolve_config(calls))
+    return repair is not None and repair.key == MEMORY_KEY and memory_rank(repair.value) > memory_rank(budget)
+
+
 def resolve_budget_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """The repair rules' next turn kept within the start's memory budget: a raise of the executor memory past the
-    budget turns into the next ``_budget_fallback`` step. Every change is rerun; an answer that the job is not fixed
-    escalates instead, and a fixed episode with a step of its own answers with each change's cause. Without a budget
-    the rules' own turn stands."""
+    """The repair rules' next turn kept within the start's memory budget: where the rules, read with no budget, would
+    raise the executor memory past it, the next ``_budget_fallback`` step instead. Every change is rerun; an answer
+    that the job is not fixed escalates instead, and a fixed episode with a step of its own answers with each change's
+    cause. Without a budget the rules' own turn stands."""
     calls = resolve_policy_calls(messages)
-    budget = find_memory_budget(calls)
+    budget = find_memory_budget(_summary(calls))
     if budget is None:
         return resolve_repair_turn(messages)
     index = len(calls)
@@ -220,12 +226,10 @@ def resolve_budget_turn(messages: list[dict[str, Any]]) -> tuple[str, list[dict[
     if calls[-1].name == "rerun" and _succeeded(calls[-1].result) and _has_own_change(calls):
         return _fixed_answer(calls, budget), []
     text, proposed = resolve_repair_turn(messages)
-    if proposed:
-        arguments = json.loads(proposed[0]["function"]["arguments"])
-        raises_memory = proposed[0]["function"]["name"] == "set_config" and arguments["key"] == MEMORY_KEY
-        if not raises_memory or _memory_rank(arguments["value"]) <= _memory_rank(budget):
-            return text, proposed
+    if _rules_raise_memory_past(calls, budget):
         return "", [_budget_fallback(calls, budget)]
+    if proposed:
+        return text, proposed
     reruns = [call for call in calls if call.name == "rerun" and call.took]
     if not reruns or not _succeeded(reruns[-1].result):
         return "", [_tool_call(index, "escalate", {"reason": f"Within the memory budget of {budget}: {text}"})]
@@ -279,7 +283,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--min_score", type=float, default=0.5, help="Lowest episode grade whose turns are kept.")
     args = parser.parse_args(argv)
     with open(args.dataset) as f:
-        rows = [json.loads(line) for line in f if line.strip()]
+        # A slow start already runs correctly, so the rules have nothing to repair.
+        rows = [row for line in f if line.strip() and (row := json.loads(line))["task"] == "failure"]
     os.makedirs(args.out_dir)
     env = build_environment()
     policy = build_rules_policy()
