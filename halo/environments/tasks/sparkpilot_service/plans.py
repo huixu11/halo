@@ -51,7 +51,7 @@ def plan_key(job, config, rewrite="none"):
 
 
 def _session():
-    from pyspark.sql import SparkSession
+    from pyspark.sql import SparkSession  # noqa: PLC0415 - pyspark is optional
 
     # local[2] is enough: the plan does not depend on the master, and the skew counts are small.
     b = SparkSession.builder.master("local[2]").appName("sparkpilot-plans")
@@ -88,7 +88,7 @@ def _plans(spark, seed, scale):
 
 
 def _skew(spark, seed, scale):
-    from pyspark.sql import functions as F
+    from pyspark.sql import functions as F  # noqa: PLC0415 - pyspark is optional
 
     jobs = _local("jobs")
     QUERIES, shuffle_keys = jobs.QUERIES, jobs.shuffle_keys

@@ -16,6 +16,7 @@ import sys
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from . import runner
 from .client import REPLAY_PATHS, ReplayTable
 
 
@@ -130,8 +131,6 @@ def main() -> None:
     ap.add_argument("--timeout", type=int, default=300, help="seconds one run may take")
     ap.add_argument("--out", default=None, help="also write the report here")
     a = ap.parse_args()
-
-    from . import runner
 
     table = ReplayTable.from_files(list(REPLAY_PATHS))
     jobs = a.jobs.split(",") if a.jobs else sorted(table.data_params)

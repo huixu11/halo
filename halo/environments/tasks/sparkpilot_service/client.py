@@ -32,13 +32,16 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from uuid import uuid4
 
+from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment
 from halo.environments.tasks.sparkpilot import (
     SparkConfigOption,
     SparkInfraError,
+    SparkPilotEnvironment,
     SparkToolError,
     resolve_config_value,
 )
 
+from . import runner
 from .grid import FIXED_CONF, GRID, REWRITES, cell_id, variants
 from .plans import PLAN_KEYS, plan_key
 
@@ -596,12 +599,7 @@ class ReplaySparkToolsClient:
 
 def _implicit_session_id(job_id: str) -> str:
     """Until Halo passes session_id: one id per active Halo trajectory, stored on it; else job_id."""
-    try:
-        from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment
-
-        traj = NativeToolUseEnvironment.active_trajectory()
-    except ImportError:
-        traj = None
+    traj = NativeToolUseEnvironment.active_trajectory()
     return job_id if traj is None else traj.info.setdefault("spark_session_id", uuid4().hex)
 
 
@@ -612,8 +610,6 @@ def live_runner(*, timeout_s: int = 300, max_concurrency: int = 1, host: str = "
 
     async def run(job: str, config: dict[str, str], rewrite: str, n: int, seed: int, scale: float) -> dict:
         nonlocal sem
-        from . import runner
-
         sem = sem or asyncio.Semaphore(max_concurrency)  # created on the loop that uses it
         async with sem:
             rec = await asyncio.to_thread(
@@ -676,8 +672,6 @@ def build_environment(
 ):
     """SparkPilotEnvironment on the packaged replay table; the client arguments can be overridden from the
     training config's environment_kwargs, everything else goes to the environment."""
-    from halo.environments.tasks.sparkpilot import SparkPilotEnvironment
-
     factory = client_factory(
         replay_paths,
         plans_path,

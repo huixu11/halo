@@ -27,10 +27,12 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if __package__:  # imported from Halo
     from .eventlog import find_event_log, parse_event_log
+    from .faults import FaultInjector
     from .grid import FAULTS, FIXED_CONF, GRID, REWRITES, all_cells, cell_id, record_id, variants
 else:  # run as a script
     sys.path.insert(0, HERE)
     from eventlog import find_event_log, parse_event_log
+    from faults import FaultInjector
     from grid import FAULTS, FIXED_CONF, GRID, REWRITES, all_cells, cell_id, record_id, variants
 
 SCHEMA_VERSION = "0.2"
@@ -59,8 +61,8 @@ def _child(spec_path, out_path):
 
     t0 = time.perf_counter()
     try:
-        from jobs import JOBS
-        from pyspark.sql import SparkSession
+        from jobs import JOBS  # noqa: PLC0415 - imports pyspark, which Halo does not depend on
+        from pyspark.sql import SparkSession  # noqa: PLC0415 - pyspark is optional
 
         b = SparkSession.builder.appName(f"rec-{spec['job']}")
         for k, v in {**spec["fixed_conf"], **spec["config"]}.items():
@@ -86,8 +88,6 @@ def _child(spec_path, out_path):
 
         injector = None
         if spec["fault"] != "none":
-            from faults import FaultInjector
-
             injector = FaultInjector(spec["fault"], res["app_id"], spec["local_dir"])
             injector.start()
         tj = time.perf_counter()
