@@ -1,9 +1,8 @@
 """PySpark jobs. JOBS[job](spark, seed, scale, rewrite) -> dict(output_rows, output_checksum).
 
-All data is generated deterministically from spark.range + xxhash64(seed), so the same seed gives the
-same output checksum no matter which config / partitioning was used. Checksums are order-independent
-(sum of row hashes mod a prime). `rewrite` picks a variant from grid.REWRITES ("none" = original);
-the rewrites described as "Same result" give the original checksum.
+All data is generated deterministically from spark.range + xxhash64(seed), so a seed gives the same order-independent
+checksum (sum of row hashes mod a prime) under any config. `rewrite` picks a variant from grid.REWRITES ("none" =
+original); the rewrites described as "Same result" give the original checksum.
 """
 
 from pyspark.sql import functions as F

@@ -1,21 +1,6 @@
-"""SparkToolsClient for Halo's SparkPilotEnvironment. Contract: API.md; record fields: SCHEMA.md.
-
-  job_id      a replay-table record_id of a failed run, "{job}|{cell_id}|r{run_idx}", optionally followed by
-              "|budget:<executor memory>" (dataset column `spark_job_id`): the immutable starting scenario,
-              shared by every rollout of a GRPO group.
-  session_id  one episode; all per-episode state is keyed by it.
-  tools       get_summary, show_plan, inspect_skew, set_config, apply_rewrite (fixed menu,
-              grid.REWRITES), rerun, escalate.
-  budget      a cap on spark.executor.memory: set_config refuses more, and the best time and whether the job
-              can be fixed at all are taken within it; escalate is right exactly when it cannot.
-  rerun       backend "replay": a recorded run of (job, current rewrite, current config), picked by
-              (replay_seed, job_id, rerun number, rewrite, config) only -> reproducible.
-              backend "live": runs Spark through runner.run_one.
-              Idempotent per (session_id, idempotency_key); optional budgets (max_reruns, max_spark_seconds).
-  faults      a starting run may have had an injected fault (grid.FAULTS); reruns never do.
-
-Copied from the spark-recorder project, which records the replay data (data/) on Modal.
-build_environment() is what Halo registers as environment type "sparkpilot".
+"""SparkToolsClient for Halo's SparkPilotEnvironment: the replay table of real Spark runs in data/, or a live Spark
+backend. Contract (job_id, sessions, budgets, reruns): API.md; record fields: SCHEMA.md. build_environment() is what
+Halo registers as environment type "sparkpilot".
 """
 
 from __future__ import annotations
@@ -630,7 +615,7 @@ def live_runner(*, timeout_s: int = 300, max_concurrency: int = 1, host: str = "
     return run
 
 
-_TABLES: dict[tuple, ReplayTable] = {}
+_tables: dict[tuple, ReplayTable] = {}
 
 
 def client_factory(
@@ -640,9 +625,9 @@ def client_factory(
     key = (tuple([replay_paths] if isinstance(replay_paths, str) else replay_paths), plans_path, skew_path)
 
     def build() -> ReplaySparkToolsClient:
-        if key not in _TABLES:
-            _TABLES[key] = ReplayTable.from_files(list(key[0]), plans_path, skew_path)
-        return ReplaySparkToolsClient(_TABLES[key], **client_kwargs)
+        if key not in _tables:
+            _tables[key] = ReplayTable.from_files(list(key[0]), plans_path, skew_path)
+        return ReplaySparkToolsClient(_tables[key], **client_kwargs)
 
     return build
 

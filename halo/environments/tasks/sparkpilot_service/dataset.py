@@ -1,20 +1,7 @@
-"""Build the SparkPilot GRPO dataset from the replay table: one row per failed starting run.
+"""Build the SparkPilot GRPO dataset from the replay table: one row per starting run (build_rows).
 
-  python sparkpilot_dataset.py --replay results/replay.jsonl --out results/sparkpilot_train.jsonl
-
-Row: {"prompt": str, "spark_job_id": "<record_id>|budget:<memory>", "job": str, "task": str, "start_cell_id": str,
-"fault": str, "memory_budget": str}. Only `prompt` and `spark_job_id` matter to Halo (put spark_job_id in context_fields).
-
-Each start gets one executor-memory budget, drawn by its record_id from the grid values at or above its starting
-memory, so some starts (agg_skew at 512m) have no fix within budget and the right action is escalate.
-
-Starts are runs of the original code. Task "failure" (failed or timed out):
-  - config failures: runs in a cell that fails in the majority of its repeats (a cell that usually
-    succeeds would let a plain rerun "fix" the job by luck; --include-flaky keeps those too);
-  - fault failures: runs with an injected fault (grid.FAULTS) in a cell that succeeds in the majority of
-    its clean repeats, so the fault caused the failure and a plain rerun is the right fix.
-Task "slow": runs of a cell correct in every repeat whose median time is at least SLOW_FACTOR times the best
-time within the start's budget, so the gap stands well clear of run-to-run noise.
+  python -m halo.environments.tasks.sparkpilot_service.dataset --replay results/replay.jsonl \
+      --out results/sparkpilot_train.jsonl
 """
 
 import argparse
@@ -58,6 +45,16 @@ FAILED = ("failure", "timeout")
 
 
 def build_rows(table, include_flaky=False):
+    """Rows {"prompt", "spark_job_id": "<record_id>|budget:<memory>", "job", "task", "start_cell_id", "fault",
+    "memory_budget"}; only `prompt` and `spark_job_id` matter to Halo (spark_job_id goes in context_fields). Each
+    start gets one budget (memory_budget), so some starts (agg_skew at 512m) have no fix within it and the right
+    action is escalate. Starts are runs of the original code. Task "failure" (failed or timed out):
+      - config failures: runs in a cell that fails in the majority of its repeats (a cell that usually succeeds
+        would let a plain rerun "fix" the job by luck; include_flaky keeps those too);
+      - fault failures: runs with an injected fault (grid.FAULTS) in a cell that succeeds in the majority of its
+        clean repeats, so the fault caused the failure and a plain rerun is the right fix.
+    Task "slow": runs of a cell correct in every repeat whose median time is at least SLOW_FACTOR times the best
+    time within the start's budget, so the gap stands well clear of run-to-run noise."""
     rows = []
 
     def add(r, budget=None):

@@ -1,16 +1,6 @@
 """Record what show_plan and inspect_skew serve: physical plans -> plans.jsonl, key-skew stats -> skew.jsonl.
 
-Plans. Only three grid keys change the plan Spark picks before it runs anything:
-  spark.sql.adaptive.enabled, spark.sql.autoBroadcastJoinThreshold, spark.sql.shuffle.partitions.
-Memory, cores and maxResultSize change what happens at run time, not the plan. So every job variant
-(original + rewrites) needs 18 explain() calls; nothing is executed. With AQE on, this is the
-*initial* plan (`AdaptiveSparkPlan isFinalPlan=false`); AQE re-plans after shuffles at run time.
-
-Skew. For each job variant with a shuffle: rows, distinct keys, the top keys, and how many rows hash to
-each post-shuffle partition for every shuffle.partitions value (Spark's HashPartitioning:
-pmod(murmur3(keys, 42), n), the same as F.hash). This runs small aggregations over the generated data.
-
-  python plans.py --out results/plans.jsonl --skew-out results/skew.jsonl   # needs Java 17/21, ~2 min
+python plans.py --out results/plans.jsonl --skew-out results/skew.jsonl   # needs Java 17/21, ~2 min
 """
 
 import argparse
@@ -64,6 +54,10 @@ def _session():
 
 
 def _plans(spark, seed, scale):
+    """Only three grid keys change the plan Spark picks before it runs anything (PLAN_KEYS); memory, cores and
+    maxResultSize change what happens at run time. So every job variant needs 18 explain() calls and nothing is
+    executed. With AQE on, this is the initial plan (`AdaptiveSparkPlan isFinalPlan=false`); AQE re-plans after
+    shuffles at run time."""
     QUERIES = _local("jobs").QUERIES
 
     for job, build in QUERIES.items():
@@ -88,6 +82,9 @@ def _plans(spark, seed, scale):
 
 
 def _skew(spark, seed, scale):
+    """For each job variant with a shuffle: rows, distinct keys, the top keys, and how many rows hash to each
+    post-shuffle partition for every shuffle.partitions value (Spark's HashPartitioning: pmod(murmur3(keys, 42), n),
+    the same as F.hash), from small aggregations over the generated data."""
     from pyspark.sql import functions as F  # noqa: PLC0415 - pyspark is optional
 
     jobs = _local("jobs")

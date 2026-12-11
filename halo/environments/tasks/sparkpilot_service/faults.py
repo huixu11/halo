@@ -1,14 +1,4 @@
-"""Runtime fault injection into one running Spark app (local-cluster mode), for grid.FAULTS.
-
-Runs as a thread in the runner's child process (the driver), from the job's start until it ends:
-  kill_executors      SIGKILL each executor JVM of the app once it has been up 2.5 s (so it is running
-                      tasks), checked every 0.25 s for 90 s. Spark sees exit code 137, like an OS OOM
-                      kill, and fails the running tasks; once one task fails 4 times the job aborts.
-  lose_shuffle_files  delete the app's shuffle output files: every 1 s, 30 times. Readers then hit
-                      FetchFailed and Spark recomputes the map stage.
-
-  python runner.py run --job agg_skew --config '{"spark.executor.memory":"2g"}' --fault kill_executors
-"""
+"""Runtime fault injection into one running Spark app (local-cluster mode), for grid.FAULTS."""
 
 import contextlib
 import glob
@@ -33,7 +23,13 @@ def _executor_pids(app_id):
 
 
 class FaultInjector(threading.Thread):
-    """Start before the job's action, stop() after it; `log` lists what was done (into the record)."""
+    """Start before the job's action, stop() after it; `log` lists what was done (into the record). Runs in the
+    runner's child process (the driver), from the job's start until it ends:
+      kill_executors      SIGKILL each executor JVM of the app once it has been up 2.5 s (so it is running
+                          tasks), checked every 0.25 s for 90 s. Spark sees exit code 137, like an OS OOM
+                          kill, and fails the running tasks; once one task fails 4 times the job aborts.
+      lose_shuffle_files  delete the app's shuffle output files: every 1 s, 30 times. Readers then hit
+                          FetchFailed and Spark recomputes the map stage."""
 
     def __init__(self, fault, app_id, local_dir):
         super().__init__(daemon=True)

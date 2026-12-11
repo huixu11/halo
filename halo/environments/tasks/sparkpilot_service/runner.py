@@ -1,13 +1,8 @@
-"""Run ONE Spark job under ONE config in local-cluster mode and emit ONE JSON record.
+"""Run one Spark job under one config in local-cluster mode and emit one JSON record. Each run is a fresh child
+process (driver JVM and executors) the parent times out, so a crashed or hung run cannot poison the next one.
 
-Each run is a fresh child process (fresh driver JVM + executors), so a crashed/hung run
-cannot poison the next one. The parent enforces a timeout and parses the event log.
-
-CLI:
-  python runner.py run --job agg_skew --config '{"spark.executor.memory":"512m"}' [--run-idx 0 --seed 0]
-                       [--rewrite salt_keys] [--fault kill_executors]
-  python runner.py local-grid --job agg_skew --limit 5 --out results/local.jsonl
-  python runner.py specs --job shuffle_agg --reps 3   # one JSON line per run of every variant and cell
+  python runner.py run --job agg_skew --config '{"spark.executor.memory":"512m"}' [--rewrite salt_keys] [--fault ...]
+  python runner.py local-grid --job agg_skew --limit 5 | specs --job shuffle_agg --reps 3
 """
 
 import argparse
