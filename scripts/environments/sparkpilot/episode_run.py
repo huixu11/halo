@@ -297,26 +297,28 @@ def build_acceptance_command(trajectories: PurePosixPath, report: PurePosixPath)
 
 
 def select_rows(rows: Iterable[Mapping[str, Any]], per_job: int) -> list[Mapping[str, Any]]:
-    """The first ``per_job`` rows of each job in file order, among those that start from a config failure (``fault``
-    none): a plain rerun fixes an injected fault, so only these ask the policy for a fix. Raises ValueError unless
-    ``per_job`` is positive, every row names its job and fault, and every job of ``rows`` has that many."""
+    """The first ``per_job`` rows of each job and task in file order, among those with no injected fault (``fault``
+    none): a plain rerun fixes an injected fault, so only these ask the policy for a change, the fix of a failed
+    config or the speedup of a slow one. Raises ValueError unless ``per_job`` is positive, every row names its job,
+    task and fault, and every job and task of ``rows`` has that many."""
     if per_job < 1:
         raise ValueError(f"--rows_per_job {per_job}: a run plays at least one row of each job")
-    taken: dict[str, int] = {}
+    taken: dict[tuple[str, str], int] = {}
     selected = []
     for row in rows:
-        if missing := [column for column in ("job", "fault") if column not in row]:
+        if missing := [column for column in ("job", "task", "fault") if column not in row]:
             raise ValueError(
                 f"eval row {row.get('spark_job_id')!r} holds no {', '.join(missing)}: pass a --commit whose eval rows "
-                f"name each row's job and fault"
+                f"name each row's job, task and fault"
             )
-        count = taken.setdefault(row["job"], 0)
+        key = (row["job"], row["task"])
+        count = taken.setdefault(key, 0)
         if row["fault"] == "none" and count < per_job:
-            taken[row["job"]] = count + 1
+            taken[key] = count + 1
             selected.append(row)
-    if short := sorted(job for job, count in taken.items() if count < per_job):
+    if short := sorted(f"{job} ({task})" for (job, task), count in taken.items() if count < per_job):
         raise ValueError(
-            f"--rows_per_job {per_job}: the eval rows hold fewer rows that start from a config failure for "
+            f"--rows_per_job {per_job}: the eval rows hold fewer rows with no injected fault for "
             f"{', '.join(short)}; pass a smaller --rows_per_job"
         )
     return selected
