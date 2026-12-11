@@ -6,7 +6,6 @@ where none gives the correct result (the ceiling the speed ratio measures agains
 from __future__ import annotations
 
 import asyncio
-import statistics
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
@@ -15,7 +14,6 @@ from halo.environments.tasks.sparkpilot_service.client import (
     MEMORY_KEY,
     ReplaySparkToolsClient,
     ReplayTable,
-    memory_rank,
     parse_job_id,
     to_grid_value,
 )
@@ -28,24 +26,13 @@ Policy = Callable[[ReplaySparkToolsClient, str, str], Awaitable[int]]
 def best_known_cell(
     table: ReplayTable, job: str, memory_budget: str | None = None
 ) -> tuple[str, dict[str, str]] | None:
-    """The rewrite and config of the cell whose median correct time is the job's ``best_within_budget`` under
-    ``memory_budget`` (none: the largest memory), among cells that give the correct result in most of their runs and
-    whose executor memory is within the budget; None where no cell is."""
-    budget = memory_rank(memory_budget or CONFIG_OPTIONS[MEMORY_KEY][2][-1])
-    best: tuple[float, str, dict[str, str]] | None = None
-    for (cell_job, rewrite, _), records in table.by_cell.items():
-        if cell_job != job or memory_rank(records[0]["config"][MEMORY_KEY]) > budget:
-            continue
-        correct = [
-            r["job_wall_s"]
-            for r in records
-            if r["status"] == "success" and r["output_checksum"] == table.reference_checksum[job]
-        ]
-        if len(correct) * 2 > len(records):
-            median = statistics.median(correct)
-            if best is None or median < best[0]:
-                best = (median, rewrite, records[0]["config"])
-    return None if best is None else (best[1], dict(best[2]))
+    """The rewrite and config of the table's ``find_best_cell`` under ``memory_budget`` (none: the largest memory);
+    None where no code and config within the budget gives the correct result."""
+    cell = table.find_best_cell(job, memory_budget or CONFIG_OPTIONS[MEMORY_KEY][2][-1])
+    if cell is None:
+        return None
+    rewrite, cid = cell
+    return rewrite, dict(table.by_cell[(job, rewrite, cid)][0]["config"])
 
 
 def _typed_value(key: str, grid_value: str) -> Any:

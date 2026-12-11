@@ -212,6 +212,19 @@ class ReplayTable:
         correct = start["status"] == "success" and start["output_checksum"] == self.reference_checksum[start["job"]]
         return "slow" if correct else "failure"
 
+    def find_best_cell(self, job: str, budget: str) -> Optional[tuple[str, str]]:
+        """The (rewrite, cell id) of the first cell whose executor memory is within ``budget`` and whose median correct
+        time is ``job``'s ``best_within_budget`` there; None where no code and config within the budget fixes it.
+        Raises when no cell holds that time."""
+        best = self.best_within_budget[(job, budget)]
+        if best is None:
+            return None
+        for (cell_job, rewrite, cid), median in self.correct_cell_job_wall_s.items():
+            config = self.by_cell[(cell_job, rewrite, cid)][0]["config"]
+            if cell_job == job and median == best and memory_rank(config[MEMORY_KEY]) <= memory_rank(budget):
+                return rewrite, cid
+        raise RuntimeError(f"no cell of {job!r} within {budget} holds the best time {best} the replay table records")
+
     @classmethod
     def from_files(
         cls, replay_paths, plans_path: Optional[str] = None, skew_path: Optional[str] = None
