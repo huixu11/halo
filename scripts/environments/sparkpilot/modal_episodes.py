@@ -6,10 +6,10 @@ from the repository root:
 
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy served --model <hub id or path> \\
         [--model_volume <modal volume>] [--chat_template <path in the commit>] [--hf_secret <modal secret>] \\
-        [--rows_per_job <n>] [--server_minutes <n>] [--serve_args "<vllm serve flags>"] \\
+        [--dataset <jsonl>] [--rows_per_job <n>] [--server_minutes <n>] [--serve_args "<vllm serve flags>"] \\
         [--episodes_args "<eval_env.py flags>"] [--backend live|replay] --output_dir <dir>
     modal run -m scripts.environments.sparkpilot.modal_episodes --policy scripted [--scripted_policy rerun|rules] \\
-        [[--start fault|any] [--num_examples <n>] | --rows_per_job <n>] [--scripted_minutes <n>] \\
+        [--dataset <jsonl>] [[--start fault|any] [--num_examples <n>] | --rows_per_job <n>] [--scripted_minutes <n>] \\
         [--backend live|replay] --output_dir <dir>
 
 claims run.json in the output directory once its own checks pass and, under --policy served, the episodes command
@@ -24,6 +24,7 @@ import argparse
 import collections
 import contextlib
 import functools
+import hashlib
 import http.client
 import importlib.metadata
 import json
@@ -58,6 +59,7 @@ from scripts.environments.sparkpilot.episode_run import (
     build_episodes_command,
     build_scripted_command,
     build_serve_command,
+    parse_rows,
     reject_rewiring_episode_flags,
     reject_rewiring_serve_flags,
     reject_unservable_checkpoint,
@@ -362,15 +364,19 @@ def _play_served(
 
 
 def _play_scripted(
-    snapshot: bytes, command: list[str], rows: list[Mapping[str, Any]] | None, scripted_minutes: int
+    snapshot: bytes,
+    command: list[str],
+    rows: list[Mapping[str, Any]] | None,
+    scripted_minutes: int,
+    selected: bool,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Plays the scripted policy's episodes ``command`` for at most ``scripted_minutes`` minutes, on ``rows`` as the
     run's rows file when given. Returns what ``run_episodes`` returns and the field this policy adds to the run record
-    once they end: the rows played, ``rows`` or, when the scripted command selected them, the report's."""
+    once they end: the rows played, ``rows`` when ``selected`` says the launcher chose them, else the report's."""
     rows_file = None if rows is None else _build_rows_file(rows)
     result = run_episodes.remote(snapshot, command, rows_file, None, scripted_minutes * 60)
-    if rows is not None:
-        return result, {"spark_job_ids": [row["spark_job_id"] for row in rows]}
+    if selected:
+        return result, {"spark_job_ids": [row["spark_job_id"] for row in rows or ()]}
     report = result["report"]
     return result, {"spark_job_ids": None if report is None else [episode["id"] for episode in report["episodes"]]}
 
@@ -397,6 +403,20 @@ def _list_checkpoint_files(volume: str, model: str) -> list[str]:
             f"checkpoint directory"
         )
     return [listed.name for listed in paths]
+
+
+def _read_dataset(path: Path) -> tuple[bytes, str]:
+    """The bytes of the eval rows file ``path`` and their text. Raises ValueError naming --dataset when the file cannot
+    be read or is no UTF-8."""
+    try:
+        content = path.read_bytes()
+        return content, content.decode("utf-8")
+    except OSError as error:
+        raise ValueError(f"--dataset {path}: {error.strerror}: pass a JSONL file of eval rows") from None
+    except UnicodeDecodeError as error:
+        raise ValueError(
+            f"--dataset {path}: {error.reason} at byte {error.start}: pass a UTF-8 JSONL file of eval rows"
+        ) from None
 
 
 def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Action]]]:
@@ -429,6 +449,13 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, list[argparse.Ac
         help=f"Eval rows played per job, the first that start from a config failure (default: {DEFAULT_ROWS_PER_JOB} "
         f"under --policy served; under --policy scripted, the rows --start and --num_examples select, which this "
         f"flag replaces).",
+    )
+    parser.add_argument(
+        "--dataset",
+        type=Path,
+        help=f"A JSONL file of eval rows on this host to play in place of the commit's, such as the eval rows a "
+        f"held-out split wrote; the run ships the rows it plays and records the file's path, row count and SHA-256 "
+        f"(default: {EVAL_ROWS} of the commit).",
     )
     served = parser.add_argument_group("--policy served")
     scripted = parser.add_argument_group("--policy scripted")
@@ -518,7 +545,7 @@ def main(*arguments: str) -> None:
     parser, flags = _build_parser()
     options = parser.parse_args(arguments)
     served = options.policy == "served"
-    rows = template = model_path = served_name = None
+    rows = dataset = template = model_path = served_name = None
     serve_args: list[str] = []
     episodes_args: list[str] = []
     try:
@@ -579,10 +606,22 @@ def main(*arguments: str) -> None:
         reject_output_dir(
             options.output_dir, [options.output_dir / name for name in (TRAJECTORIES_FILE, REPORT_FILE, RUN_FILE)]
         )
+        if options.dataset is not None:
+            content, text = _read_dataset(options.dataset)
+            eval_rows = parse_rows(text, f"--dataset {options.dataset}")
+            dataset = {
+                "path": options.dataset.resolve().as_posix(),
+                "rows": len(eval_rows),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }
+        elif served or options.rows_per_job is not None:
+            committed = read_committed_file(commit, EVAL_ROWS.as_posix()).decode("utf-8")
+            eval_rows = parse_rows(committed, f"{EVAL_ROWS} of commit {commit}")
         if served or options.rows_per_job is not None:
-            eval_rows = read_committed_file(commit, EVAL_ROWS.as_posix()).decode("utf-8")
             per_job = DEFAULT_ROWS_PER_JOB if options.rows_per_job is None else options.rows_per_job
-            rows = select_rows([json.loads(line) for line in eval_rows.splitlines() if line.strip()], per_job)
+            rows = select_rows(eval_rows, per_job)
+        elif options.dataset is not None:
+            rows = eval_rows
         if served:
             model_path, served_name = resolve_served_model(options.model, options.model_volume, MODEL_VOLUME_MOUNT)
             serve_args = shlex.split(options.serve_args or "")
@@ -616,16 +655,19 @@ def main(*arguments: str) -> None:
         # Its episodes command holds the server's URL, known only once the server answers.
         claimed = {}
     else:
-        if rows is None:
-            selection = {"start": options.start, "num_examples": options.num_examples}
-        else:
+        selected = options.rows_per_job is not None
+        if selected:
             # Every row the launcher selected, whatever it starts from.
             selection = {"start": "any", "num_examples": 0, "dataset": RUN_DIR / ROWS_FILE}
+        else:
+            selection = {"start": options.start, "num_examples": options.num_examples}
+            if rows is not None:
+                selection["dataset"] = RUN_DIR / ROWS_FILE
         command = build_scripted_command(
             RUN_DIR / TRAJECTORIES_FILE, env_kwargs=env_kwargs, policy=options.scripted_policy, **selection
         )
         scripted_minutes = DEFAULT_SCRIPTED_MINUTES if options.scripted_minutes is None else options.scripted_minutes
-        play = functools.partial(_play_scripted, snapshot, command, rows, scripted_minutes)
+        play = functools.partial(_play_scripted, snapshot, command, rows, scripted_minutes, selected)
         claimed = {"scripted_minutes": scripted_minutes, "episodes_command": command}
     record = {
         "commit": commit,
@@ -635,6 +677,7 @@ def main(*arguments: str) -> None:
         "chat_template": options.chat_template,
         "hf_secret": options.hf_secret,
         "backend": options.backend,
+        "dataset": dataset,
         "episodes_image": {"base": HALO_IMAGE, "apt": [JAVA_PACKAGE], "pip": [f"pyspark=={PYSPARK_VERSION}"]},
         "server_image": VLLM_IMAGE if served else None,
         **claimed,

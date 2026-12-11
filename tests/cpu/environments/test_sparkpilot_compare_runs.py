@@ -275,6 +275,7 @@ def test_runs_of_the_same_rows_are_compared_with_the_first_and_their_reports_cop
         "commit": COMMIT,
         "model_volume": None,
         "chat_template": TEMPLATE,
+        "dataset": None,
         "policy": "served",
         "model": "org/base",
         "sampling": {"backend": "vllm", "temperature": 0.7, "top_p": 0.95, "max_tokens": 4096},
@@ -291,6 +292,23 @@ def test_runs_of_the_same_rows_are_compared_with_the_first_and_their_reports_cop
     assert checkpoint["sampling"] == comparison["runs"]["base"]["sampling"]
     assert checkpoint["by_group"] == json.loads((sft / "report.json").read_text(encoding="utf-8"))["by_group"]
     assert checkpoint["versus_reference"] == _versus(better=["b"], same=2)
+
+
+DATASET = {"path": "/splits/holdout/sparkpilot_train.eval.jsonl", "rows": 626, "sha256": "ab" * 32}
+
+
+def test_runs_on_a_rows_file_carry_it_and_the_text_names_it_with_its_hash_beside_the_commit(tmp_path, capsys):
+    base = _write_run(tmp_path / "base", BASE, record=_served_record(dataset=DATASET))
+    sft = _write_run(
+        tmp_path / "sft", SFT, meta=_served_meta(CHECKPOINT_MODEL), record={**CHECKPOINT_RECORD, "dataset": DATASET}
+    )
+    output = tmp_path / "comparison.json"
+    assert compare_runs.main([f"base={base}", f"sft={sft}", "--output_path", str(output)]) == 0
+    comparison = json.loads(output.read_text(encoding="utf-8"))
+    assert [run["dataset"] for run in comparison["runs"].values()] == [DATASET, DATASET]
+    printed = capsys.readouterr().out
+    named = re.findall(rf"^\s*rows\s+{re.escape(DATASET['path'])} \({DATASET['sha256'][:12]}\)$", printed, re.M)
+    assert len(named) == 2
 
 
 def test_a_row_is_better_or_worse_by_how_many_of_its_samples_a_run_fixed(tmp_path):
