@@ -133,7 +133,8 @@ one slow start in 456 misses the slow factor. A slow start pays at most 0.5 of t
 
 - **Held-out jobs.** The packaged eval rows hold out starting configs, not jobs: all five jobs are in the training
   rows too. The plan (6.3, 9.4) asks for jobs the model has not seen, which needs a split that keeps a job, a rewrite
-  or a fault out of training.
+  or a fault out of training. `scripts/environments/sparkpilot_splits/holdout_split.py` builds one that holds out
+  whole jobs, faults or memory budgets.
 - **25 fault rows.** Their intervals are wide; more fault starts would tighten them.
 - **Resource.** Memory times cores is coarse. Comparing with the cheapest config that still fixes the job would be
   fairer.

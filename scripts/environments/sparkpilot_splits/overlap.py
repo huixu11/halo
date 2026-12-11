@@ -71,36 +71,9 @@ def config_distance(a: Mapping[str, str], b: Mapping[str, str]) -> int:
     return sum(a[key] != b[key] for key in a)
 
 
-def _memory_rank(memory: str) -> int:
-    return CONFIG_OPTIONS[MEMORY_KEY][2].index(memory)
-
-
 def resolve_budget(row: Mapping[str, Any]) -> str:
     """The executor-memory budget of ``row``'s start, the largest memory on the grid when its job id names none."""
     return parse_job_id(row["spark_job_id"])[1] or CONFIG_OPTIONS[MEMORY_KEY][2][-1]
-
-
-def find_best_fix(table: ReplayTable, job: str, budget: str) -> tuple[str, str] | None:
-    """The (rewrite, cell id) whose median correct time is ``job``'s best within ``budget`` in the table's
-    ``best_within_budget``, among cells correct in most runs; ``None`` where no code and config within it fixes the
-    job. Raises when no cell holds that time."""
-    best = table.best_within_budget[(job, budget)]
-    if best is None:
-        return None
-    for (cell_job, rewrite, cell), records in table.by_cell.items():
-        correct = [
-            record["job_wall_s"]
-            for record in records
-            if record["status"] == "success" and record["output_checksum"] == table.reference_checksum[job]
-        ]
-        if (
-            cell_job == job
-            and _memory_rank(records[0]["config"][MEMORY_KEY]) <= _memory_rank(budget)
-            and len(correct) * 2 > len(records)
-            and statistics.median(correct) == best
-        ):
-            return rewrite, cell
-    raise RuntimeError(f"no cell of {job!r} within {budget} has the best time {best} the replay table records")
 
 
 def _start(table: ReplayTable, row: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -140,10 +113,11 @@ def overlap_report(
     table: ReplayTable, train: Sequence[Mapping[str, Any]], held_eval: Sequence[Mapping[str, Any]]
 ) -> dict[str, Any]:
     """Each measure's share over the eval rows, overall and per job, fault and memory budget. A job has one prompt,
-    so ``prompt_in_training`` says whether training holds that job. A row's best fix is ``find_best_fix`` of its job
-    and budget, ``None`` (escalate) included. Similarity is the word ``NGRAM``-gram Jaccard of an eval row's first
-    observation to the nearest training row's, over every job; the start config distance is to the nearest training
-    start of the same job (every job shares the grid), ``None`` when training has no row of that job."""
+    so ``prompt_in_training`` says whether training holds that job. A row's best fix is the table's
+    ``find_best_cell`` of its job and budget, ``None`` (escalate) included. Similarity is the word ``NGRAM``-gram
+    Jaccard of an eval row's first observation to the nearest training row's, over every job; the start config
+    distance is to the nearest training start of the same job (every job shares the grid), ``None`` when training has
+    no row of that job."""
     train_text = first_observations(table, train)
     eval_text = first_observations(table, held_eval)
     train_texts = set(train_text)
@@ -155,7 +129,7 @@ def overlap_report(
     for row in train:
         train_starts.setdefault(row["job"], []).append(_start(table, row)["config"])
     fixes = {
-        (row["job"], resolve_budget(row)): find_best_fix(table, row["job"], resolve_budget(row))
+        (row["job"], resolve_budget(row)): table.find_best_cell(row["job"], resolve_budget(row))
         for row in (*train, *held_eval)
     }
     train_fixes = {(row["job"], fixes[(row["job"], resolve_budget(row))]) for row in train}

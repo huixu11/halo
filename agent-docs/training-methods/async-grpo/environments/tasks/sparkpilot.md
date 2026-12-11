@@ -85,6 +85,16 @@ Each episode is one line of `--out`: its score and reward, whether the last reru
 
 `scripts/environments/sparkpilot_eval/evaluate.py` prints the report card of one or more such runs, read from `--out` records (`--episode_records <name>=<file>`) or from `eval_env.py --save_trajectories` files (`--trajectories <name>=<file>`), whose tool calls it replays on the recorded runs to check each score against the one the run paid. It reports how the episodes ended, the speed of the fixed ones beside the best time, executor resources, reruns, tool calls, the training score and a composite score, each mean with a bootstrap interval, overall, per job and per start cause. `--reference_policies` adds two policies with no model, played on `--dataset`: `rerun_only`, the floor, and `best_known`, the ceiling.
 
+## Held-out splits
+
+`scripts/environments/sparkpilot_splits/holdout_split.py` builds a split that holds out whole jobs, faults or memory budgets: every training row that matches a `--hold <field>=<value>` rule, on `job`, `fault` or `memory_budget`, moves to the eval rows, which keep their own, and both files go to `--out_dir`:
+
+```bash
+python scripts/environments/sparkpilot_splits/holdout_split.py --hold job=broadcast_join --out_dir <new dir>
+```
+
+`scripts/environments/sparkpilot_splits/overlap.py` measures how far the eval rows (`--eval`) repeat the training rows (`--train`): the prompt, the first observation (`get_summary` of the start run) as it reads and with its numbers masked, the start config's distance to the nearest training start, and whether training rows lead to the same best fix within the memory budget, overall and per job, fault and budget.
+
 ## Real Spark check
 
 `python -m halo.environments.tasks.sparkpilot_service.spark_check` checks that a machine runs real Spark as the replay table was recorded, the live backend's precondition. It finds Java on `PATH` and PySpark installed, then runs each job (`--jobs` picks some) once with `runner.run_one` on its fastest recorded cell of the original code whose every run gave the reference result. Each run must start a SparkSession with an executor, succeed, reproduce the job's reference checksum and leave a complete event log with its task metrics, on the Spark release and Java major release of that cell's records (Spark 4.1.4 on Java 17 for the packaged table). It prints a JSON report of every check with what it found, writes it to `--out` when given, and exits 1 when a check fails; without Java or PySpark no job runs. The `spark-check` stage on Modal runs it.

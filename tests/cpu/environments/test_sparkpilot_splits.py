@@ -99,10 +99,10 @@ def test_a_held_job_shares_no_start_or_observation_with_training(table, packaged
 
 
 def test_the_best_fix_stays_within_the_budget(table):
-    assert overlap.find_best_fix(table, "agg_skew", "512m") is None
-    rewrite, cell = overlap.find_best_fix(table, "agg_skew", "1g")
+    assert table.find_best_cell("agg_skew", "512m") is None
+    rewrite, cell = table.find_best_cell("agg_skew", "1g")
     assert table.by_cell[("agg_skew", rewrite, cell)][0]["config"][service.MEMORY_KEY] == "1g"
-    assert overlap.find_best_fix(table, "agg_skew", "2g") != (rewrite, cell)
+    assert table.find_best_cell("agg_skew", "2g") != (rewrite, cell)
 
 
 def test_a_held_budget_keeps_the_best_fixes_another_budget_shares(table, packaged):
