@@ -1,5 +1,6 @@
 """SparkPilot tools for an Async GRPO environment."""
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -11,7 +12,13 @@ from halo.environments.episodes.episode_keys import COMPLETED_KEY, CONTEXT_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import StepOutcome, Trajectory
 from halo.environments.protocols.native_tool_use import AsyncNativeToolUseEnvironment
-from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, ToolArgumentError, ToolParameter
+from halo.environments.tools.definitions import (
+    MALFORMED_LITERAL_ERRORS,
+    NativeTool,
+    NativeToolRegistry,
+    ToolArgumentError,
+    ToolParameter,
+)
 
 SparkConfigValueType = Literal["string", "integer", "number", "boolean"]
 _SPARK_CONFIG_VALUE_TYPES = get_args(SparkConfigValueType)
@@ -92,6 +99,23 @@ def sparkpilot_score(outcome: Mapping[str, Any]) -> float:
     if not best or not final:  # no time to compare against
         return 0.5
     return 0.5 + 0.5 * min(1.0, best / final)
+
+
+def resolve_config_value(value_type: SparkConfigValueType, value: Any) -> Any:
+    """The ``set_config`` value a tool call meant. Text is read by the option's type: an ``integer`` or ``number``
+    option takes the JSON number it spells, a ``boolean`` option ``true`` or ``false`` in any case. Any other value is
+    returned as given, for the type check to accept or refuse. A tool parser that types arguments from the schema
+    passes ``value`` as text, since its schema declares no type."""
+    if value_type == "string" or not isinstance(value, str):
+        return value
+    text = value.strip()
+    if value_type == "boolean":
+        return {"true": True, "false": False}.get(text.lower(), value)
+    with suppress(*MALFORMED_LITERAL_ERRORS):
+        number = json.loads(text)
+        if type(number) is int or (type(number) is float and isfinite(number)):
+            return number
+    return value
 
 
 def _validate_config_value(option: SparkConfigOption, key: str, value: Any) -> None:
@@ -380,6 +404,7 @@ class SparkPilotEnvironment(AsyncNativeToolUseEnvironment):
         option = self.config_options.get(key)
         if option is None:
             raise ToolArgumentError(f"set_config: key {key!r} is not allowlisted")
+        value = resolve_config_value(option.value_type, value)
         _validate_config_value(option, key, value)
         return await self._call(self.client.set_config, key=key, value=value)
 
