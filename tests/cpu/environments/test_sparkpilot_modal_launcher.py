@@ -10,6 +10,7 @@ import ast
 import contextlib
 import copy
 import functools
+import hashlib
 import http.client
 import json
 import re
@@ -46,6 +47,17 @@ ROWS = [
         "prompt": "Fix a.",
     },
     {"spark_job_id": "b|none|r0", "job": "b", "task": "failure", "fault": "none", "prompt": "Fix b."},
+]
+DATASET_ROWS = [
+    {"spark_job_id": "c|none|r0", "job": "c", "task": "failure", "fault": "none", "prompt": "Fix c."},
+    {"spark_job_id": "c|none|r1", "job": "c", "task": "failure", "fault": "none", "prompt": "Fix c."},
+    {
+        "spark_job_id": "c|kill_executors|r0",
+        "job": "c",
+        "task": "failure",
+        "fault": "kill_executors",
+        "prompt": "Fix c.",
+    },
 ]
 TEMPLATE = "templates/chat.jinja"
 TRAJECTORIES = '{"type": "meta"}\n{"type": "episode", "id": "a|none|r0"}\n'
@@ -789,7 +801,7 @@ def _hold_a_directory_whose_one_file_bears_its_name(world):
             None,
             "with no injected fault for a (failure), b (failure); pass a smaller",
         ),
-        (SERVED, _drop_a_rows_fault, "eval row 'a|none|r0' holds no fault"),
+        (SERVED, _drop_a_rows_fault, "holds no fault: an eval row names its spark_job_id, job and fault"),
         (
             ("--policy", "scripted", "--rows_per_job", "2"),
             None,
@@ -1033,6 +1045,109 @@ def test_the_episodes_command_is_checked_by_its_scripts_own_parser_which_alone_r
     assert "error: unrecognized arguments: --bogus" in refusal
     assert "usage:" in launcher.find_episodes_refusal(snapshot, [*script, "-h"])
     assert not (workspace / "main-ran").exists()
+
+
+def _dataset_file(world, text=None):
+    path = world.repo.parent / "held_out.jsonl"
+    path.write_text(_rows_file(DATASET_ROWS) if text is None else text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("flags", [SERVED, ("--policy", "scripted")], ids=["served", "scripted"])
+def test_a_dataset_file_replaces_the_commits_eval_rows_and_the_record_names_it_with_its_hash(world, flags):
+    path = _dataset_file(world)
+    world.run(*flags, "--dataset", str(path), "--rows_per_job", "2")
+    _, rows, _, _ = world.call("episodes")
+    assert rows.decode("utf-8") == _rows_file(DATASET_ROWS[:2])
+    record = world.record()
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert record["dataset"] == {"path": path.resolve().as_posix(), "rows": 3, "sha256": digest}
+    assert record["spark_job_ids"] == ["c|none|r0", "c|none|r1"]
+
+
+def test_a_run_on_the_commits_eval_rows_records_no_dataset(world):
+    world.run(*SERVED)
+    assert world.record()["dataset"] is None
+
+
+def test_a_scripted_run_on_a_dataset_file_ships_every_row_for_start_and_num_examples_to_select_among(world):
+    path = _dataset_file(world)
+    world.run("--policy", "scripted", "--dataset", str(path), "--start", "fault", "--num_examples", "1")
+    command, rows, _, _ = world.call("episodes")
+    run_dir = world.launcher.RUN_DIR
+    assert command == build_scripted_command(
+        run_dir / world.launcher.TRAJECTORIES_FILE,
+        env_kwargs={"backend": "live"},
+        start="fault",
+        num_examples=1,
+        dataset=run_dir / world.launcher.ROWS_FILE,
+    )
+    assert rows.decode("utf-8") == _rows_file(DATASET_ROWS)
+    assert world.record()["spark_job_ids"] == [episode["id"] for episode in REPORT["episodes"]]
+
+
+def test_a_scripted_run_on_a_dataset_file_with_no_selection_flag_leaves_the_selection_to_the_scripted_command(world):
+    path = _dataset_file(world)
+    world.run("--policy", "scripted", "--dataset", str(path))
+    command, rows, _, _ = world.call("episodes")
+    run_dir = world.launcher.RUN_DIR
+    trajectories = run_dir / world.launcher.TRAJECTORIES_FILE
+    assert command == build_scripted_command(
+        trajectories, env_kwargs={"backend": "live"}, dataset=run_dir / world.launcher.ROWS_FILE
+    )
+    assert rows.decode("utf-8") == _rows_file(DATASET_ROWS)
+
+
+@pytest.mark.parametrize("flags", [SERVED, ("--policy", "scripted")], ids=["served", "scripted"])
+@pytest.mark.parametrize(
+    ("text", "refusal"),
+    [
+        ('{"spark_job_id": "c|none|r0", "job": "c", "fault": "none"}\n[1, 2]\n', "line 2 of --dataset"),
+        ("", "holds no eval row"),
+        ('{"spark_job_id": "c|none|r0", "job": "c"}\n', "holds no fault: an eval row names its spark_job_id"),
+        ('{"job": "c", "fault": "none"}\n', "line 1 of --dataset"),
+        (_rows_file([DATASET_ROWS[0], DATASET_ROWS[0]]), "line 2 of --dataset"),
+    ],
+    ids=["no object", "empty", "no fault", "no spark_job_id", "a repeated spark_job_id"],
+)
+def test_a_dataset_file_that_holds_no_eval_rows_is_refused_before_anything_starts(world, capsys, flags, text, refusal):
+    path = _dataset_file(world, text)
+    with pytest.raises(SystemExit) as exited:
+        world.run(*flags, "--dataset", str(path))
+    assert exited.value.code == 2
+    assert refusal in capsys.readouterr().err
+    assert world.calls == []
+    assert not (world.output_dir / "run.json").exists()
+
+
+def _make_a_directory(path):
+    path.mkdir()
+
+
+def _write_no_utf8(path):
+    path.write_bytes(b"\xff\xfe")
+
+
+@pytest.mark.parametrize(
+    ("prepare", "refusal"),
+    [
+        (None, "No such file or directory: pass a JSONL file of eval rows"),
+        (_make_a_directory, "Is a directory: pass a JSONL file of eval rows"),
+        (_write_no_utf8, "invalid start byte at byte 0: pass a UTF-8 JSONL file of eval rows"),
+    ],
+    ids=["missing", "a directory", "no UTF-8"],
+)
+def test_a_dataset_that_is_no_readable_utf8_file_is_refused_naming_the_flag_and_what_to_pass(
+    world, capsys, prepare, refusal
+):
+    path = world.repo.parent / "held_out.jsonl"
+    if prepare is not None:
+        prepare(path)
+    with pytest.raises(SystemExit) as exited:
+        world.run(*SERVED, "--dataset", str(path))
+    assert exited.value.code == 2
+    assert f"--dataset {path}: {refusal}" in capsys.readouterr().err
+    assert world.calls == []
 
 
 if __name__ == "__main__":

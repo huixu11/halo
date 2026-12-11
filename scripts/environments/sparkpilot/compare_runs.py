@@ -349,6 +349,7 @@ def build_comparison(runs: Sequence[Run]) -> dict[str, Any]:
                 "commit": run.record["commit"],
                 "model_volume": run.record.get("model_volume"),
                 "chat_template": run.record.get("chat_template"),
+                "dataset": run.record.get("dataset"),
                 "policy": "served" if _is_served(run.meta) else f"scripted:{run.meta.get('scripted_policy')}",
                 "model": run.meta.get("model"),
                 "sampling": _sampling(run.meta),
@@ -369,9 +370,9 @@ def _cell(value: Any) -> str:
 
 def format_comparison(comparison: Mapping[str, Any]) -> str:
     """``comparison`` as plain text: the environment and rows the runs share, a line when they ran from other commits,
-    each run's policy, model, chat template when served, and commit, and a table with a column per run of its totals in
-    its report's order, each group's fixed and scored episodes and mean objective, and how its rows compare with the
-    reference's."""
+    each run's policy, model, chat template when served, the rows file when one was given, and commit, and a table with
+    a column per run of its totals in its report's order, each group's fixed and scored episodes and mean objective,
+    and how its rows compare with the reference's."""
     runs = comparison["runs"]
     reference, rows = comparison["reference"], comparison["rows"]
     environment = ", ".join(f"{field} {json.dumps(value)}" for field, value in comparison["environment"].items())
@@ -386,6 +387,8 @@ def format_comparison(comparison: Mapping[str, Any]) -> str:
         fields = {"policy": run["policy"], "model": _cell(run["model"])}
         if run["policy"] == "served":
             fields["template"] = run["chat_template"] or "the model's own"
+        if run.get("dataset") is not None:
+            fields["rows"] = f"{run['dataset']['path']} ({run['dataset']['sha256'][:_COMMIT_CHARS]})"
         fields["commit"] = run["commit"][:_COMMIT_CHARS]
         header += [(label if index == 0 else "", name, value) for index, (name, value) in enumerate(fields.items())]
     label_width = max(len(label) for label in runs)

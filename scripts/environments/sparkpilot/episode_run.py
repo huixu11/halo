@@ -1,8 +1,8 @@
 """One end-to-end run of SparkPilot episodes, apart from Modal: the model the server loads, from the Hub or a Modal
 Volume, and the checkpoint it refuses, its argument list and the settings in it that do not name the model, the command
 each policy's episodes run under, refused flags laid over the server's or the served episodes' command that rewire the
-run, the acceptance check that reads the episodes back, the files a run leaves, the eval rows a run plays per job,
-the scripted policies and the rows they may start from, and the backends and PySpark release the Spark service runs on."""
+run, the acceptance check that reads the episodes back, the files a run leaves, the rows a rows file holds and the ones
+a run plays per job, the scripted policies and their starts, and the backends and PySpark release the service runs on."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ EPISODE_WORKERS = 4
 EPISODES_SCRIPT = "scripts/environments/inference/eval_env.py"
 SCRIPTED_SCRIPT = "scripts/environments/sparkpilot/scripted_episodes.py"
 ACCEPTANCE_SCRIPT = "scripts/environments/sparkpilot/acceptance.py"
+ROW_COLUMNS = ("spark_job_id", "job", "fault")
 # The files a run leaves in its output directory.
 TRAJECTORIES_FILE = "trajectories.jsonl"
 REPORT_FILE = "report.json"
@@ -296,6 +297,39 @@ def build_acceptance_command(trajectories: PurePosixPath, report: PurePosixPath)
     return ["python", ACCEPTANCE_SCRIPT, "--trajectories", str(trajectories), "--output_path", str(report)]
 
 
+def parse_rows(text: str, source: str) -> list[dict[str, Any]]:
+    """The eval rows the JSONL ``text`` of ``source`` holds: one JSON object per line naming its spark_job_id, job and
+    fault, blank lines skipped. Raises ValueError naming ``source`` and the line on a line that is no such object or
+    repeats a spark_job_id, and when no line holds a row."""
+    rows: list[dict[str, Any]] = []
+    lines: dict[str, int] = {}
+    for number, line in enumerate(text.split("\n"), 1):
+        line = line.rstrip("\r")
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"line {number} of {source} is no JSON: {error.msg}") from None
+        if not isinstance(row, dict):
+            raise ValueError(f"line {number} of {source} is no JSON object")
+        if missing := [column for column in ROW_COLUMNS if not isinstance(row.get(column), str)]:
+            raise ValueError(
+                f"line {number} of {source} holds no {', '.join(missing)}: an eval row names its "
+                f"{', '.join(ROW_COLUMNS[:-1])} and {ROW_COLUMNS[-1]}"
+            )
+        if (first := lines.get(row["spark_job_id"])) is not None:
+            raise ValueError(
+                f"line {number} of {source} repeats the spark_job_id {row['spark_job_id']!r} of line {first}: a run "
+                f"plays each row once"
+            )
+        lines[row["spark_job_id"]] = number
+        rows.append(row)
+    if not rows:
+        raise ValueError(f"{source} holds no eval row")
+    return rows
+
+
 def select_rows(rows: Iterable[Mapping[str, Any]], per_job: int) -> list[Mapping[str, Any]]:
     """The first ``per_job`` rows of each job and task in file order, among those with no injected fault (``fault``
     none): a plain rerun fixes an injected fault, so only these ask the policy for a change, the fix of a failed
@@ -308,8 +342,8 @@ def select_rows(rows: Iterable[Mapping[str, Any]], per_job: int) -> list[Mapping
     for row in rows:
         if missing := [column for column in ("job", "task", "fault") if column not in row]:
             raise ValueError(
-                f"eval row {row.get('spark_job_id')!r} holds no {', '.join(missing)}: pass a --commit whose eval rows "
-                f"name each row's job, task and fault"
+                f"eval row {row.get('spark_job_id')!r} holds no {', '.join(missing)}: the eval rows a run plays name "
+                f"each row's job, task and fault"
             )
         key = (row["job"], row["task"])
         count = taken.setdefault(key, 0)

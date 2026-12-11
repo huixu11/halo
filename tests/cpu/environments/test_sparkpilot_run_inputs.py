@@ -5,6 +5,7 @@ no <name> or <org>/<name>, or the path is a Windows path or holds an empty, . or
 refuses, by their files; the server settings left once the arguments naming the model are set aside; and the scripted
 command over a rows file of its own."""
 
+import json
 import re
 from pathlib import PurePosixPath
 
@@ -14,6 +15,7 @@ from scripts.environments.sparkpilot.episode_run import (
     SCRIPTED_SCRIPT,
     build_scripted_command,
     build_serve_command,
+    parse_rows,
     reject_unservable_checkpoint,
     resolve_serve_settings,
     resolve_served_model,
@@ -198,6 +200,40 @@ def test_the_scripted_command_reads_the_dataset_given_and_its_own_default_otherw
     assert command[command.index("--dataset") + 1] == str(rows)
     assert command[-2:] == ["--save_trajectories", str(TRAJECTORIES)]
     assert "--dataset" not in build_scripted_command(TRAJECTORIES, env_kwargs={}, start="any", num_examples=0)
+
+
+ROW_A = {"spark_job_id": "a|none|r0", "job": "a", "fault": "none", "prompt": "Fix a. Now."}
+ROW_B = {"spark_job_id": "b|none|r0", "job": "b", "fault": "none"}
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_a_rows_file_is_read_as_one_json_object_per_line_with_blank_lines_skipped(newline):
+    text = newline.join([json.dumps(ROW_A, ensure_ascii=False), "", json.dumps(ROW_B), ""])
+    assert parse_rows(text, "rows.jsonl") == [ROW_A, ROW_B]
+
+
+@pytest.mark.parametrize(
+    ("text", "refusal"),
+    [
+        (f"{json.dumps(ROW_A)}\n[1, 2]\n", "line 2 of rows.jsonl is no JSON object"),
+        (f"{json.dumps(ROW_A)}\nnot json\n", "line 2 of rows.jsonl is no JSON"),
+        ("", "rows.jsonl holds no eval row"),
+        ("\n\n", "rows.jsonl holds no eval row"),
+        (
+            '{"spark_job_id": "a|none|r0", "fault": "none"}\n',
+            "line 1 of rows.jsonl holds no job: an eval row names its spark_job_id, job and fault",
+        ),
+        ('{"spark_job_id": 7, "job": "a", "fault": "none"}\n', "line 1 of rows.jsonl holds no spark_job_id"),
+        (
+            f"{json.dumps(ROW_A)}\n{json.dumps(ROW_B)}\n{json.dumps(ROW_A)}\n",
+            "line 3 of rows.jsonl repeats the spark_job_id 'a|none|r0' of line 1: a run plays each row once",
+        ),
+    ],
+    ids=["an array", "no JSON", "empty", "blank lines", "no job", "a number for spark_job_id", "a repeated row"],
+)
+def test_a_rows_file_with_a_line_that_is_no_eval_row_is_refused_naming_the_line(text, refusal):
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        parse_rows(text, "rows.jsonl")
 
 
 if __name__ == "__main__":
