@@ -15,7 +15,7 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+SparkPilot teaches Nemotron 3.5 Lightning Base to repair Spark jobs that fail or run slowly, through tools that read the job, change its config or code, rerun it or escalate, within an executor-memory budget. The new built-in environment `sparkpilot` (`halo/environments/tasks/sparkpilot.py`) answers those tools from real Spark runs recorded on Modal (`sparkpilot_service/`), so training needs no Spark and every rerun is reproducible. Halo refuses online RL on Nemotron-H, so `sparkpilot_service/offline.py` turns served episodes into offline GRPO rows, one decision point each, rewarded by the episode it leads to. The Base never trained its chat and tool-call tokens, so `scripts/before_training/copy_token_rows.py` copies those rows from the instruct release before SFT on the instruct release's graded episodes. Offline GRPO then trains that model on its own sampled turns.
 
 ## Result
 
