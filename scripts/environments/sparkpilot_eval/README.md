@@ -63,14 +63,15 @@ Every episode ends in exactly one of six ways:
 
 | Ending | Meaning |
 |---|---|
-| fixed | The episode gave its final answer and the last rerun succeeded with the correct result |
+| fixed | The episode gave its final answer and the last rerun succeeded with the correct result; from a slow start, also within 1.2 times the best time (`SLOW_FIXED_FACTOR`) |
 | escalated | The episode called `escalate` on a job that no code and config within its memory budget fixes: the right call |
 | wrong result | The last rerun succeeded with another result (the `hash_values` and `sample_rows` rewrites do this) |
 | unfinished | The last rerun was correct, but the episode ran out of turns before a final answer |
-| not fixed | The last rerun failed or timed out, or there was no rerun |
+| not fixed | The last rerun failed or timed out, there was no rerun, or a slow start's last rerun stayed slower than that |
 | false escalation | The episode called `escalate` on a job that a change within its memory budget fixes |
 
-The reward pays only `fixed` and `escalated`.
+On a failed start the reward pays only `fixed` and `escalated`. A slow start earns its share of the time gained
+whether or not it ends fixed (the training score below).
 
 The columns, and the metric of the team plan (section 9.2) each one stands for:
 
@@ -83,7 +84,7 @@ The columns, and the metric of the team plan (section 9.2) each one stands for:
 | resource | Over fixed episodes: executor memory in GB times executor cores of the last rerun (0.5 to 8) | Budget Usage |
 | reruns, tool calls | Mean per episode | Tool Calls, Budget Usage |
 | tool accuracy | Tool calls that ran without an error over all tool calls | Tool Calling Accuracy |
-| training score | Mean `sparkpilot_score`: 1 for a right escalation, 0 for a false one; otherwise 0 unless fixed, else 0.5 + 0.5 × speed ratio. The objective the run paid | |
+| training score | Mean `sparkpilot_score`: 1 for a right escalation, 0 for a false one; otherwise 0 unless fixed, else 0.5 + 0.5 × speed ratio. A slow start earns 0.5 times the share of the gap between its start cell's median correct time and the best time that its last correct rerun closed. The objective the run paid | |
 | composite score | 1 for a right escalation; otherwise 0 unless fixed, else 0.45 + 0.30 × speed ratio + 0.15 × efficiency + 0.10 × tool accuracy | Plan 7.4 reward |
 
 A fixed episode with no time to compare has no speed ratio: the Spark service keeps no best time for a job none of
@@ -95,12 +96,13 @@ Efficiency is half the grid's smallest executor over the one used, half 1 over t
 weights are the plan's first guess and its efficiency term is a first version: both are for tuning once model runs
 exist.
 
-Runtime Improvement (plan 9.2) is not reported: every row starts from a failed run, so there is no runtime before
-the fix. The speed ratio stands in for it. Generalization Rate is the same card on held-out rows (see below).
+Runtime Improvement (plan 9.2) is not reported as its own column: a failed start has no runtime before the fix. The
+speed ratio stands in for it, and a slow start's training score pays the share of the gap to the best time it
+closed. Generalization Rate is the same card on held-out rows (see below).
 
 Each rate and score carries a 95% bootstrap interval over episodes. Every row of the card is also given per job and
 per start cause (`start:config`: the starting config fails; `start:fault`: an injected fault made a working config
-fail).
+fail; `start:slow`: the starting config runs correctly but slowly).
 
 ## Reference policies
 
@@ -110,23 +112,28 @@ Two policies that need no model bound the card (`reference_policies.py`):
 - `best_known` switches to the code and config with the job's best recorded time within the start's memory budget,
   then reruns; where none gives the correct result, it escalates.
 
-On the 309 eval rows, 26 of which no change within their budget fixes:
+On the 765 eval rows, 456 of which start slow and 26 of which no change within their budget fixes:
 
 | policy | group | n | fixed | escalated | speed ratio | resource | tool calls | training score | composite score |
 |---|---|---|---|---|---|---|---|---|---|
-| rerun_only | all | 309 | 0.081 | 0.000 | 0.512 | 3.32 | 1.00 | 0.061 | 0.064 |
+| rerun_only | all | 765 | 0.033 | 0.000 | 0.512 | 3.32 | 1.00 | 0.038 | 0.026 |
 | rerun_only | start:config | 284 | 0.000 | 0.000 | n/a | n/a | 1.00 | 0.000 | 0.000 |
 | rerun_only | start:fault | 25 | 1.000 | 0.000 | 0.512 | 3.32 | 1.00 | 0.756 | 0.794 |
-| best_known | all | 309 | 0.916 | 0.084 | 0.970 | 1.66 | 4.64 | 0.986 | 0.952 |
+| rerun_only | start:slow | 456 | 0.000 | 0.000 | n/a | n/a | 1.00 | 0.022 | 0.000 |
+| best_known | all | 765 | 0.965 | 0.034 | 0.982 | 1.73 | 5.22 | 0.692 | 0.952 |
+| best_known | start:config | 284 | 0.908 | 0.092 | 0.971 | 1.63 | 4.64 | 0.987 | 0.953 |
+| best_known | start:fault | 25 | 1.000 | 0.000 | 0.957 | 1.96 | 4.64 | 0.979 | 0.941 |
+| best_known | start:slow | 456 | 0.998 | 0.000 | 0.990 | 1.78 | 5.61 | 0.493 | 0.953 |
 
-A plain rerun fixes every fault row and no config row, so a model has to change something to score. A fix of
-`best_known` is one rerun, one draw of the best cell's recorded runs, so its speed ratio sits a little below 1.
+A plain rerun fixes every fault row and no config or slow row, so a model has to change something to score. A fix of
+`best_known` is one rerun, one draw of the best cell's recorded runs, so its speed ratio sits a little below 1, and
+one slow start in 456 misses the slow factor. A slow start pays at most 0.5 of the training score.
 
 ## Open points
 
-- **Held-out jobs.** The eval rows hold out starting configs, not jobs: all three jobs are in the training rows too.
-  The plan (6.3, 9.4) asks for jobs the model has not seen. That needs a fourth recorded job, or a rewrite or a fault
-  kept out of training.
+- **Held-out jobs.** The packaged eval rows hold out starting configs, not jobs: all five jobs are in the training
+  rows too. The plan (6.3, 9.4) asks for jobs the model has not seen, which needs a split that keeps a job, a rewrite
+  or a fault out of training.
 - **25 fault rows.** Their intervals are wide; more fault starts would tighten them.
 - **Resource.** Memory times cores is coarse. Comparing with the cheapest config that still fixes the job would be
   fairer.

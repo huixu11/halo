@@ -8,6 +8,7 @@ import random
 import statistics
 from collections.abc import Callable, Sequence
 
+from halo.environments.tasks.sparkpilot_service.evaluate import SLOW_FIXED_FACTOR
 from scripts.environments.sparkpilot_eval.episode_outcomes import EpisodeOutcome, smallest_executor_resource
 
 FIXED = "fixed"
@@ -26,17 +27,30 @@ BOOTSTRAP_COVERAGE = 0.95
 NO_FAULT = "none"
 CONFIG_START = "config"
 FAULT_START = "fault"
+# The task of a start that ran correctly but slowly, and its start cause.
+SLOW = "slow"
 
 Statistic = Callable[[Sequence[EpisodeOutcome]], float | None]
 
 
+def _sped_up(episode: EpisodeOutcome) -> bool:
+    return bool(
+        episode.final_job_wall_s
+        and episode.best_job_wall_s
+        and episode.final_job_wall_s <= SLOW_FIXED_FACTOR * episode.best_job_wall_s
+    )
+
+
 def ending(episode: EpisodeOutcome) -> str:
-    """How the episode ended; exactly one of ``ENDINGS``. ``FIXED`` and ``ESCALATED`` are the endings the training
-    score pays."""
+    """How the episode ended; exactly one of ``ENDINGS``. A slow start, which runs correctly already, ends fixed only
+    with its last rerun within ``SLOW_FIXED_FACTOR`` of the best time, as ``sparkpilot_service/evaluate.py`` counts
+    it, and not fixed otherwise."""
     if episode.escalated:
         return FALSE_ESCALATION if episode.fixable else ESCALATED
     if episode.final_correct:
-        return FIXED if episode.completed else UNFINISHED
+        if not episode.completed:
+            return UNFINISHED
+        return NOT_FIXED if episode.task == SLOW and not _sped_up(episode) else FIXED
     return WRONG_RESULT if episode.final_status == "success" else NOT_FIXED
 
 
@@ -168,7 +182,9 @@ def summarize(episodes: Sequence[EpisodeOutcome], *, seed: int = 0) -> dict[str,
 
 
 def start_cause(episode: EpisodeOutcome) -> str:
-    """Whether the job first failed on its config or on an injected fault."""
+    """Whether the job started slow, or first failed on its config or on an injected fault."""
+    if episode.task == SLOW:
+        return SLOW
     return CONFIG_START if episode.start_fault == NO_FAULT else FAULT_START
 
 
