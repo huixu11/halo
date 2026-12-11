@@ -1,6 +1,6 @@
 """The SparkPilot report card: five separate measures of a set of episodes (fixed, escalated or not, wrong results,
-speed, resources, reruns and tool calls), the run's own training score, and a composite score with the weights of the
-team plan's reward (section 7.4), each with a bootstrap interval and by job and by what made the job fail."""
+speed, resources, reruns and tool calls), the run's own training score and a composite score, by job and by start
+cause, with a bootstrap interval on the fixed rate, speed ratio, training score and composite score."""
 
 from __future__ import annotations
 
