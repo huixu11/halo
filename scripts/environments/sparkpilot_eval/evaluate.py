@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Prints the SparkPilot report card of eval runs: ``python scripts/environments/sparkpilot_eval/evaluate.py
+"""Prints the SparkPilot report card of eval runs: ``python -m scripts.environments.sparkpilot_eval.evaluate
 [--trajectories <name>=<trajectories.jsonl> ...] [--episode_records <name>=<records.jsonl> ...]
 [--reference_policies] [--dataset <rows.jsonl>] [--replay_seed <n>] [--output_path <file>]``. A trajectory file is
 what ``eval_env.py --env_type sparkpilot --save_trajectories`` writes; an episode records file is the ``--out`` of
@@ -11,30 +11,24 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-# `python scripts/environments/sparkpilot_eval/evaluate.py` puts only this folder on the import path.
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
-from halo.environments.tasks.sparkpilot_service.client import (  # noqa: E402
+from halo.environments.tasks.sparkpilot_service.client import (
     EVAL_PATH,
     PLANS_PATH,
     REPLAY_PATHS,
     SKEW_PATH,
     ReplayTable,
 )
-from halo.log import configure_cli_logging  # noqa: E402
-from scripts.environments.sparkpilot_eval.episode_outcomes import (  # noqa: E402
+from halo.log import configure_cli_logging
+from scripts.environments.sparkpilot_eval.episode_outcomes import (
     read_episode_records,
     read_episodes,
     replay_episodes,
 )
-from scripts.environments.sparkpilot_eval.metrics import format_report, report_card  # noqa: E402
-from scripts.environments.sparkpilot_eval.reference_policies import (  # noqa: E402
+from scripts.environments.sparkpilot_eval.metrics import format_report, report_card
+from scripts.environments.sparkpilot_eval.reference_policies import (
     REFERENCE_POLICIES,
     play_reference_policy,
 )
