@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """SparkPilot runs side by side: the acceptance reports of runs that played the same rows in the same environment, as
-one table and one JSON comparison, with each run's rows weighed against the first run's by their fixed samples, and as
-one HTML page with each row's episodes. It reads the directories modal_episodes.py leaves and imports no Halo module,
-so it runs on any host. The table and the JSON recompute no metric; dashboard.py builds the page. Usage, from the
-repository root:
+one table and one JSON comparison, with each run's rows, and its start cells under a sign test, weighed against the
+first run's by their fixed samples, and as one HTML page with each row's episodes. It reads the directories
+modal_episodes.py leaves and imports no Halo module, so it runs on any host. The table and the JSON recompute no metric;
+dashboard.py builds the page. Usage, from the repository root:
 
     python -m scripts.environments.sparkpilot.compare_runs base=<run dir> sft=<run dir> [<label>=<run dir> ...] \\
         [--output_path <file>] [--dashboard_path <file>] [--allow_different_commits]
@@ -14,6 +14,8 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import math
+import re
 import shlex
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -42,6 +44,8 @@ _ENVIRONMENT_FIELDS = ("env_type", "max_turns", "num_samples", "system_prompt", 
 _LONG_ENVIRONMENT_FIELDS = frozenset({"system_prompt", "tools"})
 # The totals over a run and over each of its groups that the table reads by name, with the types each takes.
 _TABLE_TOTALS = {"episodes": int, "judged": int, "invalid": int, "fixed": int, "mean_objective": int | float | None}
+# The start cell a row id, its spark_job_id, opens with: <job>|<cell_id>, ahead of the starting run's other fields.
+_START_CELL = re.compile(r"[^|]+\|[^|]+(?=\|)")
 # Row ids a refusal names as examples, at most.
 _EXAMPLE_IDS = 3
 # The characters of a commit's hash the text shows.
@@ -103,8 +107,9 @@ def read_run(label: str, directory: Path) -> Run:
     when a file the run leaves is missing, is no UTF-8 JSON or lacks what the comparison reads, each of
     _ENVIRONMENT_FIELDS in the meta line included; when its run record shows a run that did not finish, whose server
     exited before its episodes ended or whose check wrote no report; when an episode names no row id or sample index,
-    or plays a sample another already played; and when its report reports other episodes than its trajectories hold:
-    other samples, or a sample recorded or rewarded otherwise."""
+    gives a row id that opens with no start cell, ``_START_CELL``, or plays a sample another already played; and when
+    its report reports other episodes than its trajectories hold: other samples, or a sample recorded or rewarded
+    otherwise."""
     named = f"{label}={directory}"
     unfinished = "pass the --output_dir of a finished modal_episodes.py run"
     replay = "play the run again in a new directory"
@@ -190,6 +195,16 @@ def read_run(label: str, directory: Path) -> Run:
         raise ValueError(
             f"{named}: {TRAJECTORIES_FILE} holds {unpaired} episodes with no row id or sample index to pair them with "
             f"another run's by: {replay}"
+        )
+    if cellless := [
+        _key(episode)
+        for episode in episodes
+        if not (isinstance(episode["id"], str) and _START_CELL.match(episode["id"]))
+    ]:
+        raise ValueError(
+            f"{named}: {TRAJECTORIES_FILE} holds {len(cellless)} episodes whose row id opens with no start cell, "
+            f"<job>|<cell_id>|, as a SparkPilot spark_job_id does{_examples(cellless)}: the comparison weighs runs by "
+            f"start cell, so pass a run of SparkPilot rows, whose ids are their spark_job_id"
         )
     if unreadable := sum(
         "messages" in episode
@@ -327,11 +342,56 @@ def _versus(reference: Mapping[Any, int | None], fixed: Mapping[Any, int | None]
     }
 
 
+def _fixed_per_start_cell(run: Run) -> tuple[dict[str, int], set[str]]:
+    """How many samples of each start cell ``run`` fixed, by the cell, a sample it left unscored counting as not fixed,
+    and the cells it left a sample of unscored."""
+    fixed: dict[str, int] = {}
+    unscored: set[str] = set()
+    for episode in run.report["episodes"]:
+        cell = _START_CELL.match(episode["id"])[0]
+        scored = is_scored(episode)
+        fixed[cell] = fixed.get(cell, 0) + (scored and episode["fixed"])
+        if not scored:
+            unscored.add(cell)
+    return fixed, unscored
+
+
+def _sign_test_p(better: int, worse: int) -> float:
+    """The two-sided exact sign test's p of ``better`` against ``worse``: twice the chance of at most the smaller count
+    of heads in ``better + worse`` fair coin flips, at most 1, so 1 when both are 0."""
+    flips = better + worse
+    tail = sum(math.comb(flips, heads) for heads in range(min(better, worse) + 1))
+    return min(1.0, 2 * tail / 2**flips)
+
+
+def _versus_by_start_cell(reference: Run, run: Run) -> dict[str, Any]:
+    """How many start cells ``run`` fixed more, as many and fewer samples of than ``reference``, a sample left unscored
+    counting as not fixed for the run that left it, and in how many cells either run left one, with the ids of each,
+    and ``_sign_test_p`` of the better and worse counts. A start cell's rows share their starting config, so their
+    results move together and a sign test over rows would overstate its significance."""
+    ours, ours_unscored = _fixed_per_start_cell(reference)
+    theirs, theirs_unscored = _fixed_per_start_cell(run)
+    better = sorted(cell for cell in ours if theirs[cell] > ours[cell])
+    worse = sorted(cell for cell in ours if theirs[cell] < ours[cell])
+    unscored = sorted(ours_unscored | theirs_unscored)
+    return {
+        "better": len(better),
+        "same": len(ours) - len(better) - len(worse),
+        "worse": len(worse),
+        "unscored": len(unscored),
+        "sign_test_p": _sign_test_p(len(better), len(worse)),
+        "better_ids": better,
+        "worse_ids": worse,
+        "unscored_ids": unscored,
+    }
+
+
 def build_comparison(runs: Sequence[Run]) -> dict[str, Any]:
     """The comparison of ``runs``, which ``reject_incomparable_runs`` passed, the first the reference: the environment
     and rows they share, and by label each run's directory, commit, policy, model, sampling settings, totals and totals
     by group as its report holds them, and, for each run past the first, how many rows it fixed in more, as many or
-    fewer samples than the reference among the rows both scored in full, and how many rows either left unscored."""
+    fewer samples than the reference among the rows both scored in full, and how many rows either left unscored, and
+    how its start cells compare with the reference's, as ``_versus_by_start_cell`` gives it."""
     reference = runs[0]
     reference_fixed = _fixed_per_row(reference)
     return {
@@ -356,6 +416,7 @@ def build_comparison(runs: Sequence[Run]) -> dict[str, Any]:
                 "totals": run.report["totals"],
                 "by_group": run.report["by_group"],
                 "versus_reference": None if run is reference else _versus(reference_fixed, _fixed_per_row(run)),
+                "versus_reference_by_start_cell": None if run is reference else _versus_by_start_cell(reference, run),
             }
             for run in runs
         },
@@ -372,7 +433,8 @@ def format_comparison(comparison: Mapping[str, Any]) -> str:
     """``comparison`` as plain text: the environment and rows the runs share, a line when they ran from other commits,
     each run's policy, model, chat template when served, the rows file when one was given, and commit, and a table with
     a column per run of its totals in its report's order, each group's fixed and scored episodes and mean objective,
-    and how its rows compare with the reference's."""
+    and how its rows and its start cells compare with the reference's, the cells with the sign test's p at three
+    significant digits."""
     runs = comparison["runs"]
     reference, rows = comparison["reference"], comparison["rows"]
     environment = ", ".join(f"{field} {json.dumps(value)}" for field, value in comparison["environment"].items())
@@ -410,6 +472,13 @@ def format_comparison(comparison: Mapping[str, Any]) -> str:
         for versus in (run["versus_reference"] for run in runs.values())
     ]
     table.append((f"versus {reference}", [_cell(count) for count in counts]))
+    by_cell = [
+        versus
+        and f"better {versus['better']}, same {versus['same']}, worse {versus['worse']}, unscored in "
+        f"{versus['unscored']}, p {versus['sign_test_p']:.3g}"
+        for versus in (run["versus_reference_by_start_cell"] for run in runs.values())
+    ]
+    table.append((f"versus {reference} by start cell", [_cell(count) for count in by_cell]))
     name_width = max(len(name) for name, _ in table)
     widths = [max(len(cells[column]) for _, cells in table) for column in range(len(runs))]
     lines.append("")

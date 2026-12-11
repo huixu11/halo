@@ -1,9 +1,8 @@
 #!/usr/bin/env python
-"""The SparkPilot run comparison: importing it loads no Halo or Modal module. Run directories as the launcher leaves
-them are laid side by side with each report copied unchanged and each run's rows weighed against the first run's by
-their fixed samples among the rows both scored, and written as JSON and as a page only to new files of their own; a run
-directory the comparison cannot read, or runs that played from another commit, environment, sampling, server command,
-rows or prompts, are refused naming the runs and what differs."""
+"""The SparkPilot run comparison, which loads no Halo or Modal module: runs side by side, each report unchanged, each
+run's rows and start cells weighed against the first run's, the cells under an exact sign test, written as JSON and as a
+page only to new files. A run directory it cannot read, a row id that opens with no start cell, or runs that played from
+another commit, environment, sampling, server command, rows or prompts are refused naming the runs and what differs."""
 
 import json
 import re
@@ -132,14 +131,23 @@ def _scripted_meta(**fields):
     }
 
 
-def _episode(row_id, fixed, *, sample=0, group="agg_skew", objective=0.0, reward=0.0, outcome="scored", recorded=True):
-    """An episode's facts as the report gives them, its ``outcome`` scored, marked invalid by the environment, or
-    left unjudged, as a generation error leaves it: only a scored episode is ever fixed. A judged one carries its
-    trajectory line's ``reward``; one not ``recorded`` has a line with no messages."""
+def _row(cell, run="r0", job="agg_skew"):
+    """A row's id as a run records it, the row's spark_job_id: its start cell, ``cell`` of ``job``, then ``run``, the
+    rest of the starting run's record id and the row's memory budget, if any."""
+    return f"{job}|{cell}|{run}"
+
+
+def _episode(
+    cell, fixed, *, run="r0", sample=0, group="agg_skew", objective=0.0, reward=0.0, outcome="scored", recorded=True
+):
+    """An episode's facts as the report gives them, of the row ``_row`` names by ``cell``, ``run`` and its ``group`` as
+    the job, its ``outcome`` scored, marked invalid by the environment, or left unjudged, as a generation error leaves
+    it: only a scored episode is ever fixed. A judged one carries its trajectory line's ``reward``; one not
+    ``recorded`` has a line with no messages."""
     assert outcome == "scored" or not fixed
     judged = {"invalid": "no outcome kept" if outcome == "invalid" else None, "objective": objective, "reward": reward}
     return {
-        "id": row_id,
+        "id": _row(cell, run, group),
         "group": group,
         "sample_index": sample,
         "recorded": recorded,
@@ -223,11 +231,26 @@ def _refusal(capsys, *arguments):
 
 
 def _versus(better=(), same=0, worse=(), unscored=()):
+    """The comparison by row, of rows of agg_skew each named by its start cell, as ``_episode`` names them."""
     return {
         "better": len(better),
         "same": same,
         "worse": len(worse),
         "unscored": len(unscored),
+        "better_ids": [_row(cell) for cell in better],
+        "worse_ids": [_row(cell) for cell in worse],
+        "unscored_ids": [_row(cell) for cell in unscored],
+    }
+
+
+def _by_start_cell(better=(), same=0, worse=(), unscored=(), p=1.0):
+    """The comparison by start cell, each cell named as <job>|<cell_id>."""
+    return {
+        "better": len(better),
+        "same": same,
+        "worse": len(worse),
+        "unscored": len(unscored),
+        "sign_test_p": p,
         "better_ids": list(better),
         "worse_ids": list(worse),
         "unscored_ids": list(unscored),
@@ -282,6 +305,7 @@ def test_runs_of_the_same_rows_are_compared_with_the_first_and_their_reports_cop
         "totals": base_report["totals"],
         "by_group": base_report["by_group"],
         "versus_reference": None,
+        "versus_reference_by_start_cell": None,
     }
     checkpoint = comparison["runs"]["sft"]
     assert (checkpoint["model"], checkpoint["model_volume"], checkpoint["chat_template"]) == (
@@ -292,6 +316,7 @@ def test_runs_of_the_same_rows_are_compared_with_the_first_and_their_reports_cop
     assert checkpoint["sampling"] == comparison["runs"]["base"]["sampling"]
     assert checkpoint["by_group"] == json.loads((sft / "report.json").read_text(encoding="utf-8"))["by_group"]
     assert checkpoint["versus_reference"] == _versus(better=["b"], same=2)
+    assert checkpoint["versus_reference_by_start_cell"] == _by_start_cell(better=["agg_skew|b"], same=2)
 
 
 DATASET = {"path": "/splits/holdout/sparkpilot_train.eval.jsonl", "rows": 626, "sha256": "ab" * 32}
@@ -395,17 +420,127 @@ def test_one_unscored_sample_leaves_its_row_unscored_whichever_sample_it_is(tmp_
     assert build_comparison(runs)["runs"]["sft"]["versus_reference"] == _versus(better=["c"], unscored=["a", "b"])
 
 
-def test_rows_of_ids_of_mixed_types_are_listed_in_the_order_of_their_text(tmp_path, capsys):
-    base = [_episode(1, False), _episode("b", False), _episode(2, True), _episode("c", True), _episode(3, False)]
-    sft = [_episode(1, True), _episode("b", True), _episode(2, False), _episode("c", False), _episode(3, False)]
-    sft[-1] = _episode(3, False, outcome="unjudged")
+def test_rows_and_start_cells_are_listed_in_the_order_of_their_text_not_the_order_played(tmp_path, capsys):
+    base = [_episode("d", False), _episode("c", True), _episode("e", False), _episode("b", False), _episode("a", True)]
+    sft = [
+        _episode("d", True),
+        _episode("c", False),
+        _episode("e", False, outcome="unjudged"),
+        _episode("b", True),
+        _episode("a", False),
+    ]
     runs = [read_run("base", _write_run(tmp_path / "base", base)), read_run("sft", _write_run(tmp_path / "sft", sft))]
-    assert build_comparison(runs)["runs"]["sft"]["versus_reference"] == _versus(
-        better=[1, "b"], worse=[2, "c"], unscored=[3]
+    compared = build_comparison(runs)["runs"]["sft"]
+    assert compared["versus_reference"] == _versus(better=["b", "d"], worse=["a", "c"], unscored=["e"])
+    assert compared["versus_reference_by_start_cell"] == _by_start_cell(
+        better=["agg_skew|b", "agg_skew|d"], same=1, worse=["agg_skew|a", "agg_skew|c"], unscored=["agg_skew|e"]
     )
-    other = _write_run(tmp_path / "other", [*sft[:3], _episode("d", False), _episode(4, False)])
+    other = _write_run(tmp_path / "other", [*sft[:3], _episode("g", False), _episode("f", False)])
     error = _refusal(capsys, f"base={tmp_path / 'base'}", f"other={other}")
-    assert "base alone plays 2 episodes, such as 3, c; other alone 2, such as 4, d" in error
+    assert (
+        "base alone plays 2 episodes, such as agg_skew|a|r0, agg_skew|b|r0; other alone 2, such as agg_skew|f|r0, "
+        "agg_skew|g|r0"
+    ) in error
+
+
+def test_a_start_cell_is_weighed_by_the_fixed_samples_of_all_its_rows_and_each_job_has_cells_of_its_own(tmp_path):
+    """agg_skew's cell c1 holds three rows, started from other runs, one with an injected fault, under other budgets:
+    the run fixes one more of them than the reference and the other two alike. Its cell c2 trades a fixed row for
+    another. collect_big's cell c1 is a start cell of its own, which the run fixes less. By row, the runs differ in four
+    rows."""
+    base = [
+        _episode("c1", True, run="r0|budget:1g"),
+        _episode("c1", False, run="r1|budget:2g"),
+        _episode("c1", False, run="fault:kill_executors|r0|budget:2g"),
+        _episode("c2", True, run="r0"),
+        _episode("c2", True, run="r1"),
+        _episode("c2", False, run="r2"),
+        _episode("c1", True, group="collect_big"),
+    ]
+    sft = [
+        _episode("c1", True, run="r0|budget:1g"),
+        _episode("c1", True, run="r1|budget:2g"),
+        _episode("c1", False, run="fault:kill_executors|r0|budget:2g"),
+        _episode("c2", False, run="r0"),
+        _episode("c2", True, run="r1"),
+        _episode("c2", True, run="r2"),
+        _episode("c1", False, group="collect_big"),
+    ]
+    runs = [read_run("base", _write_run(tmp_path / "base", base)), read_run("sft", _write_run(tmp_path / "sft", sft))]
+    reject_incomparable_runs(runs)
+    compared = build_comparison(runs)["runs"]["sft"]
+    assert compared["versus_reference_by_start_cell"] == _by_start_cell(
+        better=["agg_skew|c1"], same=1, worse=["collect_big|c1"]
+    )
+    by_row = compared["versus_reference"]
+    assert (by_row["better"], by_row["same"], by_row["worse"]) == (2, 3, 2)
+
+
+def test_a_sample_left_unscored_counts_as_not_fixed_for_the_run_that_left_it_and_its_cell_is_named(tmp_path):
+    """The run leaves invalid one of cell a's two rows, which the reference fixed both of, and the reference loses cell
+    b's row, which the run fixes, to a generation error: a is worse and b better, where the comparison by row leaves
+    both rows out. The run's invalid sample of cell c counts as not fixed though its report marks it fixed. Both runs
+    fix cell d and score it in full."""
+    base = [
+        _episode("a", True),
+        _episode("a", True, run="r1"),
+        _episode("b", False, outcome="unjudged"),
+        _episode("c", True),
+        _episode("d", True),
+    ]
+    sft = [
+        _episode("a", True),
+        _episode("a", False, run="r1", outcome="invalid"),
+        _episode("b", True),
+        {**_episode("c", False, outcome="invalid"), "fixed": True},
+        _episode("d", True),
+    ]
+    runs = [read_run("base", _write_run(tmp_path / "base", base)), read_run("sft", _write_run(tmp_path / "sft", sft))]
+    compared = build_comparison(runs)["runs"]["sft"]
+    assert compared["versus_reference_by_start_cell"] == _by_start_cell(
+        better=["agg_skew|b"],
+        same=1,
+        worse=["agg_skew|a", "agg_skew|c"],
+        unscored=["agg_skew|a", "agg_skew|b", "agg_skew|c"],
+    )
+    by_row = compared["versus_reference"]
+    assert (by_row["better"], by_row["same"], by_row["worse"], by_row["unscored"]) == (0, 2, 0, 3)
+
+
+@pytest.mark.parametrize(
+    ("better", "worse", "p", "shown"),
+    [
+        (6, 0, 0.03125, "0.0312"),
+        (5, 0, 0.0625, "0.0625"),
+        (0, 0, 1.0, "1"),
+        (8, 2, 0.109375, "0.109"),
+        (2, 8, 0.109375, "0.109"),
+        (3, 3, 1.0, "1"),
+        (20, 0, 2**-19, "1.91e-06"),
+        # Below 0.05, which two significant digits would show as 0.05.
+        (42, 25, 0.049800114294728665, "0.0498"),
+    ],
+)
+def test_the_start_cells_sign_test_gives_the_exact_two_sided_p_and_the_table_three_significant_digits_of_it(
+    tmp_path, better, worse, p, shown
+):
+    """Each start cell holds one row: the run alone fixes the first ``better`` cells, the reference alone the next
+    ``worse``, and both the last."""
+    cells = [f"c{index:02}" for index in range(better + worse + 1)]
+    base = [_episode(cell, index >= better) for index, cell in enumerate(cells)]
+    sft = [_episode(cell, index < better or index == len(cells) - 1) for index, cell in enumerate(cells)]
+    runs = [read_run("base", _write_run(tmp_path / "base", base)), read_run("sft", _write_run(tmp_path / "sft", sft))]
+    comparison = build_comparison(runs)
+    assert comparison["runs"]["sft"]["versus_reference_by_start_cell"] == _by_start_cell(
+        better=[f"agg_skew|{cell}" for cell in cells[:better]],
+        same=1,
+        worse=[f"agg_skew|{cell}" for cell in cells[better:-1]],
+        p=p,
+    )
+    assert _table(format_comparison(comparison))["versus base by start cell"] == [
+        "n/a",
+        f"better {better}, same 1, worse {worse}, unscored in 0, p {shown}",
+    ]
 
 
 @pytest.mark.parametrize("scripted_policy", ["rules", "rerun"])
@@ -541,18 +676,21 @@ def test_runs_that_played_other_rows_are_refused_with_the_count_only_each_played
     others = [*SFT[:2], _episode("e", False), _episode("d", False), _episode("f", True), _episode("g", False)]
     sft = _write_run(tmp_path / "sft", others)
     error = _refusal(capsys, f"base={base}", f"sft={sft}")
-    rows = "base and sft play other rows: base alone plays 1 episodes, such as c; sft alone 4, such as d, e, f"
+    rows = (
+        "base and sft play other rows: base alone plays 1 episodes, such as collect_big|c|r0; sft alone 4, such as "
+        "agg_skew|d|r0, agg_skew|e|r0, agg_skew|f|r0"
+    )
     assert f"  {rows}\n" in error
 
 
 @pytest.mark.parametrize(
     ("episodes", "rows"),
     [
-        ([*SFT, _episode("d", False)], "base alone plays 0 episodes; sft alone 1, such as d"),
-        (SFT[:2], "base alone plays 1 episodes, such as c; sft alone 0"),
+        ([*SFT, _episode("d", False)], "base alone plays 0 episodes; sft alone 1, such as agg_skew|d|r0"),
+        (SFT[:2], "base alone plays 1 episodes, such as collect_big|c|r0; sft alone 0"),
         (
             [*SFT[:2], _episode("c", False, sample=1, group="collect_big")],
-            "base alone plays 1 episodes, such as c; sft alone 1, such as c",
+            "base alone plays 1 episodes, such as collect_big|c|r0; sft alone 1, such as collect_big|c|r0",
         ),
     ],
     ids=["more", "fewer", "another sample"],
@@ -570,10 +708,12 @@ def test_runs_whose_tasks_differ_on_a_row_both_recorded_are_refused(tmp_path, ca
     """Row c is not recorded in the second run, so its prompt goes unread there."""
     base = _write_run(tmp_path / "base", BASE)
     unrecorded = [*SFT[:2], _episode("c", False, group="collect_big", recorded=False)]
-    sft = _write_run(tmp_path / "sft", unrecorded, prompts={"b": "Fix another job.", "c": "Fix a third."})
+    prompts = {_row("b"): "Fix another job.", _row("c", job="collect_big"): "Fix a third."}
+    sft = _write_run(tmp_path / "sft", unrecorded, prompts=prompts)
     error = _refusal(capsys, f"base={base}", f"sft={sft}")
     assert (
-        "error: the runs are not comparable:\n  the prompts of base and sft differ in 1 episodes, such as b\n" in error
+        "error: the runs are not comparable:\n  the prompts of base and sft differ in 1 episodes, such as "
+        "agg_skew|b|r0\n" in error
     )
 
 
@@ -586,19 +726,20 @@ def test_runs_whose_prompts_differ_in_or_past_a_system_prompt_ahead_of_the_task_
     tmp_path, capsys, system, task
 ):
     """Each episode opens with a system prompt, then the task; the second run's row b differs in one of them."""
-    systems = dict.fromkeys(["a", "b", "c"], SYSTEM)
+    systems = dict.fromkeys((episode["id"] for episode in BASE), SYSTEM)
     base = _write_run(tmp_path / "base", BASE, systems=systems)
-    prompts = None if task is None else {"b": task}
-    sft = _write_run(tmp_path / "sft", SFT, systems=systems | {"b": system}, prompts=prompts)
+    prompts = None if task is None else {_row("b"): task}
+    sft = _write_run(tmp_path / "sft", SFT, systems=systems | {_row("b"): system}, prompts=prompts)
     error = _refusal(capsys, f"base={base}", f"sft={sft}")
     assert (
-        "error: the runs are not comparable:\n  the prompts of base and sft differ in 1 episodes, such as b\n" in error
+        "error: the runs are not comparable:\n  the prompts of base and sft differ in 1 episodes, such as "
+        "agg_skew|b|r0\n" in error
     )
 
 
 def test_runs_that_share_each_episodes_system_prompt_and_task_are_comparable_whatever_follows(tmp_path):
     """From the first assistant turn on, each run's messages are its own."""
-    systems = dict.fromkeys(["a", "b", "c"], SYSTEM)
+    systems = dict.fromkeys((episode["id"] for episode in BASE), SYSTEM)
     runs = [
         read_run("base", _write_run(tmp_path / "base", BASE, systems=systems)),
         read_run("sft", _write_run(tmp_path / "sft", SFT, systems=systems)),
@@ -654,6 +795,7 @@ def test_the_table_has_a_column_per_run_and_fits_120_columns_with_a_long_model_n
         "collect_big scored",
         "collect_big mean_objective",
         "versus base",
+        "versus base by start cell",
     ]
     assert table["base"] == ["sft"]
     assert table["fixed"] == ["1", "2"]
@@ -665,6 +807,7 @@ def test_the_table_has_a_column_per_run_and_fits_120_columns_with_a_long_model_n
     assert table["collect_big scored"] == ["1/1", "0/1"]
     assert table["collect_big mean_objective"] == ["0.0000", "n/a"]
     assert table["versus base"] == ["n/a", "better 1, same 1, worse 0, unscored 1"]
+    assert table["versus base by start cell"] == ["n/a", "better 1, same 2, worse 0, unscored in 1, p 1"]
 
 
 def test_a_scripted_runs_header_names_no_template_and_a_template_only_a_served_run_has(tmp_path):
@@ -863,7 +1006,7 @@ def test_the_page_holds_the_comparison_and_each_runs_episodes_and_names_no_run_d
         episodes[run.name] = list(zip(reported, lines, strict=True))
     text = page.read_text(encoding="utf-8")
     assert text == build_dashboard(comparison, episodes)
-    assert "sft reran row b." in text
+    assert f"sft reran row {_row('b')}." in text
     assert tmp_path.name not in text
 
 
@@ -1064,8 +1207,8 @@ def _swap_reported_samples(report):
         (_set_in_line(1, messages=None), "trajectories.jsonl holds 1 episodes whose messages are no list of objects"),
         (_set_in_line(1, messages=["hello"]), "trajectories.jsonl holds 1 episodes whose messages are no list of"),
         (
-            _set_in_line(2, id="a"),
-            f"trajectories.jsonl plays 1 samples of a row more than once, such as a: {REPLAY}",
+            _set_in_line(2, id=_row("a")),
+            f"trajectories.jsonl plays 1 samples of a row more than once, such as agg_skew|a|r0: {REPLAY}",
         ),
         (_edit_report(lambda report: report["episodes"].pop()), OTHER_EPISODES),
         (_set_in_reported_episode(1, recorded=False), OTHER_EPISODES),
@@ -1184,6 +1327,23 @@ def test_a_meta_line_missing_any_field_of_the_environment_is_refused_naming_it(t
     _drop_from_line(0, field)(sft)
     error = _refusal(capsys, f"base={base}", f"sft={sft}")
     assert f"sft={sft}: trajectories.jsonl opens with a meta line that records no {field}, which the runs" in error
+
+
+@pytest.mark.parametrize(
+    "row_id",
+    ["b", "agg_skew|b", "|b|r0", "agg_skew||r0", 7],
+    ids=["one field", "no starting run", "an empty job", "an empty cell", "a number"],
+)
+def test_a_row_id_that_opens_with_no_start_cell_is_refused_naming_the_run_and_the_id(tmp_path, capsys, row_id):
+    base = _write_run(tmp_path / "base", BASE)
+    sft = _write_run(tmp_path / "sft", SFT)
+    _set_in_line(2, id=row_id)(sft)
+    error = _refusal(capsys, f"base={base}", f"sft={sft}")
+    assert (
+        f"error: sft={sft}: trajectories.jsonl holds 1 episodes whose row id opens with no start cell, "
+        f"<job>|<cell_id>|, as a SparkPilot spark_job_id does, such as {row_id}: the comparison weighs runs by start "
+        "cell, so pass a run of SparkPilot rows, whose ids are their spark_job_id\n"
+    ) in error
 
 
 @pytest.mark.parametrize(
