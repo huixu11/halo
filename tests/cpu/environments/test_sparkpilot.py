@@ -4,9 +4,11 @@ import json
 
 import pytest
 
-from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY
+from halo.environments.episodes.episode_keys import COMPLETED_KEY, EPISODE_INVALID_KEY, EPISODE_INVALID_REASON_KEY
 from halo.environments.registry import build_environment, register_environment
+from halo.environments.rollouts.eval_runner import serialize_trajectory
 from halo.environments.tasks.sparkpilot import (
+    SPARK_OUTCOME_KEY,
     SparkConfigOption,
     SparkInfraError,
     SparkPilotEnvironment,
@@ -266,6 +268,102 @@ def test_sparkpilot_infra_error_makes_the_episode_invalid(spark_config_options):
         assert trajectory.info[EPISODE_INVALID_KEY]
 
     asyncio.run(run())
+
+
+_FIXED_OUTCOME = {"final_correct": True, "final_job_wall_s": 4.0, "best_job_wall_s": 2.0, "reruns": 1}
+
+
+def test_sparkpilot_keeps_a_finished_episodes_outcome_through_the_eval_record(spark_config_options):
+    """Kept past the grading payload drop at the episode's end and in the record the eval writes."""
+
+    async def run():
+        client = FakeSparkClient()
+        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options)
+        episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
+        client.outcomes[env.get_trajectories(episode_ids)[0].info["spark_session_id"]] = _FIXED_OUTCOME
+        await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("rerun")]}])
+        (step,) = await env.step_async(episode_ids, ["Fixed: reran it."], [{}])
+        assert step.done and step.trajectory.info[COMPLETED_KEY]
+        assert step.trajectory.info[SPARK_OUTCOME_KEY] == _FIXED_OUTCOME
+        assert serialize_trajectory(step.trajectory)["info"][SPARK_OUTCOME_KEY] == _FIXED_OUTCOME
+
+    asyncio.run(run())
+
+
+def test_sparkpilot_keeps_the_outcome_of_an_episode_cut_off_unfinished(spark_config_options):
+    """An episode past its turn cap is graded 0 and still keeps what its last rerun did."""
+
+    async def run():
+        client = FakeSparkClient()
+        env = SparkPilotEnvironment(client_factory=lambda: client, config_options=spark_config_options, max_turns=1)
+        episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
+        client.outcomes[env.get_trajectories(episode_ids)[0].info["spark_session_id"]] = _FIXED_OUTCOME
+        (step,) = await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("rerun")]}])
+        assert step.done and step.truncated and not step.trajectory.info[COMPLETED_KEY]
+        assert step.trajectory.info[SPARK_OUTCOME_KEY] == _FIXED_OUTCOME
+        assert env._grade_episode(step.trajectory).objective == 0.0
+
+    asyncio.run(run())
+
+
+async def _grade(config_options, *, completed, infra_error, outcome):
+    """Grades one episode after a get_summary call that hit ``infra_error`` when one is given, its client's outcome()
+    returning ``outcome``, or raising it when it is an exception."""
+
+    class Client(FakeSparkClient):
+        async def get_summary(self, *, job_id, session_id):
+            if infra_error is not None:
+                raise SparkInfraError(infra_error)
+            return await super().get_summary(job_id=job_id, session_id=session_id)
+
+        def outcome(self, *, job_id, session_id):
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+    env = SparkPilotEnvironment(client_factory=Client, config_options=config_options)
+    episode_ids, _ = await env.reset_async(["Run this job"], [{"spark_job_id": "job-17"}])
+    await env.step_async(episode_ids, [""], [{"tool_calls": [_tool_call("get_summary")]}])
+    (trajectory,) = env.get_trajectories(episode_ids)
+    trajectory.info[COMPLETED_KEY] = completed
+    return env._grade_episode(trajectory), trajectory.info
+
+
+@pytest.mark.parametrize(
+    ("completed", "infra_error", "outcome", "objective", "invalid_reason"),
+    [
+        (False, None, _FIXED_OUTCOME, 0.0, None),
+        (False, None, SparkToolError("Spark service client is closed"), 0.0, None),
+        (False, "No recorded run.", SparkInfraError("Unknown Spark job"), 0.0, None),
+        (True, "No recorded run.", _FIXED_OUTCOME, 0.0, "Spark service error: No recorded run."),
+        (True, "No recorded run.", SparkInfraError("Unknown Spark job"), 0.0, "Spark service error: No recorded run."),
+        (True, None, SparkInfraError("Unknown Spark job"), 0.0, "Spark service error: Unknown Spark job"),
+        (True, None, _FIXED_OUTCOME, 0.75, None),
+    ],
+)
+def test_sparkpilot_keeps_the_outcome_without_changing_any_grade(
+    spark_config_options, completed, infra_error, outcome, objective, invalid_reason
+):
+    """An unfinished episode scores 0, a flagged Spark service error grades invalid, an outcome the service cannot
+    give grades invalid, any other finished episode scores its outcome; the outcome is kept whenever there is one."""
+    grade, info = asyncio.run(
+        _grade(spark_config_options, completed=completed, infra_error=infra_error, outcome=outcome)
+    )
+    assert grade.objective == objective
+    assert info.get(EPISODE_INVALID_REASON_KEY) == invalid_reason
+    assert bool(info.get(EPISODE_INVALID_KEY)) == (invalid_reason is not None)
+    assert info.get(SPARK_OUTCOME_KEY) == (None if isinstance(outcome, Exception) else outcome)
+
+
+@pytest.mark.parametrize(
+    ("completed", "failure"),
+    [(True, SparkToolError("Spark service client is closed")), (False, RuntimeError("the client broke"))],
+)
+def test_sparkpilot_an_outcome_failure_the_grade_does_not_pass_over_raises(spark_config_options, completed, failure):
+    """A finished episode turns only a Spark service error into an invalid grade, and an unfinished one passes over
+    only an error the client reports; any other failure surfaces."""
+    with pytest.raises(type(failure), match=str(failure)):
+        asyncio.run(_grade(spark_config_options, completed=completed, infra_error=None, outcome=failure))
 
 
 if __name__ == "__main__":

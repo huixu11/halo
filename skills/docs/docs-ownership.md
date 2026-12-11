@@ -228,6 +228,7 @@ changes.
 | `jinja-templates/step3p7/step3.7-reasoning-effort.jinja` | `agent-docs/models/step3p7.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
 | `jinja-templates/laguna/laguna-reasoning-effort.jinja` | `agent-docs/models/laguna.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
 | `jinja-templates/lfm2/lfm2-reasoning-effort.jinja` | `agent-docs/models/lfm2.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
+| `jinja-templates/nemotron/nemotron-3.5-lightning.jinja`, `halo/environments/tasks/sparkpilot_service/offline.py`, `halo/environments/tasks/sparkpilot_service/evaluate.py` | `agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md` |
 | `jinja-templates/ling/ling-reasoning-effort.jinja` | `agent-docs/models/bailing.md`, `agent-docs/training-methods/async-grpo/reasoning.md` |
 | `examples/grpo/environmental/code-contests-judge/` | `agent-docs/training-methods/async-grpo/environments/tasks/code-contests/reward.md` |
 | `halo/environments/tools/web_search.py` | `agent-docs/training-methods/async-grpo/environments/tasks/qa-benchmarks.md`, `agent-docs/reference/configuration-reference.md` |
@@ -265,6 +266,7 @@ changes.
 | `scripts/training/**`, `scripts/inference/**`, `scripts/before_training/**`, `scripts/after_training/**` | `agent-docs/reference/scripts-reference.md` + the relevant method/data page |
 | `scripts/profiling/**` | `agent-docs/reference/debugging.md`, `agent-docs/reference/scripts-reference.md` |
 | `scripts/environments/**` | `agent-docs/reference/scripts-reference.md`, `agent-docs/training-methods/async-grpo/evaluation.md` |
+| `scripts/environments/sparkpilot/**` | `agent-docs/training-methods/async-grpo/environments/tasks/sparkpilot.md`, `agent-docs/reference/scripts-reference.md` |
 | `scripts/cli_arguments.py`, `scripts/inference/inference_arguments.py`, `scripts/inference/reward_model/reward_model_arguments.py`, `halo/entrypoints/{resumable_generation,reward_scoring,rejection_sampling,offline_reward_scoring}.py`, `halo/entrypoints/eval_contract.py` | `agent-docs/reference/scripts-reference.md` |
 | `scripts/after_training/merge_ep_shards.py`, `halo/checkpoint/tools/ep_shard_merge.py` | `agent-docs/reference/checkpoints.md`, `agent-docs/reference/scripts-reference.md`, `agent-docs/parallelism/expert-parallelism.md` |
 | `scripts/after_training/export_engine_adapter.py`, `halo/entrypoints/engine_adapter_export.py` | `agent-docs/reference/scripts-reference.md`, `agent-docs/models/inkling2.md`, `agent-docs/infrastructure/rollout-servers.md`, `human-docs/checkpoints.md` |

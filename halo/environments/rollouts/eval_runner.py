@@ -114,6 +114,21 @@ def write_trajectories_jsonl(path: str, meta: dict[str, Any], results: list[dict
     return count
 
 
+def read_trajectories_jsonl(path: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """``(meta, episodes)`` of a :func:`write_trajectories_jsonl` file: line 1 is the meta record, ``{}`` when it is
+    not one."""
+    meta: dict[str, Any] = {}
+    episodes: list[dict[str, Any]] = []
+    with open(path) as fh:
+        for i, line in enumerate(fh):
+            record = json.loads(line)
+            if i == 0 and record.get("type") == "meta":
+                meta = record
+            else:
+                episodes.append(record)
+    return meta, episodes
+
+
 def reject_answerless_examples(env: EnvironmentBase, examples: list[dict[str, Any]], source: str) -> None:
     """The trainer's ``requires_answer`` dataset gate for the eval, before any episode runs."""
     if env.requires_answer and any(ANSWER_KEY not in example["context"] for example in examples):
