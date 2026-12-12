@@ -119,7 +119,12 @@ def main() -> None:
         "--max_chars", type=int, default=48000, help="Row size in characters of JSON, about 12k tokens by default"
     )
     parser.add_argument("--max_tool_chars", type=int, default=4000, help="Characters kept of each tool result")
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="Seed of the file order, which decides the trajectories taken, and of the turns sampled per trajectory",
+    )
     args = parser.parse_args()
     if os.path.exists(args.out):
         parser.error(f"--out {args.out} exists: name a new file")

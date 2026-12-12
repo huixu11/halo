@@ -4,6 +4,7 @@ Run from the repository root. The rule demos are for smoke tests, not evaluation
 so no memory budget limits its repair.
 """
 
+import argparse
 import gzip
 import hashlib
 import json
@@ -76,6 +77,7 @@ def append_call(messages, name, result, arguments=None):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__.split("\n\n")[0]).parse_args()
     train = read_rows(DATA / "sparkpilot_train.jsonl")
     held = read_rows(DATA / "sparkpilot_train.eval.jsonl")
     # The split holds out each task's start cells on their own, so one cell may start a failure in one split and a
