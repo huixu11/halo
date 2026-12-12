@@ -3,6 +3,8 @@
 
 from functools import partial
 
+from datasets import Dataset, DatasetDict, Features, List, Value
+
 from halo.callbacks.generate_examples import GenerateExamplesCallback
 from halo.configs.grpo_offline import OfflineGRPOConfig, OfflineGRPOScriptArguments
 from halo.configs.parallelism_arguments import ParallelismArguments
@@ -51,6 +53,15 @@ def render_offline_grpo_row(row, tokenizer, tools_field: str | None, reasoning_e
         [("completions", completion) for completion in row["completions"]],
     )
     return row
+
+
+def rendered_row_features(split: Dataset) -> Features:
+    """``split``'s schema with ``prompt`` and ``completions`` as the rendered text: a map keeps a replaced column's
+    input feature, and a ``List(Json)`` prompt (tool-call turns) would read the text back as a list of characters."""
+    features = split.features.copy()
+    features["prompt"] = Value("string")
+    features["completions"] = List(Value("string"))
+    return features
 
 
 def _load_kl_reference(
@@ -151,11 +162,17 @@ def main():
 
     map_kwargs = {"num_proc": resolve_map_num_proc(offline_grpo_config.dataset_num_proc)}
 
-    ds_processed = coordinated_map(
-        ds,
-        partial(render_offline_grpo_row, tokenizer=tokenizer, **template_column_kwargs(args)),
-        desc="Applying chat templates",
-        **map_kwargs,
+    ds_processed = DatasetDict(
+        {
+            name: coordinated_map(
+                split,
+                partial(render_offline_grpo_row, tokenizer=tokenizer, **template_column_kwargs(args)),
+                desc=f"Applying chat templates ({name})",
+                features=rendered_row_features(split),
+                **map_kwargs,
+            )
+            for name, split in ds.items()
+        }
     )
 
     # Only when the callback will consume it: the prep tokenizes the whole test split.
