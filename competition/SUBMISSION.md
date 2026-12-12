@@ -52,4 +52,5 @@ The model knows five parameters with fixed value lists, and every score replays 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @huixu11, 2026-12-03
-- Rules read and accepted by: @xiaoxuansu, 2026-12-05
+
+**A contributor who is not a participant.** @xiaoxuansu (git author `xiaoxuansu11041104`) is not an accepted participant of the competition. She wrote two commits on this branch, 40df2dcd and cb05fc5f: the first version of the prompt-overlap check and of its test. Her line in this section, which 40df2dcd added, has been removed. The manifest's `notes` has the rest.
