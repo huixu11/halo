@@ -15,7 +15,7 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-SparkPilot teaches Nemotron 3.5 Lightning Base to repair Spark jobs that fail or run slowly, through tools that read the job, change its config or code, rerun it or escalate, within an executor-memory budget. The new built-in environment `sparkpilot` (`halo/environments/tasks/sparkpilot.py`) answers those tools from real Spark runs recorded on Modal (`sparkpilot_service/`), so training needs no Spark and every rerun is reproducible. Halo refuses online RL on Nemotron-H, so `sparkpilot_service/offline.py` turns served episodes into offline GRPO rows, one decision point each, rewarded by the episode it leads to. The Base never trained its chat and tool-call tokens, so `scripts/before_training/copy_token_rows.py` copies those rows from the instruct release before SFT on the instruct release's graded episodes. Offline GRPO then trains that model on its own sampled turns.
+SparkPilot teaches Nemotron 3.5 Lightning Base to repair Spark jobs that fail or run slowly, through tools that read the job, change its config or code, rerun it or escalate, within an executor-memory budget. The new built-in environment `sparkpilot` (`halo/environments/tasks/sparkpilot.py`) answers those tools from real Spark runs recorded on Modal (`sparkpilot_service/`), so training needs no Spark and every rerun is reproducible. Halo refuses online RL on Nemotron-H, so `sparkpilot_service/offline.py` turns served episodes into offline GRPO rows, one decision point each, rewarded by the episode it leads to. The Base never trained its chat and tool-call tokens, so `scripts/before_training/copy_token_rows.py` copies those rows from the instruct release before SFT on the instruct release's graded episodes. Offline GRPO on that model's own sampled turns did not beat it (see Limits), so the submitted model is the SFT one.
 
 ## Result
 
@@ -37,6 +37,8 @@ count, model, sequence length, batch size, seed, repeats. Then one line per meas
 ## Limits
 
 <!-- Where it does not help, what it costs, what you did not test. -->
+
+Offline GRPO did not beat the SFT model, so the submitted model is the SFT one. Both runs started from it, trained on 2,670 decision-point groups it sampled on the training split, and were scored on the frozen broadcast_join eval (324 episodes, seeds 0, 1 and 2, commit 1233923b) against the SFT model scored the same way: 0.708, 0.695 and 0.694. With the shipped recipe (no KL term, learning rate 5e-6) the model stopped calling tools and scored 0.000 on every seed. With kl_beta 0.05, learning rate 1e-6 and each group's rewards averaged over identical actions (a one-off step outside the repository), it kept its tool calls but scored 0.490, 0.511 and 0.525, worse on 70, 72 and 65 of 108 start cells (p at most 1e-12). It spent its turns on show_plan and inspect_skew: on seed 1, 63 episodes ran out of turns against 12 for the SFT model. Reports: competition/artifacts/grpo.
 
 ## Acknowledgment
 
