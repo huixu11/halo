@@ -47,3 +47,4 @@ Offline GRPO did not beat the SFT model, so the submitted model is the SFT one. 
 - Rules read and accepted by: @huixu11, 2026-12-03
 - Rules read and accepted by: @XinyiXiang, 2026-12-05
 - Rules read and accepted by: @KiraZhang-Keqi, 2026-12-07
+- Rules read and accepted by: @etherimirr, 2026-12-12
