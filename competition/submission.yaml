@@ -158,6 +158,7 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # a "Platforms used" section.
 artifacts:          # paths with logs, traces or profiles
   - "competition/artifacts/grpo"
+  - "competition/artifacts/base-vs-sft"
 agents:             # coding agents used: - {name: "Claude Code", model: "..."}
   - {name: "Claude Code", model: "Claude Opus 5.5"}
   - {name: "Claude Code", model: "Claude Fable 5.2"}
