@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from accelerate import PartialState
-from datasets import Dataset, DatasetDict
+from datasets import Dataset, DatasetDict, load_dataset
 
 PartialState()
 
@@ -136,7 +136,7 @@ def test_main_generation_prompts_render_each_rows_level_and_tools(monkeypatch, t
 
     def reach_the_generation_map(dataset, function, **_kwargs):
         maps.append(function)
-        if len(maps) == 2:
+        if len(maps) == len(splits) + 1:
             raise _RenderMapReached(function)
         return dataset
 
@@ -161,6 +161,65 @@ def test_main_generation_prompts_render_each_rows_level_and_tools(monkeypatch, t
     assert "Reasoning: high" in prompt and "lookup_weather" in prompt
     default = tokenizer.decode(reached.value.args[0](ROW)["input_ids"])
     assert "Reasoning: high" not in default and "lookup_weather" not in default
+
+
+TOOL_CALL_ROW = {
+    "prompt": [
+        {"role": "user", "content": "Fix the job."},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "call_0", "type": "function", "function": {"name": "probe", "arguments": "{}"}}],
+        },
+        {"role": "tool", "content": "failed", "tool_call_id": "call_0"},
+    ],
+    "completions": [[{"role": "assistant", "content": "retry"}], [{"role": "assistant", "content": "stop"}]],
+    "rewards": [1.0, 0.0],
+}
+
+
+def test_main_renders_tool_call_prompts_as_text(monkeypatch, tmp_path):
+    """A JSON file whose prompts hold tool-call turns loads as a ``List(Json)`` column, and a map that kept that
+    feature would read each rendered prompt back as a list of its characters."""
+    path = tmp_path / "rows.jsonl"
+    path.write_text(json.dumps(TOOL_CALL_ROW) + "\n" + json.dumps({**TOOL_CALL_ROW, "prompt": ROW["prompt"]}) + "\n")
+    rows = load_dataset("json", data_files=str(path), split="train")
+    splits = DatasetDict(train=rows, test=rows)
+    args = OfflineGRPOScriptArguments(dataset="org/offline", generate_eval_examples=False)
+    config = OfflineGRPOConfig(output_dir=str(tmp_path), use_cpu=True, bf16=False, report_to="none")
+    rendered = []
+
+    def render(dataset, function, desc=None, num_proc=None, **kwargs):
+        out = dataset.map(function, **kwargs)
+        rendered.extend(out.values() if isinstance(out, DatasetDict) else [out])
+        return out
+
+    def reached(*_args, **_kwargs):
+        raise _RenderMapReached()
+
+    stubs = {
+        "parse_script_args": lambda *_: (args, config, ModelArguments(model_name_or_path="local"), SimpleNamespace()),
+        "init_training_script": lambda *a, **k: SimpleNamespace(parallelism_config=ParallelismConfig()),
+        "load_script_datasets": lambda *a, **k: (splits, False),
+        "default_padded_attn_implementation": lambda *a, **k: "sdpa",
+        "load_model_and_tokenizer": lambda *a, **k: (None, StrictTemplateTokenizer()),
+        "apply_prompt_completion_window": lambda *a, **k: (StrictTemplateTokenizer(), None),
+        "configure_adapter_training": lambda *a, **k: None,
+        "_load_kl_reference": lambda *a, **k: None,
+        "log_model_info": lambda *a, **k: None,
+        "coordinated_map": render,
+        "log_script_dataset_examples": reached,
+    }
+    for name, stub in stubs.items():
+        monkeypatch.setattr(offline_script, name, stub)
+    with pytest.raises(_RenderMapReached):
+        offline_script.main()
+
+    assert len(rendered) == len(splits)
+    for split in rendered:
+        assert split[0]["prompt"] == "<|user|>Fix the job.<|end|><|assistant|><|end|><|tool|>failed<|end|>"
+        assert split[0]["completions"] == ["<|assistant|>retry<|end|>", "<|assistant|>stop<|end|>"]
+        assert split[1]["prompt"] == "<|user|>What is 2+2?<|end|>"
 
 
 def test_offline_grpo_rendered_supplied_references_are_refused_by_the_trainer():
