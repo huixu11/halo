@@ -118,7 +118,7 @@ finetune:
   generated_with: ["Modal: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"]  # models that generated the data, each as "<service>: <model>"
   eval_command: "bash -c 'set -e; export PYTHONPATH=$PWD; : ${VLLM_SERVER_URL:?}; M=${EVAL_MODEL:-huixuhsu/SparkPilot-Nemotron-3.5-Lightning-30B-A3B-SFT}; S=${EVAL_SEED:-0}; O=${HALO_DATA_ROOT:-/tmp}/sparkpilot-eval/$M/seed-$S; mkdir -p $O; python scripts/environments/inference/eval_env.py --env_type sparkpilot --dataset halo/environments/tasks/sparkpilot_service/data/sparkpilot_broadcast_join_heldout.eval.jsonl --prompt_field prompt --context_fields spark_job_id --id_field spark_job_id --group_by job --num_examples 0 --env_kwargs \"{\\\"backend\\\": \\\"replay\\\", \\\"replay_seed\\\": $S}\" --base_url $VLLM_SERVER_URL/v1 --model $M --max_tokens 4096 --max_workers 16 --save_trajectories $O/trajectories.jsonl; python scripts/environments/sparkpilot/acceptance.py --trajectories $O/trajectories.jsonl --output_path $O/report.json'"  # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "halo/environments/tasks/sparkpilot_service/data/sparkpilot_broadcast_join_heldout.eval.jsonl"  # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
+  post: "https://x.com/roqereg/status/2132154613268922641"  # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
 # ------------------------------------------------------------------------------------------------------------
