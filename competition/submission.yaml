@@ -158,7 +158,7 @@ final_review: false
 trajectories: ["https://huggingface.co/datasets/huixuhsu/SparkPilot-Nemotron-Trajectories"]
 builds_on:          # anyone else's published work you reused. You only get credit for what you add on top.
   - "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16: the instruct release of the same model. scripts/before_training/copy_token_rows.py copies its embedding and LM-head rows of the chat tokens <|im_end|>, <tool_call> and </tool_call> into a copy of the Base before SFT, and 7,721 of the 10,921 SFT rows are turns of its SparkPilot episodes that scored at least 0.5. jinja-templates/nemotron/nemotron-3.5-lightning.jinja is a copy of its chat template, which the SFT recipe trains under."
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://huggingface.co/spaces/huixuhsu/sparkpilot-nemotron"  # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
