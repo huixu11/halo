@@ -1,0 +1,127 @@
+{
+  "env_kwargs": {
+    "backend": "replay"
+  },
+  "totals": {
+    "episodes": 3,
+    "unrecorded": 0,
+    "generation_errors": 0,
+    "with_tool_calls": 0,
+    "with_spark_runs": 0,
+    "with_answered_spark_runs": 0,
+    "judged": 3,
+    "completed": 1,
+    "invalid": 0,
+    "closed_loop": 0,
+    "fixed": 0,
+    "mean_objective": 0.0
+  },
+  "by_group": {
+    "broadcast_join": {
+      "episodes": 3,
+      "unrecorded": 0,
+      "generation_errors": 0,
+      "with_tool_calls": 0,
+      "with_spark_runs": 0,
+      "with_answered_spark_runs": 0,
+      "judged": 3,
+      "completed": 1,
+      "invalid": 0,
+      "closed_loop": 0,
+      "fixed": 0,
+      "mean_objective": 0.0
+    }
+  },
+  "episodes": [
+    {
+      "index": 0,
+      "id": "broadcast_join|0bf27e4f2d|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 0,
+        "names": []
+      },
+      "spark_runs": {
+        "count": 0,
+        "answered": false,
+        "outcome_reruns": 0
+      },
+      "observations": {
+        "count": 0
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.0,
+        "objective": 0.0,
+        "final_status": null,
+        "final_correct": false
+      },
+      "closes_loop": false,
+      "fixed": false
+    },
+    {
+      "index": 1,
+      "id": "broadcast_join|0bf27e4f2d|r1|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 0,
+        "names": []
+      },
+      "spark_runs": {
+        "count": 0,
+        "answered": false,
+        "outcome_reruns": 0
+      },
+      "observations": {
+        "count": 0
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.0,
+        "objective": 0.0,
+        "final_status": null,
+        "final_correct": false
+      },
+      "closes_loop": false,
+      "fixed": false
+    },
+    {
+      "index": 2,
+      "id": "broadcast_join|0bf27e4f2d|r2|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 0,
+        "names": []
+      },
+      "spark_runs": {
+        "count": 0,
+        "answered": false,
+        "outcome_reruns": 0
+      },
+      "observations": {
+        "count": 0
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.0,
+        "objective": 0.0,
+        "final_status": null,
+        "final_correct": false
+      },
+      "closes_loop": false,
+      "fixed": false
+    }
+  ]
+}

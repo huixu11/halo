@@ -1,0 +1,7588 @@
+{
+  "env_kwargs": {
+    "backend": "replay",
+    "replay_seed": 0
+  },
+  "totals": {
+    "episodes": 195,
+    "unrecorded": 0,
+    "generation_errors": 0,
+    "with_tool_calls": 195,
+    "with_spark_runs": 195,
+    "with_answered_spark_runs": 195,
+    "judged": 195,
+    "completed": 110,
+    "invalid": 0,
+    "closed_loop": 195,
+    "fixed": 10,
+    "mean_objective": 0.11922731418875708
+  },
+  "by_group": {
+    "agg_skew": {
+      "episodes": 39,
+      "unrecorded": 0,
+      "generation_errors": 0,
+      "with_tool_calls": 39,
+      "with_spark_runs": 39,
+      "with_answered_spark_runs": 39,
+      "judged": 39,
+      "completed": 15,
+      "invalid": 0,
+      "closed_loop": 39,
+      "fixed": 0,
+      "mean_objective": 0.018786101770328856
+    },
+    "broadcast_join": {
+      "episodes": 39,
+      "unrecorded": 0,
+      "generation_errors": 0,
+      "with_tool_calls": 39,
+      "with_spark_runs": 39,
+      "with_answered_spark_runs": 39,
+      "judged": 39,
+      "completed": 22,
+      "invalid": 0,
+      "closed_loop": 39,
+      "fixed": 0,
+      "mean_objective": 0.08875519083603658
+    },
+    "collect_big": {
+      "episodes": 39,
+      "unrecorded": 0,
+      "generation_errors": 0,
+      "with_tool_calls": 39,
+      "with_spark_runs": 39,
+      "with_answered_spark_runs": 39,
+      "judged": 39,
+      "completed": 16,
+      "invalid": 0,
+      "closed_loop": 39,
+      "fixed": 1,
+      "mean_objective": 0.08458835361028937
+    },
+    "shuffle_agg": {
+      "episodes": 39,
+      "unrecorded": 0,
+      "generation_errors": 0,
+      "with_tool_calls": 39,
+      "with_spark_runs": 39,
+      "with_answered_spark_runs": 39,
+      "judged": 39,
+      "completed": 26,
+      "invalid": 0,
+      "closed_loop": 39,
+      "fixed": 5,
+      "mean_objective": 0.16676418749111116
+    },
+    "small_dim_join": {
+      "episodes": 39,
+      "unrecorded": 0,
+      "generation_errors": 0,
+      "with_tool_calls": 39,
+      "with_spark_runs": 39,
+      "with_answered_spark_runs": 39,
+      "judged": 39,
+      "completed": 31,
+      "invalid": 0,
+      "closed_loop": 39,
+      "fixed": 4,
+      "mean_objective": 0.23724273723601946
+    }
+  },
+  "episodes": [
+    {
+      "index": 0,
+      "id": "agg_skew|099ad7c6b1|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 1,
+      "id": "agg_skew|099ad7c6b1|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 2,
+      "id": "agg_skew|099ad7c6b1|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 3,
+      "id": "agg_skew|0c605088f4|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 4,
+      "id": "agg_skew|0c605088f4|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.39318637274549095,
+        "objective": 0.09318637274549096,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 5,
+      "id": "agg_skew|0c605088f4|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.39999999999999997,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 6,
+      "id": "agg_skew|7573c4acf3|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.24520725388601017,
+        "objective": 0.045207253886010164,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 7,
+      "id": "agg_skew|7573c4acf3|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 8,
+      "id": "agg_skew|7573c4acf3|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 9,
+      "id": "agg_skew|78c57a27fb|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.29107883817427394,
+        "objective": 0.14107883817427394,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 10,
+      "id": "agg_skew|78c57a27fb|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 11,
+      "id": "agg_skew|78c57a27fb|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 12,
+      "id": "agg_skew|8bceb9eec9|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 13,
+      "id": "agg_skew|8bceb9eec9|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 14,
+      "id": "agg_skew|8bceb9eec9|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 15,
+      "id": "agg_skew|8e7e9fa88c|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.2,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 16,
+      "id": "agg_skew|8e7e9fa88c|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "rerun",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.3499999999999999,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 17,
+      "id": "agg_skew|8e7e9fa88c|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 18,
+      "id": "agg_skew|b3a67ca92f|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5226941747572815,
+        "objective": 0.32269417475728157,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 19,
+      "id": "agg_skew|b3a67ca92f|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 20,
+      "id": "agg_skew|b3a67ca92f|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.44999999999999996,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 21,
+      "id": "agg_skew|c2183a0816|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 22,
+      "id": "agg_skew|c2183a0816|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 23,
+      "id": "agg_skew|c2183a0816|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.28049132947976885,
+        "objective": 0.13049132947976883,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 24,
+      "id": "agg_skew|c5977991f3|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 25,
+      "id": "agg_skew|c5977991f3|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.39999999999999997,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 26,
+      "id": "agg_skew|c5977991f3|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 27,
+      "id": "agg_skew|cb6bfd8542|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 28,
+      "id": "agg_skew|cb6bfd8542|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 29,
+      "id": "agg_skew|cb6bfd8542|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.3499999999999999,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 30,
+      "id": "agg_skew|cb80119b3b|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 31,
+      "id": "agg_skew|cb80119b3b|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 32,
+      "id": "agg_skew|cb80119b3b|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 33,
+      "id": "agg_skew|ea93b373f1|r0|budget:1g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 34,
+      "id": "agg_skew|ea93b373f1|r1|budget:1g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.39999999999999997,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 35,
+      "id": "agg_skew|ea93b373f1|r2|budget:1g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.2,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 36,
+      "id": "agg_skew|fbadeed242|r0|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 37,
+      "id": "agg_skew|fbadeed242|r1|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "apply_rewrite",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.19999999999999996,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 38,
+      "id": "agg_skew|fbadeed242|r2|budget:2g",
+      "group": "agg_skew",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 39,
+      "id": "broadcast_join|06c85ab763|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "rerun",
+          "set_config",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.39999999999999997,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 40,
+      "id": "broadcast_join|06c85ab763|r1|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3123689901846616,
+        "objective": 0.16236899018466158,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 41,
+      "id": "broadcast_join|06c85ab763|r2|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.34864415238729,
+        "objective": 0.14864415238729,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 42,
+      "id": "broadcast_join|0bae365bbd|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.39573839662447263,
+        "objective": 0.2457383966244726,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 43,
+      "id": "broadcast_join|0bae365bbd|r1|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.4003797468354431,
+        "objective": 0.25037974683544306,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 44,
+      "id": "broadcast_join|0bae365bbd|r2|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 45,
+      "id": "broadcast_join|116d456a79|r0|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3695069204152249,
+        "objective": 0.2195069204152249,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 46,
+      "id": "broadcast_join|116d456a79|r1|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3695069204152249,
+        "objective": 0.2195069204152249,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 47,
+      "id": "broadcast_join|116d456a79|r2|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.451441753171857,
+        "objective": 0.25144175317185696,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 48,
+      "id": "broadcast_join|168bb1067c|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.38284228769497397,
+        "objective": 0.182842287694974,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 49,
+      "id": "broadcast_join|168bb1067c|r1|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3620342287694974,
+        "objective": 0.21203422876949737,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 50,
+      "id": "broadcast_join|168bb1067c|r2|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3508773830155979,
+        "objective": 0.2008773830155979,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 51,
+      "id": "broadcast_join|180feb5c25|r0|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5507062329920953,
+        "objective": 0.1507062329920954,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 52,
+      "id": "broadcast_join|180feb5c25|r1|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 53,
+      "id": "broadcast_join|180feb5c25|r2|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 54,
+      "id": "broadcast_join|18ae9c3b39|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.42088818676496403,
+        "objective": 0.270888186764964,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 55,
+      "id": "broadcast_join|18ae9c3b39|r1|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.42847990170265055,
+        "objective": 0.2784799017026505,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 56,
+      "id": "broadcast_join|18ae9c3b39|r2|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 57,
+      "id": "broadcast_join|1989d1d146|r0|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 58,
+      "id": "broadcast_join|1989d1d146|r1|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 59,
+      "id": "broadcast_join|1989d1d146|r2|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 60,
+      "id": "broadcast_join|2026effb70|r0|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.4438597466103579,
+        "objective": 0.24385974661035786,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 61,
+      "id": "broadcast_join|2026effb70|r1|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.39259835519004216,
+        "objective": 0.19259835519004218,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 62,
+      "id": "broadcast_join|2026effb70|r2|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.4315792398310736,
+        "objective": 0.23157923983107356,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 63,
+      "id": "broadcast_join|26fd42771d|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 64,
+      "id": "broadcast_join|26fd42771d|r1|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 65,
+      "id": "broadcast_join|26fd42771d|r2|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.2,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 66,
+      "id": "broadcast_join|29c193502d|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 67,
+      "id": "broadcast_join|29c193502d|r1|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 68,
+      "id": "broadcast_join|29c193502d|r2|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 69,
+      "id": "broadcast_join|3062b12ddf|r0|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "set_config",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 70,
+      "id": "broadcast_join|3062b12ddf|r1|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 71,
+      "id": "broadcast_join|3062b12ddf|r2|budget:2g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 72,
+      "id": "broadcast_join|38971b47c2|r0|budget:512m",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 73,
+      "id": "broadcast_join|38971b47c2|r1|budget:512m",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 74,
+      "id": "broadcast_join|38971b47c2|r2|budget:512m",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 75,
+      "id": "broadcast_join|40e06257cd|r0|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 76,
+      "id": "broadcast_join|40e06257cd|r1|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "failure",
+        "final_correct": false
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 77,
+      "id": "broadcast_join|40e06257cd|r2|budget:1g",
+      "group": "broadcast_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "apply_rewrite",
+          "rerun",
+          "show_plan"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 78,
+      "id": "collect_big|0c25db19e6|r0|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 79,
+      "id": "collect_big|0c25db19e6|r1|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 80,
+      "id": "collect_big|0c25db19e6|r2|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 81,
+      "id": "collect_big|0e1d1e1295|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "inspect_skew",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5682443365695793,
+        "objective": 0.21824433656957934,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 82,
+      "id": "collect_big|0e1d1e1295|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 83,
+      "id": "collect_big|0e1d1e1295|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 84,
+      "id": "collect_big|191f5154c1|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 85,
+      "id": "collect_big|191f5154c1|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.42553407934893184,
+        "objective": 0.12553407934893185,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 86,
+      "id": "collect_big|191f5154c1|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.802441505595117,
+        "objective": 0.402441505595117,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 87,
+      "id": "collect_big|1ad930ad16|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "set_config",
+          "set_config",
+          "set_config",
+          "set_config",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": -0.5499999999999999,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 88,
+      "id": "collect_big|1ad930ad16|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.8190793520606929,
+        "objective": 0.36907935206069303,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 89,
+      "id": "collect_big|1ad930ad16|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 90,
+      "id": "collect_big|1fd8b20fa7|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 91,
+      "id": "collect_big|1fd8b20fa7|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.4539062499999999,
+        "objective": 0.003906249999999933,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 92,
+      "id": "collect_big|1fd8b20fa7|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.750890261627907,
+        "objective": 0.40089026162790703,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 93,
+      "id": "collect_big|22d1b4e43a|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7974568574023615,
+        "objective": 0.39745685740236153,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 94,
+      "id": "collect_big|22d1b4e43a|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "show_plan"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 95,
+      "id": "collect_big|22d1b4e43a|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 96,
+      "id": "collect_big|2639bcea45|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 97,
+      "id": "collect_big|2639bcea45|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 98,
+      "id": "collect_big|2639bcea45|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5325592417061611,
+        "objective": 0.08255924170616118,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 99,
+      "id": "collect_big|2b48e82d1f|r0|budget:1g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 100,
+      "id": "collect_big|2b48e82d1f|r1|budget:1g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.718547055586131,
+        "objective": 0.418547055586131,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 101,
+      "id": "collect_big|2b48e82d1f|r2|budget:1g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 102,
+      "id": "collect_big|3062b12ddf|r0|budget:1g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.20782210889455535,
+        "objective": 0.05782210889455534,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 103,
+      "id": "collect_big|3062b12ddf|r1|budget:1g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7978326083695815,
+        "objective": 0.3478326083695815,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 104,
+      "id": "collect_big|3062b12ddf|r2|budget:1g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 105,
+      "id": "collect_big|3a30e04632|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "inspect_skew",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 106,
+      "id": "collect_big|3a30e04632|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 107,
+      "id": "collect_big|3a30e04632|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 108,
+      "id": "collect_big|491ffd5b3f|r0|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 109,
+      "id": "collect_big|491ffd5b3f|r1|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.8696169088507266,
+        "objective": 0.4696169088507266,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 110,
+      "id": "collect_big|491ffd5b3f|r2|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 111,
+      "id": "collect_big|4c1398fd7d|r0|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 112,
+      "id": "collect_big|4c1398fd7d|r1|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "escalate"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 113,
+      "id": "collect_big|4c1398fd7d|r2|budget:512m",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 114,
+      "id": "collect_big|66adc3f583|r0|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15501522478953977,
+        "objective": 0.005015224789539758,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 115,
+      "id": "collect_big|66adc3f583|r1|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "set_config",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": -0.4,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 116,
+      "id": "collect_big|66adc3f583|r2|budget:2g",
+      "group": "collect_big",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 117,
+      "id": "shuffle_agg|01072d297b|r0|budget:512m",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5252338833134887,
+        "objective": 0.3752338833134887,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 118,
+      "id": "shuffle_agg|01072d297b|r1|budget:512m",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 119,
+      "id": "shuffle_agg|01072d297b|r2|budget:512m",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.8,
+        "objective": 0.5,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 120,
+      "id": "shuffle_agg|060ce9a9bd|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.2769358407079646,
+        "objective": 0.1269358407079646,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 121,
+      "id": "shuffle_agg|060ce9a9bd|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.3499999999999999,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 122,
+      "id": "shuffle_agg|060ce9a9bd|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.8185011061946902,
+        "objective": 0.36850110619469023,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 123,
+      "id": "shuffle_agg|116d456a79|r0|budget:512m",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "set_config",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 124,
+      "id": "shuffle_agg|116d456a79|r1|budget:512m",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 125,
+      "id": "shuffle_agg|116d456a79|r2|budget:512m",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 126,
+      "id": "shuffle_agg|22d1b4e43a|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5057398392392165,
+        "objective": 0.35573983923921654,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 127,
+      "id": "shuffle_agg|22d1b4e43a|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 128,
+      "id": "shuffle_agg|22d1b4e43a|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5557398392392165,
+        "objective": 0.35573983923921654,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 129,
+      "id": "shuffle_agg|2b48e82d1f|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.8158481365377916,
+        "objective": 0.4158481365377917,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 130,
+      "id": "shuffle_agg|2b48e82d1f|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.23948101706722397,
+        "objective": 0.08948101706722393,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 131,
+      "id": "shuffle_agg|2b48e82d1f|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.23948101706722397,
+        "objective": 0.08948101706722393,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 132,
+      "id": "shuffle_agg|2ba5afc647|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 133,
+      "id": "shuffle_agg|2ba5afc647|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 134,
+      "id": "shuffle_agg|2ba5afc647|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 135,
+      "id": "shuffle_agg|2ecb373a97|r0|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7209621093067923,
+        "objective": 0.3709621093067923,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 136,
+      "id": "shuffle_agg|2ecb373a97|r1|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.2,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 137,
+      "id": "shuffle_agg|2ecb373a97|r2|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 138,
+      "id": "shuffle_agg|356d011ead|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 139,
+      "id": "shuffle_agg|356d011ead|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5220296065446046,
+        "objective": 0.3720296065446046,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 140,
+      "id": "shuffle_agg|356d011ead|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "set_config",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 141,
+      "id": "shuffle_agg|3b23da648a|r0|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.4140977443609024,
+        "objective": 0.2640977443609024,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 142,
+      "id": "shuffle_agg|3b23da648a|r1|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.351232247284879,
+        "objective": 0.20123224728487896,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 143,
+      "id": "shuffle_agg|3b23da648a|r2|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "inspect_skew"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 144,
+      "id": "shuffle_agg|3bd3a769c9|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.6211860410280594,
+        "objective": 0.17118604102805943,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 145,
+      "id": "shuffle_agg|3bd3a769c9|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.6211860410280594,
+        "objective": 0.17118604102805943,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 146,
+      "id": "shuffle_agg|3bd3a769c9|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.35,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 147,
+      "id": "shuffle_agg|421b631b1e|r0|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5978858975440966,
+        "objective": 0.4478858975440966,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 148,
+      "id": "shuffle_agg|421b631b1e|r1|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 5,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 5
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7364123554730357,
+        "objective": 0.48641235547303574,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 149,
+      "id": "shuffle_agg|421b631b1e|r2|budget:1g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5566165921174784,
+        "objective": 0.4066165921174783,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 150,
+      "id": "shuffle_agg|4e3f3ccf93|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3486840114959916,
+        "objective": 0.19868401149599155,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 151,
+      "id": "shuffle_agg|4e3f3ccf93|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.2766828013916201,
+        "objective": 0.12668280139162008,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 152,
+      "id": "shuffle_agg|4e3f3ccf93|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.2766828013916201,
+        "objective": 0.12668280139162008,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 153,
+      "id": "shuffle_agg|6a5dfb11d1|r0|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 5,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 5
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.733184383819379,
+        "objective": 0.48318438381937906,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 154,
+      "id": "shuffle_agg|6a5dfb11d1|r1|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun",
+          "rerun",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 5,
+        "answered": true,
+        "outcome_reruns": 5
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 155,
+      "id": "shuffle_agg|6a5dfb11d1|r2|budget:2g",
+      "group": "shuffle_agg",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 156,
+      "id": "small_dim_join|0bae365bbd|r0|budget:512m",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5679073033707864,
+        "objective": 0.26790730337078644,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 157,
+      "id": "small_dim_join|0bae365bbd|r1|budget:512m",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.849321161048689,
+        "objective": 0.44932116104868913,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 158,
+      "id": "small_dim_join|0bae365bbd|r2|budget:512m",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "rerun",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 5,
+        "answered": true,
+        "outcome_reruns": 5
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 159,
+      "id": "small_dim_join|1989d1d146|r0|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7572724674953564,
+        "objective": 0.40727246749535645,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 160,
+      "id": "small_dim_join|1989d1d146|r1|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "inspect_skew"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 161,
+      "id": "small_dim_join|1989d1d146|r2|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 162,
+      "id": "small_dim_join|2cfa217145|r0|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "set_config"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 163,
+      "id": "small_dim_join|2cfa217145|r1|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 164,
+      "id": "small_dim_join|2cfa217145|r2|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7365791969649067,
+        "objective": 0.38657919696490667,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 165,
+      "id": "small_dim_join|3062b12ddf|r0|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.6962915601023019,
+        "objective": 0.29629156010230184,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 166,
+      "id": "small_dim_join|3062b12ddf|r1|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.15000000000000002,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 167,
+      "id": "small_dim_join|3062b12ddf|r2|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "set_config",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.9053708439897697,
+        "objective": 0.4553708439897698,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 168,
+      "id": "small_dim_join|31ef8a7e3f|r0|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7541822056473095,
+        "objective": 0.4541822056473095,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 169,
+      "id": "small_dim_join|31ef8a7e3f|r1|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 4,
+        "answered": true,
+        "outcome_reruns": 4
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 170,
+      "id": "small_dim_join|31ef8a7e3f|r2|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "show_plan",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.44999999999999996,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 171,
+      "id": "small_dim_join|32375bc0d3|r0|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.6441906653426018,
+        "objective": 0.34419066534260184,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 172,
+      "id": "small_dim_join|32375bc0d3|r1|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7881827209533268,
+        "objective": 0.48818272095332677,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": true
+    },
+    {
+      "index": 173,
+      "id": "small_dim_join|32375bc0d3|r2|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 174,
+      "id": "small_dim_join|4a7e0fab08|r0|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.8756508109581572,
+        "objective": 0.42565081095815727,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 175,
+      "id": "small_dim_join|4a7e0fab08|r1|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.4896279133160692,
+        "objective": 0.2896279133160692,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 176,
+      "id": "small_dim_join|4a7e0fab08|r2|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.4773817636636227,
+        "objective": 0.3273817636636227,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 177,
+      "id": "small_dim_join|55cac4bc08|r0|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.5287995787995787,
+        "objective": 0.3287995787995788,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 178,
+      "id": "small_dim_join|55cac4bc08|r1|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.36231133731133736,
+        "objective": 0.2123113373113373,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 179,
+      "id": "small_dim_join|55cac4bc08|r2|budget:1g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.47305194805194806,
+        "objective": 0.32305194805194803,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 180,
+      "id": "small_dim_join|631641b078|r0|budget:512m",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.6214955434656788,
+        "objective": 0.2214955434656789,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 181,
+      "id": "small_dim_join|631641b078|r1|budget:512m",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3929679361037158,
+        "objective": 0.24296793610371575,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 182,
+      "id": "small_dim_join|631641b078|r2|budget:512m",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 3,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 3
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3929679361037158,
+        "objective": 0.24296793610371575,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 183,
+      "id": "small_dim_join|6a7facb9d8|r0|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 6,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 6
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.3,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 184,
+      "id": "small_dim_join|6a7facb9d8|r1|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7414427157001414,
+        "objective": 0.39144271570014144,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 185,
+      "id": "small_dim_join|6a7facb9d8|r2|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "apply_rewrite",
+          "rerun",
+          "inspect_skew"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 186,
+      "id": "small_dim_join|7c1333fb4b|r0|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 4,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 4
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.40364741641337387,
+        "objective": 0.2036474164133739,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 187,
+      "id": "small_dim_join|7c1333fb4b|r1|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 5,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 5
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.44300911854103353,
+        "objective": 0.1930091185410335,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 188,
+      "id": "small_dim_join|7c1333fb4b|r2|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 5,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 5
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.6648936170212767,
+        "objective": 0.41489361702127664,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 189,
+      "id": "small_dim_join|800d241ba0|r0|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 7,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 7
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7574748652192917,
+        "objective": 0.4074748652192918,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 190,
+      "id": "small_dim_join|800d241ba0|r1|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 2,
+        "answered": true,
+        "outcome_reruns": 2
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.8074748652192918,
+        "objective": 0.4074748652192918,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 191,
+      "id": "small_dim_join|800d241ba0|r2|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 5,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "inspect_skew",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 1,
+        "answered": true,
+        "outcome_reruns": 1
+      },
+      "observations": {
+        "count": 5
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.6703701005391228,
+        "objective": 0.4203701005391228,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 192,
+      "id": "small_dim_join|91f37640ee|r0|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 10,
+        "names": [
+          "get_summary",
+          "set_config",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "set_config",
+          "set_config",
+          "rerun",
+          "show_plan"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 10
+      },
+      "judged": {
+        "completed": false,
+        "invalid": null,
+        "reward": 0.49999999999999994,
+        "objective": 0.0,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 193,
+      "id": "small_dim_join|91f37640ee|r1|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 9,
+        "names": [
+          "get_summary",
+          "show_plan",
+          "set_config",
+          "set_config",
+          "rerun",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 9
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7848880597014924,
+        "objective": 0.33488805970149255,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    },
+    {
+      "index": 194,
+      "id": "small_dim_join|91f37640ee|r2|budget:2g",
+      "group": "small_dim_join",
+      "sample_index": 0,
+      "recorded": true,
+      "generation_error": null,
+      "tool_calls": {
+        "count": 8,
+        "names": [
+          "get_summary",
+          "set_config",
+          "rerun",
+          "show_plan",
+          "set_config",
+          "rerun",
+          "apply_rewrite",
+          "rerun"
+        ]
+      },
+      "spark_runs": {
+        "count": 3,
+        "answered": true,
+        "outcome_reruns": 3
+      },
+      "observations": {
+        "count": 8
+      },
+      "judged": {
+        "completed": true,
+        "invalid": null,
+        "reward": 0.7157131011608623,
+        "objective": 0.3157131011608623,
+        "final_status": "success",
+        "final_correct": true
+      },
+      "closes_loop": true,
+      "fixed": false
+    }
+  ]
+}
