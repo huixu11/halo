@@ -33,7 +33,7 @@ A hand-written rule policy scores 0.723431 on the same rows and the instruct rel
 bash -c 'set -e; export PYTHONPATH=$PWD; R=${HALO_DATA_ROOT:-/tmp}/sparkpilot-sft; mkdir -p $R; hf download huixuhsu/SparkPilot-Nemotron-Training-Data sft/train.jsonl --repo-type dataset --revision 2528756545a92753e061612614c8d8b50d1f66d5 --local-dir $R/data; python scripts/before_training/copy_token_rows.py --model_id nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Base-BF16 --donor_id nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 --tokens "<|im_end|>" "<tool_call>" "</tool_call>" --output_dir $R/model; sed "s#^- path/to/sparkpilot_sft.jsonl#- $R/data/sft/train.jsonl#" examples/sft/nemotron_h/nemotron-3.5-lightning-base-sparkpilot-ep8-full.yaml > $R/recipe.yaml; torchrun --nproc_per_node=8 scripts/training/sft.py $R/recipe.yaml --output_dir=$R/output --report_to=none --model_name_or_path=$R/model --num_train_epochs=2'
 ```
 
-8 GPUs on one node, measured on H200: training, the last of the four steps, took 20 minutes 36 seconds from its first log line to its last. As written, the command has run through its first three steps only, so the manifest's `run.minutes` is empty. `finetune.eval_command` scores a served model; the manifest's `notes` describes the server.
+8 GPUs on one node, measured on H200. As written, the whole command took 19.78 minutes from a clean checkout, the manifest's `run.minutes`. In the run that trained the submitted model, on Modal, training, the last of the four steps, took 20 minutes 36 seconds from its first log line to its last. `finetune.eval_command` scores a served model; the manifest's `notes` describes the server.
 
 ## What it builds on
 

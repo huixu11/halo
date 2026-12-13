@@ -1,0 +1,96 @@
+{
+ "commit": "33bbf5e1220ff7a9e475751f1b7e90ff64a438c5",
+ "checkout": "git clone --depth 1 --branch ft-nemotron-sparkpilot https://github.com/huixu11/halo.git, HEAD checked against the commit, git status empty",
+ "command": "bash -c 'set -e; export PYTHONPATH=$PWD; R=${HALO_DATA_ROOT:-/tmp}/sparkpilot-sft; mkdir -p $R; hf download huixuhsu/SparkPilot-Nemotron-Training-Data sft/train.jsonl --repo-type dataset --revision 2528756545a92753e061612614c8d8b50d1f66d5 --local-dir $R/data; python scripts/before_training/copy_token_rows.py --model_id nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Base-BF16 --donor_id nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 --tokens \"<|im_end|>\" \"<tool_call>\" \"</tool_call>\" --output_dir $R/model; sed \"s#^- path/to/sparkpilot_sft.jsonl#- $R/data/sft/train.jsonl#\" examples/sft/nemotron_h/nemotron-3.5-lightning-base-sparkpilot-ep8-full.yaml > $R/recipe.yaml; torchrun --nproc_per_node=8 scripts/training/sft.py $R/recipe.yaml --output_dir=$R/output --report_to=none --model_name_or_path=$R/model --num_train_epochs=2'",
+ "image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+ "machine": "HuggingFace Jobs, flavor h200x8",
+ "job": {
+  "id": "6b1ed93a83f78225c4a2dd2a",
+  "timeout": "90m",
+  "created_at": "2026-12-13T17:43:22.691000+00:00",
+  "started_at": "2026-12-13T17:50:01.289000+00:00",
+  "finished_at": "2026-12-13T18:11:22.636000+00:00",
+  "scheduling_secs": 398,
+  "running_secs": 1281
+ },
+ "wrapper": "job.sh in this directory, run as `bash job.sh full`: it reads the machine, makes the checkout, sets HALO_DATA_ROOT, HF_HOME, HF_DATASETS_CACHE and TMPDIR under the scratch directory, reads run.command from competition/submission.yaml and runs it through the shell, timed. No HuggingFace token was set.",
+ "returncode": 0,
+ "seconds": 1186.6,
+ "minutes": 19.78,
+ "started_utc": "2026-12-13T17:50:06+00:00",
+ "finished_utc": "2026-12-13T18:09:52+00:00",
+ "before": {
+  "gpus": [
+   "0, NVIDIA H200, 143771 MiB, 0 MiB",
+   "1, NVIDIA H200, 143771 MiB, 0 MiB",
+   "2, NVIDIA H200, 143771 MiB, 0 MiB",
+   "3, NVIDIA H200, 143771 MiB, 0 MiB",
+   "4, NVIDIA H200, 143771 MiB, 0 MiB",
+   "5, NVIDIA H200, 143771 MiB, 0 MiB",
+   "6, NVIDIA H200, 143771 MiB, 0 MiB",
+   "7, NVIDIA H200, 143771 MiB, 0 MiB"
+  ],
+  "nvlink_links_up": 144,
+  "machine": "user root | home /root | Ubuntu 24.04.4 LTS | cpus 192",
+  "disks": "Filesystem      Size  Used Avail Use% Mounted on\noverlay          20T  204G   20T   2% /\noverlay          20T  204G   20T   2% /\ntmpfs           2.0T     0  2.0T   0% /dev/shm",
+  "limits": "memlock unlimited | stack 10240 | open files 65536",
+  "tools": "git version 2.43.0 | Python 3.12.3 | torchrun: /usr/local/bin/torchrun | hf: /usr/local/bin/hf",
+  "torch": "torch 2.11.0+cu130 | cuda build 13.0 | gpus visible 8",
+  "scratch": "scratch /workspace/sparkpilot, 21151 GB free"
+ },
+ "training": {
+  "first_trainer_log_line": "12/13/2026 17:51:53",
+  "last_trainer_log_line": "12/13/2026 18:09:47",
+  "steps": 84,
+  "logged_steps": 84,
+  "first_logged_step": {
+   "loss": "1.064",
+   "grad_norm": "16.56",
+   "learning_rate": "0"
+  },
+  "last_logged_step": {
+   "loss": "0.2498",
+   "grad_norm": "1.489",
+   "learning_rate": "4.561e-09"
+  },
+  "train_summary": {
+   "train_runtime": "1041",
+   "train_samples_per_second": "5.115",
+   "train_steps_per_second": "0.081",
+   "train_loss": "0.3868",
+   "parallelism/dp_size": 8,
+   "parallelism/ep_size": 8,
+   "parallelism/num_ep_groups": 1,
+   "num_unmasked_output_tokens_seen": 4610792,
+   "epoch": "2"
+  },
+  "eval_summaries": [
+   {
+    "eval_loss": "0.276",
+    "eval_model_preparation_time": "0.0109",
+    "eval_runtime": "3.519",
+    "eval_samples_per_second": "15.91",
+    "eval_steps_per_second": "1.989",
+    "parallelism/dp_size": 8,
+    "parallelism/ep_size": 8,
+    "parallelism/num_ep_groups": 1,
+    "num_unmasked_output_tokens_seen": 4610792,
+    "eval_num_attended_tokens_seen": "5.275e+07",
+    "eval_mean_token_accuracy": "0.9034",
+    "epoch": "2"
+   }
+  ],
+  "gpu_memory_used_mib_highest_sample": 60874,
+  "gpu_samples": 19
+ },
+ "after": {
+  "sizes": "94M\t/workspace/sparkpilot/sparkpilot-sft/data\n62G\t/workspace/sparkpilot/sparkpilot-sft/model\n59G\t/workspace/sparkpilot/sparkpilot-sft/output",
+  "output_dir": "total 20\ndrwxr-xr-x. 4 root root    71 Dec 13 18:09 .\ndrwxr-xr-x. 5 root root    84 Dec 13 17:51 ..\n-rw-r--r--. 1 root root  1332 Dec 13 18:09 README.md\ndrwxr-xr-x. 2 root root 16384 Dec 13 18:09 checkpoint-84\ndrwxr-xr-x. 2 root root    29 Dec 13 17:51 log"
+ },
+ "outside_the_command": [
+  "Before the command, the wrapper ran scripts/profiling/nvlink_health.py, which raised: it does not read this machine's `nvidia-smi nvlink -e` counter names.",
+  "The wrapper's `ulimit -s 65536` had no effect: the stack limit stayed at 10240 KB.",
+  "The wrapper printed one line a minute with each GPU's utilization and memory in use; those are the samples above."
+ ],
+ "log": "job.log, the job's whole output with CRLF written as LF"
+}
