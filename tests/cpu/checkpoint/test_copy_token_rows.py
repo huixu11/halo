@@ -27,6 +27,7 @@ from halo.checkpoint.reading import checkpoint_shard_files
 from halo.checkpoint.tools import token_rows
 from halo.checkpoint.tools.token_rows import copy_token_rows
 from tests.common.checkpoint_io import weight_files
+from tests.common.file_links import move_into_hub_blobs
 from tests.common.tiny_models import word_level_tokenizer
 
 TOKENS = ("<|im_end|>", "<tool_call>", "</tool_call>")
@@ -160,6 +161,22 @@ def test_a_hub_donor_is_fetched_by_the_keys_of_the_vocabulary_weights_alone(tmp_
     ids, given, after = _token_ids(), _tensors(1), _read(out)
     for key in VOCAB_WEIGHTS:
         assert torch.equal(after[key][ids], given[key][ids]), f"{key} does not hold the cached donor's rows"
+
+
+def test_a_base_in_a_hub_cache_snapshot_is_written_as_files(tmp_path):
+    """A snapshot holds each file as a relative symlink into the cache's ``blobs/``, which dangles from the output, so
+    the shard holding no vocabulary weight must be linked to its blob rather than carried as the symlink."""
+    base = _write_checkpoint(tmp_path / "models--org--base" / "snapshots" / COMMIT, _tensors(0))
+    blobs = {path.name: move_into_hub_blobs(path) for path in sorted(base.iterdir()) if path.is_file()}
+    donor, out = _single_file_donor(tmp_path / "donor"), tmp_path / "out"
+
+    copy_token_rows(str(base), str(donor), TOKENS, str(out))
+
+    carried = sorted(name for name in os.listdir(out) if (out / name).is_symlink())
+    assert not carried, f"{carried} carry the snapshot's relative symlinks, which dangle from {out}"
+    for shard, keys in SHARDS.items():
+        assert sorted(load_file(str(out / shard))) == sorted(keys), f"{shard} does not read as the base's shard"
+    assert os.path.samefile(out / UNTOUCHED, blobs[UNTOUCHED]), f"{UNTOUCHED} was copied, not linked to its blob"
 
 
 def test_each_revision_pins_its_checkpoints_tokenizer_and_weights_alike(tmp_path, base, monkeypatch):

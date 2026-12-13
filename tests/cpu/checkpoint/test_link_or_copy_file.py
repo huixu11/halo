@@ -7,7 +7,7 @@ import stat
 import pytest
 
 from halo.checkpoint.atomic import link_or_copy_file
-from tests.common.file_links import OWNER_ONLY_MODE, mount_again, process_umask, refuse_hard_links
+from tests.common.file_links import OWNER_ONLY_MODE, mount_again, move_into_hub_blobs, process_umask, refuse_hard_links
 
 # An mtime no file this test writes gets on its own.
 SOURCE_MTIME_NS = 1_000_000_000_000_000_000
@@ -21,6 +21,14 @@ def _source(tmp_path):
     source.chmod(OWNER_ONLY_MODE)
     os.utime(source, ns=(SOURCE_MTIME_NS, SOURCE_MTIME_NS))
     return source
+
+
+def _hub_cache_entry(tmp_path):
+    """A shard as a Hub cache snapshot holds it, a relative symlink, and the blob holding its bytes."""
+    entry = tmp_path / "models--org--model" / "snapshots" / "rev" / "model-00002-of-00014.safetensors"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(SOURCE_BYTES)
+    return entry, move_into_hub_blobs(entry)
 
 
 def test_on_one_filesystem_the_destination_is_the_source_file(tmp_path):
@@ -64,6 +72,38 @@ def test_an_existing_destination_is_replaced_not_written_through(tmp_path, monke
 
     assert destination.read_bytes() == source.read_bytes()
     assert other.read_bytes() == OTHER_CHECKPOINT_BYTES, "the write went through the old link"
+
+
+@pytest.mark.parametrize("links", [True, False], ids=["link", "copy"])
+def test_a_hub_cache_snapshot_entry_carries_the_blob_it_names(tmp_path, monkeypatch, links):
+    """The entry is a relative symlink into the cache's ``blobs/``, which dangles from any other directory."""
+    entry, blob = _hub_cache_entry(tmp_path)
+    destination = tmp_path / "model" / entry.name
+    destination.parent.mkdir()
+    if not links:
+        refuse_hard_links(monkeypatch)
+
+    link_or_copy_file(entry, destination)
+
+    assert not destination.is_symlink(), "the snapshot's symlink was carried, not the file it names"
+    assert destination.read_bytes() == SOURCE_BYTES
+    assert os.path.samefile(blob, destination) == links, "a link is the blob itself, a copy another file"
+
+
+@pytest.mark.parametrize("links", [True, False], ids=["link", "copy"])
+def test_a_dangling_symlinked_source_raises_and_leaves_no_destination(tmp_path, monkeypatch, links):
+    """A cache whose blob was pruned keeps the snapshot's symlink, which names no data to carry."""
+    entry, blob = _hub_cache_entry(tmp_path)
+    blob.unlink()
+    destination = tmp_path / "model" / entry.name
+    destination.parent.mkdir()
+    if not links:
+        refuse_hard_links(monkeypatch)
+
+    with pytest.raises(FileNotFoundError):
+        link_or_copy_file(entry, destination)
+
+    assert not os.path.lexists(destination), "a destination was written for a source holding no data"
 
 
 @pytest.mark.parametrize("reached_by", ["same_path", "second_mount"])

@@ -41,20 +41,23 @@ def _is_same_entry(path: str | Path, other: str | Path) -> bool:
 
 
 def link_or_copy_file(source: str | Path, destination: str | Path) -> None:
-    """Hard-link, or copy with mode and times where links are refused; ``destination`` is replaced, never written
-    through, and refused when it is the entry holding ``source``'s data."""
-    if os.path.lexists(destination) and _is_same_entry(os.path.realpath(source), destination):
+    """Hard-link the file ``source`` names, or copy it with mode and times where links are refused; ``destination`` is
+    replaced, never written through, and refused when it is the entry holding ``source``'s data. A symlinked ``source``
+    is resolved first because ``link(2)`` links the symlink itself, and a relative one (a Hub cache snapshot's) dangles
+    from another directory."""
+    resolved = os.path.realpath(source)
+    if os.path.lexists(destination) and _is_same_entry(resolved, destination):
         raise ValueError(
             f"{destination} names {source} itself: replacing it would delete the only copy. Write to a "
             f"directory other than the source's."
         )
     Path(destination).unlink(missing_ok=True)
     try:
-        os.link(source, destination)
+        os.link(resolved, destination)
     except OSError as exc:
         if exc.errno not in _LINK_COPY_ERRNOS:
             raise
-        shutil.copy2(source, destination)
+        shutil.copy2(resolved, destination)
 
 
 def fsync_directory(directory: str | Path) -> None:

@@ -154,7 +154,9 @@ file Halo's writers create gets `0o666` under the process umask; a file copied f
 file's mode. `link_or_copy_file`, which carries an unchanged file into another directory, hard-links it
 where the filesystem allows and otherwise copies it with its mode and mtime; it replaces an existing
 destination rather than writing through it, and refuses a destination that is the source's own entry
-reached by another path. safetensors creates its files `0600`, so every safetensors
+reached by another path. It links or copies the file a symlinked source names, because a Hub cache snapshot
+holds each file as a relative symlink, which would dangle from the destination's directory. safetensors
+creates its files `0600`, so every safetensors
 writer goes through `save_safetensors_file`, and a `save_pretrained` writer is followed by
 `apply_umask_mode` on its weight file or on the directory it owns, each sentence-transformers module
 folder (`2_Dense/`, `2_Router/query_0_Dense/`) included. `apply_umask_mode` reads the mode off a probe

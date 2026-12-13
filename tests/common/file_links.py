@@ -1,6 +1,7 @@
 """The filesystem conditions ``link_or_copy_file`` and the tools over it branch on, forced."""
 
 import errno
+import hashlib
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,6 +26,16 @@ def mount_again(monkeypatch, directory: Path, alias: Path) -> None:
     ``abspath``."""
     alias.symlink_to(directory, target_is_directory=True)
     monkeypatch.setattr(os.path, "realpath", os.path.abspath)
+
+
+def move_into_hub_blobs(path: Path) -> Path:
+    """Move ``path``, a file of ``<repo>/snapshots/<rev>/``, to ``<repo>/blobs/`` under its content's hash, and leave
+    in its place the relative symlink a Hub cache snapshot holds; returns the blob."""
+    blob = path.parents[2] / "blobs" / hashlib.sha256(path.read_bytes()).hexdigest()
+    blob.parent.mkdir(exist_ok=True)
+    path.rename(blob)
+    path.symlink_to(Path("..", "..", "blobs", blob.name))
+    return blob
 
 
 @contextmanager
